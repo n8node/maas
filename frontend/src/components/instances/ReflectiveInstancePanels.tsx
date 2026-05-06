@@ -414,16 +414,16 @@ export function ReflectiveInstancePanels({
 
       <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-7">
         {tab === "reactions" ? (
-          <div className="mx-auto max-w-[1100px]">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="w-full min-w-0">
+            <div className="flex w-full flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <input
                 type="search"
                 placeholder="Filter reactions..."
                 value={reactionFilter}
                 onChange={(e) => setReactionFilter(e.target.value)}
-                className="h-[38px] w-full max-w-md rounded-lg border border-border2 bg-bg px-3 text-[13px] text-ink outline-none placeholder:text-subtle focus:border-[#d3d1c7]"
+                className="h-[38px] min-h-[38px] w-full min-w-0 flex-1 rounded-lg border border-border2 bg-bg px-3 text-[13px] text-ink outline-none placeholder:text-subtle focus:border-[#d3d1c7]"
               />
-              <div className="inline-flex rounded-lg border border-border2 bg-bg p-0.5">
+              <div className="inline-flex shrink-0 rounded-lg border border-border2 bg-bg p-0.5">
                 {(["all", "explicit", "inferred"] as const).map((f) => (
                   <button
                     key={f}
@@ -440,10 +440,10 @@ export function ReflectiveInstancePanels({
               </div>
             </div>
 
-            <div className="mt-5 overflow-hidden rounded-xl border border-border bg-bg">
-              <div className="overflow-x-auto">
-                <div className="min-w-[720px]">
-                  <div className="grid grid-cols-[minmax(0,1fr)_88px_100px_minmax(128px,1fr)_72px] gap-2 border-b border-border bg-bg2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
+            <div className="mt-5 w-full min-w-0 overflow-hidden rounded-xl border border-border bg-bg">
+              <div className="w-full overflow-x-auto">
+                <div className="w-full min-w-0">
+                  <div className="grid w-full grid-cols-[minmax(0,2fr)_88px_100px_minmax(140px,1fr)_72px] gap-3 border-b border-border bg-bg2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
                     <div>Reaction state</div>
                     <div>Episodes</div>
                     <div>Type</div>
@@ -462,7 +462,7 @@ export function ReflectiveInstancePanels({
                     filteredReactions.map((row) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[minmax(0,1fr)_88px_100px_minmax(128px,1fr)_72px] items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-0"
+                        className="grid w-full grid-cols-[minmax(0,2fr)_88px_100px_minmax(140px,1fr)_72px] items-center gap-3 border-b border-border px-4 py-3 text-[13px] last:border-0"
                       >
                         <div className="flex min-w-0 items-center gap-2 font-medium text-ink">
                           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COL }} aria-hidden />
@@ -496,7 +496,7 @@ export function ReflectiveInstancePanels({
         ) : null}
 
         {tab === "patterns" ? (
-          <div className="mx-auto flex max-w-[900px] flex-col gap-4">
+          <div className="flex w-full min-w-0 flex-col gap-4">
             {MOCK_PATTERNS.map((c) => (
               <div key={c.title} className="rounded-xl border border-border bg-bg px-5 py-4">
                 <div className="flex items-start justify-between gap-3">
@@ -536,7 +536,7 @@ export function ReflectiveInstancePanels({
         ) : null}
 
         {tab === "tensions" ? (
-          <div className="mx-auto flex max-w-[900px] flex-col gap-4">
+          <div className="flex w-full min-w-0 flex-col gap-4">
             {MOCK_TENSIONS.map((c) => (
               <div key={c.title} className="rounded-xl border border-border bg-bg px-5 py-4">
                 <div className="flex items-start justify-between gap-3">
@@ -576,7 +576,7 @@ export function ReflectiveInstancePanels({
         ) : null}
 
         {tab === "action_log" ? (
-          <div className="mx-auto max-w-[900px] space-y-0 overflow-hidden rounded-xl border border-border bg-bg">
+          <div className="w-full min-w-0 space-y-0 overflow-hidden rounded-xl border border-border bg-bg">
             {MOCK_ACTION_LOG.map((row, i) => (
               <div
                 key={i}
@@ -608,7 +608,7 @@ export function ReflectiveInstancePanels({
         ) : null}
 
         {tab === "settings" ? (
-          <div className="mx-auto grid max-w-[960px] gap-4 md:grid-cols-2">
+          <div className="grid w-full min-w-0 gap-4 md:grid-cols-2">
             <div className="rounded-xl border border-border bg-bg px-5 py-4">
               <h2 className="mb-4 text-[10px] font-semibold uppercase tracking-[0.1em] text-subtle">Basic</h2>
               <dl className="space-y-0">
