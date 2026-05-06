@@ -263,6 +263,7 @@ export function ReflectiveInstancePanels({
       if (epistemicFilter !== "all" && ep !== epistemicFilter) return false;
       if (!q) return true;
       const u = (r.user_id ?? "").toLowerCase();
+      if (q === "explicit" || q === "inferred") return ep === q;
       return r.reaction_state.toLowerCase().includes(q) || u.includes(q);
     });
   }, [reactionFilter, epistemicFilter, reflectiveReactions]);
@@ -417,7 +418,7 @@ export function ReflectiveInstancePanels({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <input
                 type="search"
-                placeholder="Filter reactions…"
+                placeholder="Filter reactions..."
                 value={reactionFilter}
                 onChange={(e) => setReactionFilter(e.target.value)}
                 className="h-[38px] w-full max-w-md rounded-lg border border-border2 bg-bg px-3 text-[13px] text-ink outline-none placeholder:text-subtle focus:border-[#d3d1c7]"
@@ -441,11 +442,11 @@ export function ReflectiveInstancePanels({
 
             <div className="mt-5 overflow-hidden rounded-xl border border-border bg-bg">
               <div className="overflow-x-auto">
-                <div className="min-w-[640px]">
-                  <div className="grid grid-cols-[1fr_100px_120px_140px_72px] gap-2 border-b border-border bg-bg2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
+                <div className="min-w-[720px]">
+                  <div className="grid grid-cols-[minmax(0,1fr)_88px_100px_minmax(128px,1fr)_72px] gap-2 border-b border-border bg-bg2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
                     <div>Reaction state</div>
-                    <div>Epistemic</div>
-                    <div>User</div>
+                    <div>Episodes</div>
+                    <div>Type</div>
                     <div>Intensity</div>
                     <div className="text-right">Age</div>
                   </div>
@@ -454,26 +455,24 @@ export function ReflectiveInstancePanels({
                       {reflectiveLoading
                         ? "Loading reactions…"
                         : reflectiveReactions.length === 0
-                          ? "No reactions yet. Ingest a transcript to add rows."
+                          ? "No reactions yet. Ingest a transcript to add some."
                           : "No reactions match this filter."}
                     </div>
                   ) : (
                     filteredReactions.map((row) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[1fr_100px_120px_140px_72px] items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-0"
+                        className="grid grid-cols-[minmax(0,1fr)_88px_100px_minmax(128px,1fr)_72px] items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-0"
                       >
-                        <div className="flex items-center gap-2 font-medium text-ink">
+                        <div className="flex min-w-0 items-center gap-2 font-medium text-ink">
                           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COL }} aria-hidden />
-                          <span className="lowercase">{row.reaction_state}</span>
+                          <span className="truncate lowercase">{row.reaction_state}</span>
                         </div>
-                        <div>
+                        <div className="tabular-nums text-[12px] text-muted">1</div>
+                        <div className="min-w-0">
                           <EpistemicPill kind={row.epistemic === "explicit" ? "explicit" : "inferred"} />
                         </div>
-                        <div className="truncate font-mono text-[12px] text-muted">
-                          {row.user_id?.trim() ? row.user_id : "—"}
-                        </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex min-w-0 items-center gap-2">
                           <span className="relative h-2 w-[72px] shrink-0 overflow-hidden rounded-full bg-border" aria-hidden>
                             <span
                               className="absolute left-0 top-0 h-2 rounded-full"
@@ -490,7 +489,8 @@ export function ReflectiveInstancePanels({
               </div>
             </div>
             <p className="mt-3 text-[11px] text-subtle">
-              KPIs and reactions load from the API. Pattern and tension extracts are not stored yet (placeholders show 0 until that pipeline ships).
+              KPIs and reactions load from the API. Pattern and tension extracts are not stored yet (it looks like they don&apos;t
+              live in the table).
             </p>
           </div>
         ) : null}
