@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -173,9 +174,97 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			TokensConsumed: totalTok,
 			EmbeddingModel: model,
 		}, nil
+	case "graph":
+		label := strings.TrimSuffix(name, filepath.Ext(name))
+		if strings.TrimSpace(label) == "" {
+			label = "upload"
+		}
+		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
+			Text:        text,
+			SourceLabel: label,
+			UserScope:   in.UserScope,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &FileIngestResult{
+			TokensConsumed: res.TokensConsumed,
+		}, nil
+	case "episodic":
+		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
+			Text:        text,
+			SourceLabel: name,
+			UserScope:   in.UserScope,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &FileIngestResult{
+			TokensConsumed: res.TokensConsumed,
+		}, nil
+	case "reflective":
+		if reflectiveConsentRequired(inst) {
+			return nil, fmt.Errorf("reflective instance requires consent on text ingest; use POST /ingest with consent, or disable consent in settings")
+		}
+		consentTrue := true
+		state := "neutral"
+		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
+			Text:          text,
+			SourceLabel:   name,
+			UserScope:     in.UserScope,
+			Consent:       &consentTrue,
+			ReactionState: &state,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &FileIngestResult{
+			TokensConsumed: res.TokensConsumed,
+		}, nil
+	case "working":
+		payload, err := json.Marshal(map[string]string{
+			"source": name,
+			"text":   text,
+		})
+		if err != nil {
+			return nil, err
+		}
+		key := workingWizardFileKey(name)
+		if err := s.WorkingPutKey(ctx, userID, instanceID, "__persistent__", key, WorkingPutInput{
+			Value:       payload,
+			ScopeUserID: in.UserScope,
+		}); err != nil {
+			return nil, err
+		}
+		return &FileIngestResult{
+			TokensConsumed: estimateTokens(text),
+		}, nil
 	default:
-		return nil, fmt.Errorf("file ingest is only available for RAG and Wiki instances")
+		return nil, fmt.Errorf("file ingest is not available for this memory type")
 	}
+}
+
+// workingWizardFileKey builds a safe key for file drops on working memory (wizard seed).
+func workingWizardFileKey(filename string) string {
+	base := strings.TrimSuffix(filepath.Base(strings.TrimSpace(filename)), filepath.Ext(filename))
+	var b strings.Builder
+	for _, r := range strings.ToLower(base) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r == ' ', r == '-', r == '.':
+			b.WriteRune('_')
+		}
+	}
+	s := strings.Trim(b.String(), "_")
+	if s == "" {
+		s = "upload"
+	}
+	const max = 40
+	if len(s) > max {
+		s = s[:max]
+	}
+	return "wizard_file_" + s
 }
 
 func (s *Service) ListSources(ctx context.Context, userID, instanceID uuid.UUID) ([]models.RAGSource, error) {

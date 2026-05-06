@@ -25,6 +25,7 @@ import {
   ingestInstance,
   ingestInstanceFile,
   listInstances,
+  putWorkingKey,
   type BillingMeData,
   type MeUser,
 } from "@/lib/api";
@@ -542,25 +543,34 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
         config: configPayload,
       });
       const failures: string[] = [];
-      if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard) {
-        const st = seedText.trim();
-        if (st) {
-          try {
-            if (memoryType === "wiki") {
-              await ingestInstance(token, id, { text: st, source_title: "Wizard seed" });
-            } else {
-              await ingestInstance(token, id, { text: st, source_label: "wizard-seed" });
-            }
-          } catch (e) {
-            failures.push(`Seed text: ${e instanceof Error ? e.message : "failed"}`);
+      const st = seedText.trim();
+      if (st) {
+        try {
+          if (memoryType === "wiki") {
+            await ingestInstance(token, id, { text: st, source_title: "Wizard seed" });
+          } else if (memoryType === "reflective") {
+            await ingestInstance(token, id, {
+              text: st,
+              source_label: "wizard-seed",
+              consent: true,
+              reaction_state: "neutral",
+            });
+          } else if (memoryType === "working") {
+            await putWorkingKey(token, id, "__persistent__", "wizard_seed_text", {
+              value: { source: "wizard-seed", text: st },
+            });
+          } else {
+            await ingestInstance(token, id, { text: st, source_label: "wizard-seed" });
           }
+        } catch (e) {
+          failures.push(`Seed text: ${e instanceof Error ? e.message : "failed"}`);
         }
-        for (const file of wizFiles) {
-          try {
-            await ingestInstanceFile(token, id, file);
-          } catch (e) {
-            failures.push(`${file.name}: ${e instanceof Error ? e.message : "upload failed"}`);
-          }
+      }
+      for (const file of wizFiles) {
+        try {
+          await ingestInstanceFile(token, id, file);
+        } catch (e) {
+          failures.push(`${file.name}: ${e instanceof Error ? e.message : "upload failed"}`);
         }
       }
       if (failures.length > 0) {
@@ -1790,6 +1800,113 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     {err}
                   </div>
                 ) : null}
+              </>
+            ) : null}
+
+            {(isEpisodicWizard || isWorkingWizard || isGraphWizard || isReflectiveWizard) && step === maxStep ? (
+              <>
+                <section className="mt-8 border-t border-border pt-8">
+                  <h1 className="text-base font-medium tracking-tight text-ink">Optional initial content</h1>
+                  <p className="mt-1 text-[13px] text-muted">
+                    Add files or paste text to ingest automatically right after the instance is created (same pipeline as the
+                    Playground). For Working memory, content is stored under session{" "}
+                    <code className="rounded bg-bg2 px-1 font-mono text-[11px]">__persistent__</code>.
+                  </p>
+                  {memoryType === "reflective" ? (
+                    <p className="mt-2 text-[11px] leading-snug text-subtle">
+                      Reflective file ingest requires consent to be off in your wizard privacy settings, or use the API with
+                      explicit consent. Quick text below sends consent for the seed row.
+                    </p>
+                  ) : null}
+
+                  <div className="mt-5">
+                    <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                      Upload files (optional)
+                    </h2>
+                    <label
+                      htmlFor="wiz-seed-files-special"
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (e.dataTransfer.files?.length) {
+                          addWizFilesFromList(e.dataTransfer.files);
+                        }
+                      }}
+                      className="block w-full cursor-pointer rounded-[12px] border-2 border-dashed border-border2 bg-bg px-4 py-4 text-left transition-colors hover:border-[#888] hover:bg-bg2"
+                    >
+                      <input
+                        id="wiz-seed-files-special"
+                        type="file"
+                        multiple
+                        className="sr-only"
+                        onChange={(e) => {
+                          if (e.target.files?.length) {
+                            addWizFilesFromList(e.target.files);
+                          }
+                          e.target.value = "";
+                        }}
+                      />
+                      <div className="mb-2 flex items-center gap-2 text-[12px] font-medium text-ink">
+                        <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden>
+                          <path
+                            d="M6.5 2v8M3.5 7l3-3 3 3"
+                            stroke="currentColor"
+                            strokeWidth="1.1"
+                            strokeLinecap="round"
+                          />
+                          <path d="M1.5 11.5h10" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+                        </svg>
+                        Drop files or click to browse
+                      </div>
+                      <p className="text-[11px] text-subtle">
+                        Types follow the Playground (e.g. .docx, .txt, .md). RAG needs embeddings configured on the server.
+                      </p>
+                    </label>
+                    {wizFiles.length > 0 ? (
+                      <ul className="mt-3 space-y-1.5">
+                        {wizFiles.map((f, i) => (
+                          <li
+                            key={`${f.name}-sp-${i}`}
+                            className="flex items-center gap-2 rounded-lg bg-bg2 px-2.5 py-1.5 text-[12px]"
+                          >
+                            <span className="min-w-0 flex-1 truncate font-medium text-ink">{f.name}</span>
+                            <button
+                              type="button"
+                              className="text-subtle hover:text-ink"
+                              onClick={() => removeWizFile(i)}
+                              aria-label={`Remove ${f.name}`}
+                            >
+                              ×
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+
+                  <div className="mt-6">
+                    <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                      Quick text ingest (optional)
+                    </h2>
+                    <textarea
+                      className="min-h-[80px] w-full resize-none rounded-lg border border-border2 bg-bg px-2.5 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-[#888]"
+                      placeholder="Paste initial text or markdown to ingest after Create…"
+                      value={seedText}
+                      onChange={(e) => setSeedText(e.target.value)}
+                    />
+                  </div>
+
+                  {(wizFiles.length > 0 || seedText.trim()) && (
+                    <div className="mt-4 rounded-lg bg-[#e6f1fb] px-3.5 py-2.5 text-[12px] leading-snug text-accent">
+                      After <strong className="font-medium">Create instance</strong>, seed text and each queued file run
+                      automatically. If something fails, use the instance Playground to retry.
+                    </div>
+                  )}
+                </section>
               </>
             ) : null}
           </div>
