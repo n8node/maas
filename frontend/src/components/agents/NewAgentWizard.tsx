@@ -143,15 +143,19 @@ const SNAPSHOT_OPTS = [
   { value: 0, label: "No snapshots" },
 ];
 
-function SeToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+function SeToggle({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      onClick={onToggle}
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) onToggle();
+      }}
       className={clsx(
         "relative h-[18px] w-8 shrink-0 rounded-full transition-colors after:absolute after:top-[3px] after:h-3 after:w-3 after:rounded-full after:bg-bg after:shadow-sm after:transition-[left]",
+        disabled ? "cursor-not-allowed opacity-45" : "",
         on ? "bg-ink after:left-[17px]" : "bg-border2 after:left-[3px]",
       )}
     />
@@ -329,16 +333,23 @@ export function NewAgentWizard({ token }: Props) {
     const m = l.memoryType.toLowerCase();
     return m === "wiki" || m === "rag";
   });
-  const selfEditOk = !selfEditing || (hasWorking && hasEpisodic && hasArchival);
+  const selfEditingCapable = hasWorking && hasEpisodic && hasArchival;
+  const selfEditOk = !selfEditing || selfEditingCapable;
 
-  const selfEditMissingLabels = useMemo(() => {
-    if (!selfEditing) return [] as string[];
+  useEffect(() => {
+    if (!selfEditingCapable) {
+      setSelfEditing(false);
+    }
+  }, [selfEditingCapable]);
+
+  const selfEditRequirementHints = useMemo(() => {
+    if (selfEditingCapable) return [] as string[];
     const missing: string[] = [];
     if (!hasWorking) missing.push("Working (core memory)");
     if (!hasEpisodic) missing.push("Episodic (recall)");
     if (!hasArchival) missing.push("Wiki or RAG (archival)");
     return missing;
-  }, [selfEditing, hasWorking, hasEpisodic, hasArchival]);
+  }, [selfEditingCapable, hasWorking, hasEpisodic, hasArchival]);
 
   const canContinue = useMemo(() => {
     if (step === 1) return name.trim().length > 0;
@@ -942,7 +953,9 @@ export function NewAgentWizard({ token }: Props) {
 
               <section className="mt-6">
                 <h2 className="mb-3 border-b border-border pb-2 text-[11px] font-medium uppercase tracking-[0.06em] text-muted">Self-editing mode</h2>
-                <div className="flex items-start justify-between gap-3">
+                <div
+                  className={clsx("flex items-start justify-between gap-3", !selfEditingCapable ? "opacity-90" : "")}
+                >
                   <div>
                     <div className="text-[13px] font-medium text-ink">Enable self-editing</div>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-subtle">
@@ -953,18 +966,17 @@ export function NewAgentWizard({ token }: Props) {
                       </strong>
                     </p>
                   </div>
-                  <SeToggle on={selfEditing} onToggle={() => setSelfEditing((v) => !v)} />
+                  <SeToggle
+                    on={selfEditing}
+                    disabled={!selfEditingCapable}
+                    onToggle={() => setSelfEditing((v) => !v)}
+                  />
                 </div>
-                {selfEditing && selfEditMissingLabels.length > 0 ? (
-                  <div className="mt-2 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">
-                    <span className="font-medium">Continue is disabled until your stack includes:</span>
-                    <ul className="mt-1.5 list-inside list-disc space-y-0.5">
-                      {selfEditMissingLabels.map((label) => (
-                        <li key={label}>{label}</li>
-                      ))}
-                    </ul>
-                    <p className="mt-2 text-[11px] text-muted">Go back to step 2 and attach the missing instance types, or pick a template that includes them (e.g. Coach or Support).</p>
-                  </div>
+                {!selfEditingCapable && selfEditRequirementHints.length > 0 ? (
+                  <p className="mt-2 text-[12px] leading-relaxed text-muted">
+                    <span className="font-medium text-ink">Not available for this layer stack.</span> Add on step 2:{" "}
+                    {selfEditRequirementHints.join(" · ")}.
+                  </p>
                 ) : null}
               </section>
 
