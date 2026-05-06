@@ -167,6 +167,9 @@ export function GraphPlaygroundCanvas({
   const [tooltip, setTooltip] = useState<{ x: number; y: number; content: React.ReactNode } | null>(null);
   selectedIdRef.current = selectedId;
 
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+
   const traverseSet = useMemo(() => {
     const s = new Set<string>();
     if (!traversePathEdges) return s;
@@ -269,6 +272,9 @@ export function GraphPlaygroundCanvas({
     [size.w, size.h, linkPairs],
   );
 
+  const fitToNodesRef = useRef(fitToNodes);
+  fitToNodesRef.current = fitToNodes;
+
   useEffect(() => {
     const svgEl = svgRef.current;
     if (!svgEl || visibleEntities.length === 0) {
@@ -278,10 +284,15 @@ export function GraphPlaygroundCanvas({
     }
 
     let cancelled = false;
-    let didAutoFit = false;
 
-    const width = size.w;
-    const height = size.h;
+    const wrapEl = wrapRef.current;
+    const br = wrapEl?.getBoundingClientRect();
+    let width = Math.floor(br?.width ?? 0);
+    let height = Math.floor(br?.height ?? 0);
+    if (width < 48 || height < 48) {
+      width = sizeRef.current.w;
+      height = sizeRef.current.h;
+    }
     const svg = d3.select(svgEl);
     svg.selectAll("*").remove();
 
@@ -596,8 +607,7 @@ export function GraphPlaygroundCanvas({
     });
 
     simulation.on("end", () => {
-      if (cancelled || didAutoFit) return;
-      didAutoFit = true;
+      if (cancelled) return;
       const svg = svgRef.current;
       const zoom = zoomRef.current;
       if (!svg || !zoom) return;
@@ -605,7 +615,7 @@ export function GraphPlaygroundCanvas({
       const vh = svg.clientHeight || height;
       const t = computeFitTransform(simNodes, pairs, vw, vh);
       if (!t) return;
-      d3.select(svg).transition().duration(400).call(zoom.transform, t);
+      d3.select(svg).transition().duration(320).call(zoom.transform, t);
     });
 
     apiRef.current = { setHighlight: setDimNeighbors };
@@ -621,16 +631,28 @@ export function GraphPlaygroundCanvas({
       zoomRef.current = null;
       apiRef.current = null;
     };
-  }, [
-    visibleEntities,
-    visibleRelations,
-    size.w,
-    size.h,
-    layoutNonce,
-    traverseSet,
-    onStartEntityChange,
-    idSet,
-  ]);
+  }, [visibleEntities, visibleRelations, layoutNonce, traverseSet, onStartEntityChange, idSet]);
+
+  /** Keep layout centered and view fitted when the container resizes — without tearing down the simulation. */
+  useEffect(() => {
+    const sim = simRef.current;
+    if (!sim) return;
+    const wrapEl = wrapRef.current;
+    const br = wrapEl?.getBoundingClientRect();
+    let w = Math.floor(br?.width ?? 0);
+    let h = Math.floor(br?.height ?? 0);
+    if (w < 40 || h < 40) {
+      w = size.w;
+      h = size.h;
+    }
+    if (w < 40 || h < 40) return;
+    sim.force("center", d3.forceCenter(w / 2, h / 2));
+    sim.alpha(sim.alpha() > 0.01 ? Math.min(0.35, sim.alpha() + 0.1) : 0.2).restart();
+    const t = window.setTimeout(() => {
+      fitToNodesRef.current(false);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [size.w, size.h]);
 
   useEffect(() => {
     apiRef.current?.setHighlight(selectedId);
