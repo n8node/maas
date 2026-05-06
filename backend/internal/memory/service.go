@@ -306,6 +306,12 @@ type IngestInput struct {
 	// Wiki: optional display title for the source (falls back to SourceLabel).
 	SourceTitle string
 	Concepts    []WikiConceptInput
+	// Reflective: optional telemetry for UserReaction ingestion.
+	Consent       *bool
+	ReactionState *string
+	Epistemic     *string
+	Intensity     *float64
+	Valence       *string
 }
 
 type IngestResult struct {
@@ -330,6 +336,8 @@ func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in I
 		return s.ingestEpisodic(ctx, userID, instanceID, inst, in)
 	case "working":
 		return nil, fmt.Errorf("working memory: use session key API (PUT /sessions/:session_id/keys/:key), not text ingest")
+	case "reflective":
+		return s.ingestReflective(ctx, userID, instanceID, inst, in)
 	default:
 		return nil, ErrInvalidType
 	}

@@ -679,6 +679,11 @@ export async function ingestInstance(
     source_label?: string;
     source_title?: string;
     concepts?: Array<{ title: string; description: string }>;
+    consent?: boolean;
+    reaction_state?: string;
+    epistemic?: string;
+    intensity?: number;
+    valence?: string;
   },
 ): Promise<IngestResultDTO> {
   const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(id)}/ingest`, {
@@ -846,6 +851,115 @@ export async function listEpisodicEpisodes(
       };
     })
     .filter((x): x is EpisodicEpisodeDTO => x != null);
+}
+
+export type ReflectiveStatsDTO = {
+  patterns_count: number;
+  patterns_sub: string;
+  tensions_count: number;
+  tensions_sub: string;
+  reactions_count: number;
+  users_tracked: number;
+  reactions_sub: string;
+  avg_confidence: number;
+  pct_inferred: number;
+  avg_confidence_sub: string;
+  repair_queue: number;
+  repair_queue_sub: string;
+};
+
+export async function getReflectiveStats(token: string, instanceId: string): Promise<ReflectiveStatsDTO> {
+  const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/reflective/stats`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load reflective stats");
+  }
+  const d = data.data;
+  if (!d || typeof d !== "object") {
+    return {
+      patterns_count: 0,
+      patterns_sub: "",
+      tensions_count: 0,
+      tensions_sub: "",
+      reactions_count: 0,
+      users_tracked: 0,
+      reactions_sub: "",
+      avg_confidence: 0,
+      pct_inferred: 0,
+      avg_confidence_sub: "",
+      repair_queue: 0,
+      repair_queue_sub: "",
+    };
+  }
+  const o = d as Record<string, unknown>;
+  const num = (k: string) => (typeof o[k] === "number" && !Number.isNaN(o[k] as number) ? (o[k] as number) : 0);
+  const str = (k: string) => (typeof o[k] === "string" ? o[k] as string : "");
+  return {
+    patterns_count: num("patterns_count"),
+    patterns_sub: str("patterns_sub"),
+    tensions_count: num("tensions_count"),
+    tensions_sub: str("tensions_sub"),
+    reactions_count: num("reactions_count"),
+    users_tracked: num("users_tracked"),
+    reactions_sub: str("reactions_sub"),
+    avg_confidence: num("avg_confidence"),
+    pct_inferred: num("pct_inferred"),
+    avg_confidence_sub: str("avg_confidence_sub"),
+    repair_queue: num("repair_queue"),
+    repair_queue_sub: str("repair_queue_sub"),
+  };
+}
+
+export type ReflectiveReactionDTO = {
+  id: string;
+  reaction_state: string;
+  epistemic: string;
+  user_id: string;
+  intensity: number;
+  valence?: string;
+  created_at: string;
+};
+
+export async function listReflectiveReactions(
+  token: string,
+  instanceId: string,
+  opts?: { user_id?: string; limit?: number },
+): Promise<ReflectiveReactionDTO[]> {
+  const sp = new URLSearchParams();
+  if (opts?.user_id) sp.set("user_id", opts.user_id);
+  if (typeof opts?.limit === "number" && opts.limit > 0) sp.set("limit", String(Math.floor(opts.limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/reflective/reactions${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { reactions?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load reactions");
+  }
+  const raw = data.data?.reactions;
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .map((row): ReflectiveReactionDTO | null => {
+      if (!row || typeof row !== "object") return null;
+      const r = row as Record<string, unknown>;
+      const id = typeof r.id === "string" ? r.id : String(r.id ?? "");
+      const intensity = typeof r.intensity === "number" && !Number.isNaN(r.intensity) ? r.intensity : 0;
+      const eps = typeof r.epistemic === "string" ? r.epistemic.toLowerCase() : "inferred";
+      const ep = eps === "explicit" ? "explicit" : "inferred";
+      return {
+        id,
+        reaction_state: typeof r.reaction_state === "string" ? r.reaction_state : "",
+        epistemic: ep,
+        user_id: typeof r.user_id === "string" ? r.user_id : "",
+        intensity,
+        valence: typeof r.valence === "string" ? r.valence : undefined,
+        created_at: typeof r.created_at === "string" ? r.created_at : new Date(0).toISOString(),
+      };
+    })
+    .filter((x): x is ReflectiveReactionDTO => x != null && x.id.length > 0);
 }
 
 export type WikiHealthDTO = {

@@ -184,14 +184,19 @@ func (h *Instances) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 type ingestBody struct {
-	Text        string  `json:"text"`
-	UserID      *string `json:"user_id"`
-	SessionID   *string `json:"session_id"`
-	ValidFrom   *string `json:"valid_from"`
-	ValidUntil  *string `json:"valid_until"`
-	SourceLabel string  `json:"source_label"`
-	SourceTitle string  `json:"source_title"`
-	Concepts    []struct {
+	Text          string   `json:"text"`
+	UserID        *string  `json:"user_id"`
+	SessionID     *string  `json:"session_id"`
+	ValidFrom     *string  `json:"valid_from"`
+	ValidUntil    *string  `json:"valid_until"`
+	SourceLabel   string   `json:"source_label"`
+	SourceTitle   string   `json:"source_title"`
+	Consent       *bool    `json:"consent"`
+	ReactionState *string  `json:"reaction_state"`
+	Epistemic     *string  `json:"epistemic"`
+	Intensity     *float64 `json:"intensity"`
+	Valence       *string  `json:"valence"`
+	Concepts      []struct {
 		Title       string `json:"title"`
 		Description string `json:"description"`
 	} `json:"concepts"`
@@ -232,14 +237,19 @@ func (h *Instances) Ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.Ingest(r.Context(), p.UserID, id, memory.IngestInput{
-		Text:         body.Text,
-		UserScope:    body.UserID,
-		SessionScope: body.SessionID,
-		ValidFrom:    validFrom,
-		ValidUntil:   validUntil,
-		SourceLabel:  body.SourceLabel,
-		SourceTitle:  body.SourceTitle,
-		Concepts:     concepts,
+		Text:          body.Text,
+		UserScope:     body.UserID,
+		SessionScope:  body.SessionID,
+		ValidFrom:     validFrom,
+		ValidUntil:    validUntil,
+		SourceLabel:   body.SourceLabel,
+		SourceTitle:   body.SourceTitle,
+		Concepts:      concepts,
+		Consent:       body.Consent,
+		ReactionState: body.ReactionState,
+		Epistemic:     body.Epistemic,
+		Intensity:     body.Intensity,
+		Valence:       body.Valence,
 	})
 	if errors.Is(err, billing.ErrTokensExhausted) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
@@ -258,6 +268,11 @@ func (h *Instances) Ingest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		em := strings.ToLower(err.Error())
+		if strings.Contains(em, "consent required") || strings.Contains(em, "invalid reaction_state") {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+			return
+		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
@@ -379,6 +394,88 @@ func (h *Instances) EpisodicStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": stats})
+}
+
+func (h *Instances) ReflectiveStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	inst, err := h.svc.Get(r.Context(), p.UserID, id)
+	if err != nil {
+		if errors.Is(err, memory.ErrNotFound) {
+			WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+			return
+		}
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	if inst.MemoryType != "reflective" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "operation requires reflective memory instance")
+		return
+	}
+	stats, err := h.svc.ReflectiveStats(r.Context(), p.UserID, id)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": stats})
+}
+
+func (h *Instances) ListReflectiveReactions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	var userScope *string
+	if v := strings.TrimSpace(r.URL.Query().Get("user_id")); v != "" {
+		userScope = &v
+	}
+	limit := 100
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	inst, err := h.svc.Get(r.Context(), p.UserID, id)
+	if err != nil {
+		if errors.Is(err, memory.ErrNotFound) {
+			WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+			return
+		}
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	if inst.MemoryType != "reflective" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "operation requires reflective memory instance")
+		return
+	}
+	list, err := h.svc.ListReflectiveReactions(r.Context(), p.UserID, id, userScope, limit)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"reactions": list}})
 }
 
 func (h *Instances) ListEpisodicEpisodes(w http.ResponseWriter, r *http.Request) {

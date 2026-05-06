@@ -1,13 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
 import {
+  getReflectiveStats,
   ingestInstance,
+  listReflectiveReactions,
   patchInstance,
   type MemoryInstanceDTO,
+  type ReflectiveReactionDTO,
+  type ReflectiveStatsDTO,
 } from "@/lib/api";
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { getToken } from "@/lib/token";
@@ -15,32 +19,6 @@ import { getToken } from "@/lib/token";
 /** Reflective memory type accent — mnemoniqa-design-system */
 const COL = "#993556";
 type ReflectiveTab = "reactions" | "patterns" | "tensions" | "action_log" | "settings";
-
-const MOCK_STATS = {
-  patterns: 47,
-  patternsSub: "≥3 episodes each",
-  tensions: 12,
-  tensionsSub: "3 unresolved",
-  reactions: 284,
-  reactionsSub: "312 users tracked",
-  avgConfidence: "0.79",
-  avgConfidenceSub: "68% inferred",
-  repairQueue: 8,
-  repairQueueSub: "low confidence",
-} as const;
-
-const MOCK_REACTIONS: Array<{
-  state: string;
-  epistemic: "explicit" | "inferred";
-  user: string;
-  intensity: number;
-  age: string;
-}> = [
-  { state: "frustration", epistemic: "explicit", user: "user_alice", intensity: 0.82, age: "2d ago" },
-  { state: "clarity", epistemic: "inferred", user: "user_bob", intensity: 0.71, age: "1w ago" },
-  { state: "anxiety", epistemic: "explicit", user: "user_alice", intensity: 0.65, age: "3d ago" },
-  { state: "overwhelmed", epistemic: "inferred", user: "user_carol", intensity: 0.88, age: "5d ago" },
-];
 
 type PatternCardMock = {
   kind: "pattern" | "tension";
@@ -131,6 +109,22 @@ const MOCK_ACTION_LOG: ActionMock[] = [
   },
 ];
 
+function formatReactionAge(iso: string): string {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "—";
+  const sec = Math.max(0, Math.floor((Date.now() - t) / 1000));
+  if (sec < 60) return "just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 14) return `${d}d ago`;
+  const w = Math.floor(d / 7);
+  if (w < 9) return `${w}w ago`;
+  return `${Math.floor(d / 30)}mo ago`;
+}
+
 function KpiCell({
   label,
   value,
@@ -207,6 +201,10 @@ export function ReflectiveInstancePanels({
 
   const [reactionFilter, setReactionFilter] = useState("");
   const [epistemicFilter, setEpistemicFilter] = useState<"all" | "explicit" | "inferred">("all");
+  const [reflectiveStats, setReflectiveStats] = useState<ReflectiveStatsDTO | null>(null);
+  const [reflectiveReactions, setReflectiveReactions] = useState<ReflectiveReactionDTO[]>([]);
+  const [reflectiveLoading, setReflectiveLoading] = useState(false);
+  const [reflectiveErr, setReflectiveErr] = useState<string | null>(null);
 
   const consentRequired = useMemo(() => {
     const p = inst.config?.privacy as Record<string, unknown> | undefined;
@@ -229,14 +227,45 @@ export function ReflectiveInstancePanels({
 
   const displayId = inst.id.length > 12 ? `${inst.id.slice(0, 8)}…` : inst.id;
 
+  const loadReflective = useCallback(async () => {
+    if (!token) {
+      setReflectiveStats(null);
+      setReflectiveReactions([]);
+      setReflectiveLoading(false);
+      return;
+    }
+    setReflectiveLoading(true);
+    setReflectiveErr(null);
+    try {
+      const [s, r] = await Promise.all([
+        getReflectiveStats(token, instanceId),
+        listReflectiveReactions(token, instanceId, { limit: 200 }),
+      ]);
+      setReflectiveStats(s);
+      setReflectiveReactions(r);
+    } catch (e) {
+      setReflectiveErr(e instanceof Error ? e.message : "Could not load reflective data");
+      setReflectiveStats(null);
+      setReflectiveReactions([]);
+    } finally {
+      setReflectiveLoading(false);
+    }
+  }, [token, instanceId]);
+
+  useEffect(() => {
+    loadReflective();
+  }, [loadReflective]);
+
   const filteredReactions = useMemo(() => {
     const q = reactionFilter.trim().toLowerCase();
-    return MOCK_REACTIONS.filter((r) => {
-      if (epistemicFilter !== "all" && r.epistemic !== epistemicFilter) return false;
+    return reflectiveReactions.filter((r) => {
+      const ep = r.epistemic === "explicit" ? "explicit" : "inferred";
+      if (epistemicFilter !== "all" && ep !== epistemicFilter) return false;
       if (!q) return true;
-      return r.state.includes(q) || r.user.toLowerCase().includes(q);
+      const u = (r.user_id ?? "").toLowerCase();
+      return r.reaction_state.toLowerCase().includes(q) || u.includes(q);
     });
-  }, [reactionFilter, epistemicFilter]);
+  }, [reactionFilter, epistemicFilter, reflectiveReactions]);
 
   async function onPauseToggle() {
     if (!token) return;
@@ -265,10 +294,12 @@ export function ReflectiveInstancePanels({
         text: ingestText,
         user_id: ingestUser.trim() || undefined,
         source_label: "dashboard-reflective",
+        ...(consentRequired ? { consent: ingestConsent } : {}),
       });
       setIngestText("");
       setIngestOpen(false);
       onRefreshInstance();
+      await loadReflective();
     } catch (err) {
       setIngestErr(err instanceof Error ? err.message : "Ingest failed");
     } finally {
@@ -324,17 +355,40 @@ export function ReflectiveInstancePanels({
       </div>
 
       <div className="grid w-full min-w-0 grid-cols-2 border-b border-border bg-bg sm:grid-cols-3 lg:grid-cols-5">
-        <KpiCell label="Patterns" value={String(MOCK_STATS.patterns)} sub={MOCK_STATS.patternsSub} />
-        <KpiCell label="Tensions" value={String(MOCK_STATS.tensions)} sub={MOCK_STATS.tensionsSub} />
-        <KpiCell label="Reactions" value={String(MOCK_STATS.reactions)} sub={MOCK_STATS.reactionsSub} />
-        <KpiCell label="Avg confidence" value={MOCK_STATS.avgConfidence} sub={MOCK_STATS.avgConfidenceSub} />
+        <KpiCell
+          label="Patterns"
+          value={reflectiveLoading ? "—" : String(reflectiveStats?.patterns_count ?? 0)}
+          sub={reflectiveStats?.patterns_sub || "≥3 episodes each"}
+        />
+        <KpiCell
+          label="Tensions"
+          value={reflectiveLoading ? "—" : String(reflectiveStats?.tensions_count ?? 0)}
+          sub={reflectiveStats?.tensions_sub || "0 unresolved"}
+        />
+        <KpiCell
+          label="Reactions"
+          value={reflectiveLoading ? "—" : String(reflectiveStats?.reactions_count ?? 0)}
+          sub={reflectiveStats?.reactions_sub || `${reflectiveStats?.users_tracked ?? 0} users tracked`}
+        />
+        <KpiCell
+          label="Avg confidence"
+          value={
+            reflectiveLoading ? "—" : (reflectiveStats?.avg_confidence ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 })
+          }
+          sub={reflectiveStats?.avg_confidence_sub || `${reflectiveStats?.pct_inferred ?? 0}% inferred`}
+        />
         <KpiCell
           label="Repair queue"
-          value={String(MOCK_STATS.repairQueue)}
-          sub={MOCK_STATS.repairQueueSub}
+          value={reflectiveLoading ? "—" : String(reflectiveStats?.repair_queue ?? 0)}
+          sub={reflectiveStats?.repair_queue_sub || "low intensity"}
           className="border-r-0 sm:border-r lg:border-r-0"
         />
       </div>
+      {reflectiveErr ? (
+        <div className="border-b border-[#f09595] bg-[#fcebeb] px-4 py-2 text-[12px] text-[#a32d2d] sm:px-6 lg:px-7">
+          {reflectiveErr}
+        </div>
+      ) : null}
 
       <div className="relative z-20 border-b border-border bg-bg px-4 sm:px-6 lg:px-7">
         <nav className="flex flex-wrap gap-1 pt-1" aria-label="Reflective sections">
@@ -395,36 +449,48 @@ export function ReflectiveInstancePanels({
                     <div>Intensity</div>
                     <div className="text-right">Age</div>
                   </div>
-                  {filteredReactions.map((row, i) => (
-                    <div
-                      key={`${row.user}-${i}`}
-                      className="grid grid-cols-[1fr_100px_120px_140px_72px] items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-0"
-                    >
-                  <div className="flex items-center gap-2 font-medium text-ink">
-                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COL }} aria-hidden />
-                    <span className="lowercase">{row.state}</span>
-                  </div>
-                  <div>
-                    <EpistemicPill kind={row.epistemic} />
-                  </div>
-                  <div className="font-mono text-[12px] text-muted">{row.user}</div>
-                  <div className="flex items-center gap-2">
-                    <span className="relative h-2 w-[72px] shrink-0 overflow-hidden rounded-full bg-border" aria-hidden>
-                      <span
-                        className="absolute left-0 top-0 h-2 rounded-full"
-                        style={{ width: `${Math.round(row.intensity * 100)}%`, backgroundColor: COL }}
-                      />
-                    </span>
-                    <span className="w-10 shrink-0 tabular-nums text-[12px] text-muted">{row.intensity.toFixed(2)}</span>
-                  </div>
-                      <div className="text-right text-[12px] text-muted">{row.age}</div>
+                  {filteredReactions.length === 0 ? (
+                    <div className="px-4 py-8 text-center text-[13px] text-muted">
+                      {reflectiveLoading
+                        ? "Loading reactions…"
+                        : reflectiveReactions.length === 0
+                          ? "No reactions yet. Ingest a transcript to add rows."
+                          : "No reactions match this filter."}
                     </div>
-                  ))}
+                  ) : (
+                    filteredReactions.map((row) => (
+                      <div
+                        key={row.id}
+                        className="grid grid-cols-[1fr_100px_120px_140px_72px] items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-0"
+                      >
+                        <div className="flex items-center gap-2 font-medium text-ink">
+                          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COL }} aria-hidden />
+                          <span className="lowercase">{row.reaction_state}</span>
+                        </div>
+                        <div>
+                          <EpistemicPill kind={row.epistemic === "explicit" ? "explicit" : "inferred"} />
+                        </div>
+                        <div className="truncate font-mono text-[12px] text-muted">
+                          {row.user_id?.trim() ? row.user_id : "—"}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="relative h-2 w-[72px] shrink-0 overflow-hidden rounded-full bg-border" aria-hidden>
+                            <span
+                              className="absolute left-0 top-0 h-2 rounded-full"
+                              style={{ width: `${Math.round(row.intensity * 100)}%`, backgroundColor: COL }}
+                            />
+                          </span>
+                          <span className="w-10 shrink-0 tabular-nums text-[12px] text-muted">{row.intensity.toFixed(2)}</span>
+                        </div>
+                        <div className="text-right text-[12px] text-muted">{formatReactionAge(row.created_at)}</div>
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
             </div>
             <p className="mt-3 text-[11px] text-subtle">
-              Sample rows mirror the dashboard reference; live totals will populate when Reflective ingestion and listing are connected to the API.
+              KPIs and reactions load from the API. Pattern and tension extracts are not stored yet (placeholders show 0 until that pipeline ships).
             </p>
           </div>
         ) : null}
@@ -607,7 +673,7 @@ export function ReflectiveInstancePanels({
               Ingest episode
             </h2>
             <p className="mt-1 text-[12px] text-muted">
-              POST text to this instance. Reflective extraction will run when the pipeline is enabled on the server.
+              Saves a tracked reaction row (state, intensity, epistemic) for this reflective instance from the pasted text snapshot.
             </p>
             <form onSubmit={(e) => void onIngestSubmit(e)} className="mt-4 space-y-3">
               <div>
