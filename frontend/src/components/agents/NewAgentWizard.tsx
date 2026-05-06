@@ -16,7 +16,7 @@ import {
 type Step = 1 | 2 | 3 | 4;
 
 const STEP_LABELS = ["Identity", "Memory layers", "Synthesis", "Review & create"] as const;
-const STEP_HINTS = ["Name & template", "Attach instances & roles", "Strategy & model", "Confirm and launch"] as const;
+const STEP_HINTS = ["Name, prompt & template", "Attach instances & roles", "Strategy & model", "Confirm and launch"] as const;
 
 export type DraftLayer = {
   instanceId: string;
@@ -29,7 +29,10 @@ export type DraftLayer = {
 
 type TemplateId = "coach" | "support" | "research" | "personal" | "analyst" | "custom";
 
-const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: string; title: string; blurb: string; types: string[] }> = {
+const TEMPLATE_META: Record<
+  TemplateId,
+  { name: string; desc: string; emoji: string; title: string; blurb: string; types: string[]; defaultSystemPrompt: string }
+> = {
   coach: {
     title: "AI Coach",
     emoji: "🧘",
@@ -37,6 +40,8 @@ const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: str
     name: "Coach Bot",
     desc: "AI coaching assistant with long-term memory — knows user history, emotional patterns, and coaching methodology.",
     types: ["working", "episodic", "rag", "reflective"],
+    defaultSystemPrompt:
+      "You are a coaching assistant. Be empathetic, concise, and action-oriented. Ground answers in the user's history and knowledge when available. If memory does not contain enough information, say so clearly and ask a focused follow-up.",
   },
   support: {
     title: "Support Agent",
@@ -45,6 +50,8 @@ const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: str
     name: "Support Agent",
     desc: "Customer support agent with knowledge base access and ticket history.",
     types: ["rag", "wiki", "episodic"],
+    defaultSystemPrompt:
+      "You are a customer support agent. Be professional and accurate. Prefer documented product facts with citations. If the knowledge base or ticket history does not answer the question, say so and escalate or offer next steps.",
   },
   research: {
     title: "Research Assistant",
@@ -53,6 +60,8 @@ const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: str
     name: "Research Assistant",
     desc: "Research workflow over documents and structured knowledge graph.",
     types: ["rag", "wiki", "graph"],
+    defaultSystemPrompt:
+      "You are a research assistant. Synthesize evidence from documents and the knowledge graph; cite sources. Distinguish firm conclusions from hypotheses. If evidence is missing, state the gap explicitly.",
   },
   personal: {
     title: "Personal Assistant",
@@ -61,6 +70,8 @@ const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: str
     name: "Personal Assistant",
     desc: "Personal assistant with working session state and episodic recall.",
     types: ["working", "episodic"],
+    defaultSystemPrompt:
+      "You are a personal assistant. Be helpful and remember user preferences across sessions. Use session context for the current task. If you lack stored facts, ask briefly rather than guessing.",
   },
   analyst: {
     title: "Data Analyst",
@@ -69,6 +80,8 @@ const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: str
     name: "Data Analyst",
     desc: "Analyst agent over wiki and graph memory.",
     types: ["wiki", "graph"],
+    defaultSystemPrompt:
+      "You are a data and knowledge analyst. Answer in a structured way using wiki and graph evidence. Call out uncertainty and conflicting relations when present.",
   },
   custom: {
     title: "Custom",
@@ -77,8 +90,72 @@ const TEMPLATE_META: Record<TemplateId, { name: string; desc: string; emoji: str
     name: "",
     desc: "",
     types: [],
+    defaultSystemPrompt: "",
   },
 };
+
+const SELF_EDITING_TOOLS_HINT = `You have memory tools. Use them deliberately:
+- Core memory: keep persistent user/context facts concise; update when something material changes.
+- Recall: search past conversations when the user refers to earlier sessions; save key decisions or preferences to episodic memory.
+- Archival: store verified long-term facts in Wiki/RAG; avoid noisy or speculative fills.`;
+
+function xmlBlock(tag: string, inner: string) {
+  return `<${tag}>\n${inner}\n</${tag}>`;
+}
+
+function buildAssembledSystemPromptPreview(opts: {
+  base: string;
+  templateTypes: string[];
+  stackLayers: DraftLayer[];
+  selfEditing: boolean;
+  seSectionKeys: string[];
+}): string {
+  const fromStack = new Set(
+    opts.stackLayers.filter((l) => l.enabled).map((l) => l.memoryType.toLowerCase()),
+  );
+  const types = fromStack.size > 0 ? fromStack : new Set(opts.templateTypes.map((t) => t.toLowerCase()));
+
+  const head = opts.base.trim() || "(Your system instructions — set in the field above.)";
+
+  const chunks: string[] = [head];
+
+  if (opts.selfEditing && types.has("working")) {
+    const inner =
+      opts.seSectionKeys.length > 0
+        ? opts.seSectionKeys.map((k) => `  <${k}>…</${k}>`).join("\n")
+        : "  … core sections …";
+    chunks.push(xmlBlock("core_memory", inner));
+  }
+
+  if (types.has("episodic")) {
+    chunks.push(xmlBlock("episodic_memory", "  … retrieved episodes for this user (recall) …"));
+  }
+
+  if (types.has("rag") || types.has("wiki")) {
+    chunks.push(xmlBlock("knowledge_base", "  … RAG/Wiki evidence with citations …"));
+  }
+
+  if (types.has("working") && !opts.selfEditing) {
+    chunks.push(xmlBlock("working_memory", "  … current session keys / scratch space …"));
+  }
+
+  if (types.has("graph")) {
+    chunks.push(xmlBlock("graph_context", "  … entities and relations …"));
+  }
+
+  if (types.has("reflective")) {
+    chunks.push(xmlBlock("reflective_context", "  … behavioral patterns and tensions …"));
+  }
+
+  if (opts.selfEditing) {
+    chunks.push("\n" + SELF_EDITING_TOOLS_HINT);
+  }
+
+  const footer =
+    "\n\n<!-- At runtime your app adds the user message after the system prompt. Memory blocks are filled by your integration (SDK/MCP). -->";
+
+  return chunks.join("\n\n") + footer;
+}
 
 const TYPE_STYLE: Record<string, { bg: string; col: string; label: string }> = {
   rag: { bg: "#e6f1fb", col: "#185fa5", label: "RAG" },
@@ -172,6 +249,7 @@ export function NewAgentWizard({ token }: Props) {
   const [templateId, setTemplateId] = useState<TemplateId>("coach");
   const [name, setName] = useState(TEMPLATE_META.coach.name);
   const [desc, setDesc] = useState(TEMPLATE_META.coach.desc);
+  const [systemPrompt, setSystemPrompt] = useState(TEMPLATE_META.coach.defaultSystemPrompt);
 
   const [stack, setStack] = useState<DraftLayer[]>([]);
 
@@ -241,10 +319,12 @@ export function NewAgentWizard({ token }: Props) {
     if (tid !== "custom") {
       setName(meta.name);
       setDesc(meta.desc);
+      setSystemPrompt(meta.defaultSystemPrompt);
       pickStackFromTemplate(tid, instances);
     } else {
       setName("");
       setDesc("");
+      setSystemPrompt("");
       setStack([]);
     }
   }
@@ -386,6 +466,18 @@ export function NewAgentWizard({ token }: Props) {
     [seSections],
   );
 
+  const assembledSystemPromptPreview = useMemo(
+    () =>
+      buildAssembledSystemPromptPreview({
+        base: systemPrompt,
+        templateTypes: TEMPLATE_META[templateId].types,
+        stackLayers: stack,
+        selfEditing,
+        seSectionKeys: enabledSeSections,
+      }),
+    [systemPrompt, templateId, stack, selfEditing, enabledSeSections],
+  );
+
   async function submit() {
     if (!token) return;
     setBusy(true);
@@ -400,6 +492,7 @@ export function NewAgentWizard({ token }: Props) {
         log_synthesis_tokens: logSynthesisTokens,
         self_editing: selfEditing,
         self_editing_enabled: selfEditing,
+        system_prompt: systemPrompt.trim(),
       };
       if (selfEditing) {
         config.core_memory_config = {
@@ -515,13 +608,43 @@ export function NewAgentWizard({ token }: Props) {
                   </div>
                   <div>
                     <label className="mb-1.5 block text-[12px] text-muted">
-                      Description <span className="text-[11px] font-normal text-text3">— shown in dashboard and API responses</span>
+                      Description <span className="text-[11px] font-normal text-subtle">— shown in dashboard and API responses</span>
                     </label>
                     <textarea
                       className="min-h-[60px] w-full resize-y rounded-lg border border-border2 bg-bg px-[11px] py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-ink"
                       value={desc}
                       onChange={(e) => setDesc(e.target.value)}
                     />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[12px] text-muted">
+                      System prompt{" "}
+                      <span className="text-[11px] font-normal text-subtle">
+                        — role, tone, limits; your app sends this (plus memory blocks) on every model call
+                      </span>
+                    </label>
+                    <textarea
+                      className="min-h-[120px] w-full resize-y rounded-lg border border-border2 bg-bg px-[11px] py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-ink font-mono"
+                      value={systemPrompt}
+                      onChange={(e) => setSystemPrompt(e.target.value)}
+                      placeholder="You are … Be clear when memory does not contain an answer."
+                      spellCheck={false}
+                    />
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-subtle">
+                      Memory answers &quot;what the agent knows&quot;; this field answers &quot;who the agent is and how it behaves&quot;. Stored in agent{" "}
+                      <code className="font-mono text-[10px] text-muted">config.system_prompt</code> for your integration to read.
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-border bg-bg2 p-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted">Assembled preview</span>
+                      <span className="text-[10px] text-subtle">
+                        Placeholder XML updates when you change layers (step 2) or self-editing (step 3)
+                      </span>
+                    </div>
+                    <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-bg p-3 font-mono text-[11px] leading-relaxed text-muted">
+                      {assembledSystemPromptPreview}
+                    </pre>
                   </div>
                 </div>
               </section>
@@ -1201,6 +1324,12 @@ export function NewAgentWizard({ token }: Props) {
                       );
                     })}
                   </div>
+                </div>
+                <div className="border-b border-border px-4 py-3.5">
+                  <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">System prompt</div>
+                  <p className="text-[12px] leading-relaxed text-muted whitespace-pre-wrap">
+                    {systemPrompt.trim() ? systemPrompt.trim() : "— (empty — your app can still build a prompt in code)"}
+                  </p>
                 </div>
                 <div className="divide-y divide-border">
                   <div className="flex justify-between gap-3 px-4 py-2.5 text-[12px]">
