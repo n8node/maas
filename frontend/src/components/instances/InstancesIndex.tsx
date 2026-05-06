@@ -26,7 +26,8 @@ import {
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
-type FilterType = "all" | "rag" | "wiki" | "episodic";
+const MEMORY_TYPE_FILTERS = ["rag", "wiki", "episodic", "working", "graph", "reflective"] as const;
+type FilterType = "all" | (typeof MEMORY_TYPE_FILTERS)[number];
 type SortKey = "updated" | "name";
 type ViewMode = "grid" | "list";
 
@@ -260,10 +261,10 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search instances…"
-            className="w-full max-w-md rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] outline-none focus:border-[#888] lg:flex-1"
+            className="h-[38px] min-h-[38px] w-full min-w-0 flex-1 rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] outline-none focus:border-[#888]"
           />
           <div className="flex flex-wrap items-center gap-2">
-            {(["all", "rag", "wiki", "episodic"] as const).map((ft) => (
+            {(["all", ...MEMORY_TYPE_FILTERS] as const).map((ft) => (
               <button
                 key={ft}
                 type="button"
