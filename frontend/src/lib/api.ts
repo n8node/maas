@@ -367,14 +367,26 @@ export async function listAgents(token: string): Promise<AgentDTO[]> {
   return Array.isArray(data.data?.agents) ? data.data!.agents! : [];
 }
 
-export async function createAgent(token: string, name: string, description?: string): Promise<string> {
+export async function createAgent(
+  token: string,
+  name: string,
+  description?: string,
+  config?: Record<string, unknown>,
+): Promise<string> {
+  const payload: Record<string, unknown> = {
+    name,
+    description: description ?? "",
+  };
+  if (config && typeof config === "object") {
+    payload.config = config;
+  }
   const res = await fetch(`${API_BASE}/agents`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ name, description: description ?? "" }),
+    body: JSON.stringify(payload),
   });
   const data = (await parseJson(res)) as { data?: { agent_id?: string } } & Partial<ApiErrBody>;
   if (!res.ok) {
