@@ -5,6 +5,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { InstancesShell } from "@/components/instances/InstancesShell";
+import { MemoryTypePickerStep } from "@/components/instances/MemoryTypePickerStep";
+import {
+  filterMemoryTypePickerSpecs,
+  isMemoryKindFromUrl,
+  memoryTypePickerSpec,
+  type MemoryKind,
+  type MemoryTypeFilter,
+} from "@/components/instances/memoryTypePickerData";
 import {
   GRAPH_STEP_HINTS,
   GRAPH_STEP_LABELS,
@@ -33,8 +41,6 @@ import { markOnboardingInstanceCreated } from "@/lib/onboardingStorage";
 import { getToken } from "@/lib/token";
 import clsx from "clsx";
 
-type MemoryKind = "rag" | "wiki" | "episodic" | "working" | "graph" | "reflective";
-
 const STANDARD_STEP_LABELS = ["Memory type", "Configuration", "Ingest & sources", "Confirm & create"] as const;
 const EPISODIC_STEP_LABELS = ["Basics", "Decay", "Bi-temporal", "Scoping", "Review & create"] as const;
 const WORKING_STEP_LABELS = ["Basics", "TTL & expiry", "Session keys", "Self-editing", "Review & create"] as const;
@@ -52,59 +58,6 @@ const EPISODIC_STEP_HINTS = [
   "user_id & session_id",
   "Confirm and launch",
 ] as const;
-
-const MEMORY_TYPES: Array<{
-  id: MemoryKind;
-  name: string;
-  badge?: string;
-  bg: string;
-  col: string;
-  desc: string;
-}> = [
-  {
-    id: "wiki",
-    name: "Wiki",
-    badge: "Popular",
-    bg: "#eeedfe",
-    col: "#534ab7",
-    desc: "Concept hypotheses with full lineage",
-  },
-  {
-    id: "rag",
-    name: "RAG",
-    bg: "#e6f1fb",
-    col: "#185fa5",
-    desc: "Vector search over documents",
-  },
-  {
-    id: "episodic",
-    name: "Episodic",
-    bg: "#eaf3de",
-    col: "#3b6d11",
-    desc: "Chronological memory with decay",
-  },
-  {
-    id: "working",
-    name: "Working",
-    bg: "#faeeda",
-    col: "#854f0b",
-    desc: "Short-term key-value store with TTL",
-  },
-  {
-    id: "graph",
-    name: "Graph",
-    bg: "#faece7",
-    col: "#993c1d",
-    desc: "Typed entities and relations with traverse and repair queue",
-  },
-  {
-    id: "reflective",
-    name: "Reflective",
-    bg: "#fbeaf0",
-    col: "#993556",
-    desc: "Reactions, cross-episode patterns, and behavioural tensions",
-  },
-];
 
 /** Default model ids stored in instance config; runtime follows server settings. */
 const DEFAULT_INSTANCE_MODEL_REFS = {
@@ -319,18 +272,13 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   const searchParams = useSearchParams();
   const token = getToken() ?? "";
   const requestedType = searchParams.get("type");
-  const defaultType: MemoryKind =
-    requestedType === "rag" ||
-    requestedType === "wiki" ||
-    requestedType === "episodic" ||
-    requestedType === "working" ||
-    requestedType === "graph" ||
-    requestedType === "reflective"
-      ? requestedType
-      : "wiki";
+  const defaultType: MemoryKind = isMemoryKindFromUrl(requestedType) ? requestedType : "wiki";
 
   const [step, setStep] = useState(1);
   const [memoryType, setMemoryType] = useState<MemoryKind>(defaultType);
+  const [typeFilter, setTypeFilter] = useState<MemoryTypeFilter>("all");
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [step1HasExplicitPick, setStep1HasExplicitPick] = useState(() => isMemoryKindFromUrl(requestedType));
   const workingForm = useWorkingMemoryForm();
   const graphForm = useGraphMemoryForm();
   const reflectiveForm = useReflectiveMemoryForm();
@@ -399,9 +347,10 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
   useEffect(() => {
     const t = searchParams.get("type");
-    if (t === "rag" || t === "wiki" || t === "episodic" || t === "working" || t === "graph" || t === "reflective") {
+    if (isMemoryKindFromUrl(t)) {
       setMemoryType(t);
       setStep(1);
+      setStep1HasExplicitPick(true);
       if (t === "episodic") setName("Coach Bot History");
       if (t === "working") setName("Session Context");
       if (t === "reflective") setName("User Behavioural Patterns");
@@ -512,6 +461,10 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   }
 
   function canContinue(): boolean {
+    if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 1) {
+      const visible = filterMemoryTypePickerSpecs(typeFilter).some((s) => s.id === memoryType);
+      return step1HasExplicitPick && visible;
+    }
     if (isReflectiveWizard && step === 1) return name.trim().length > 0;
     if (isReflectiveWizard && step === 2) return reflectiveForm.reactions.size > 0;
     if (isEpisodicWizard && step === 1) return name.trim().length > 0;
@@ -588,7 +541,23 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     }
   }
 
-  const typeMeta = MEMORY_TYPES.find((t) => t.id === memoryType) ?? MEMORY_TYPES[0];
+  const pickerSpec = memoryTypePickerSpec(memoryType);
+  const typeMetaName = pickerSpec?.name ?? "Memory";
+
+  function onPickerSelectType(kind: MemoryKind | null) {
+    if (kind === null) {
+      setStep1HasExplicitPick(false);
+      return;
+    }
+    setMemoryType(kind);
+    setStep1HasExplicitPick(true);
+    setStep(1);
+    if (kind === "working") setName("Session Context");
+    else if (kind === "episodic") setName("Coach Bot History");
+    else if (kind === "reflective") setName("User Behavioural Patterns");
+    else if (kind === "graph") setName("Entity Graph");
+    else setName("Product Knowledge Base");
+  }
 
   function planAllowsMemoryType(id: MemoryKind): boolean {
     const allowed = billing?.plan?.allowed_memory_types;
@@ -724,62 +693,16 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto px-7 py-7">
             {!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 1 ? (
-              <>
-                <h1 className="text-base font-medium tracking-tight text-ink">Choose memory type</h1>
-                <p className="mt-1 text-[13px] text-muted">Select the type of memory that fits your use case.</p>
-                <div className="mt-7 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  {MEMORY_TYPES.map((t) => {
-                    const sel = memoryType === t.id;
-                    const allowed = planAllowsMemoryType(t.id);
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        disabled={!allowed}
-                        title={!allowed ? "Not included in your current plan" : undefined}
-                        onClick={() => {
-                          if (!allowed) return;
-                          setMemoryType(t.id);
-                          setStep(1);
-                          if (t.id === "working") setName("Session Context");
-                          else if (t.id === "episodic") setName("Coach Bot History");
-                          else if (t.id === "reflective") setName("User Behavioural Patterns");
-                          else if (t.id === "graph") setName("Entity Graph");
-                          else setName("Product Knowledge Base");
-                        }}
-                        className={clsx(
-                          "relative rounded-[12px] border bg-bg p-3.5 text-left transition-colors",
-                          !allowed && "cursor-not-allowed opacity-50",
-                          allowed && sel && "border-2 border-ink",
-                          allowed && !sel && "border border-border hover:border-border2",
-                          !allowed && "border border-border",
-                        )}
-                      >
-                        <div
-                          className="mb-2.5 flex h-8 w-8 items-center justify-center rounded-[7px]"
-                          style={{ background: t.bg }}
-                        >
-                          <span className="h-3.5 w-3.5 rounded-full" style={{ background: t.col }} />
-                        </div>
-                        <div className="text-[13px] font-medium text-ink">{t.name}</div>
-                        <div className="mt-1 text-[11px] leading-snug text-subtle">{t.desc}</div>
-                        {t.badge && !sel ? (
-                          <span className="absolute right-2.5 top-2.5 rounded bg-[#eeedfe] px-1.5 py-0.5 text-[9px] font-medium text-[#534ab7]">
-                            {t.badge}
-                          </span>
-                        ) : null}
-                        {sel ? (
-                          <span className="absolute right-2.5 top-2.5 flex h-4 w-4 items-center justify-center rounded-full bg-ink">
-                            <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden>
-                              <polyline points="1,4 3,6 7,2" stroke="white" strokeWidth="1.2" strokeLinecap="round" />
-                            </svg>
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
+              <MemoryTypePickerStep
+                memoryType={memoryType}
+                step1HasExplicitPick={step1HasExplicitPick}
+                typeFilter={typeFilter}
+                onTypeFilterChange={setTypeFilter}
+                compareOpen={compareOpen}
+                onCompareOpenChange={setCompareOpen}
+                onSelectType={onPickerSelectType}
+                planAllowsMemoryType={planAllowsMemoryType}
+              />
             ) : null}
 
             {isWorkingWizard ? (
@@ -1485,7 +1408,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
             {!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 2 ? (
               <>
-                <h1 className="text-base font-medium tracking-tight text-ink">Configure {typeMeta.name} memory</h1>
+                <h1 className="text-base font-medium tracking-tight text-ink">Configure {typeMetaName} memory</h1>
                 <p className="mt-1 text-[13px] text-muted">Customize the instance settings. You can change these later.</p>
 
                 <div className="mt-6 space-y-6">
@@ -1750,7 +1673,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                 <div className="mt-6 rounded-[12px] border border-border bg-bg px-4 py-3">
                   {(
                     [
-                      ["Memory type", typeMeta.name],
+                      ["Memory type", typeMetaName],
                       ["Name", name.trim() || "—"],
                       ["Models", "Mnemoniqa defaults"],
                       ["User_id scoping", userScoping ? "Enabled" : "Disabled"],
@@ -1915,7 +1838,12 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
           <footer className="flex shrink-0 items-center justify-between border-t border-border bg-bg px-7 py-3.5">
             <span className="text-[12px] text-subtle">
-              Step {step} of {maxStep} — {stepLabels[step - 1]}
+              {!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 1
+                ? step1HasExplicitPick &&
+                  filterMemoryTypePickerSpecs(typeFilter).some((s) => s.id === memoryType)
+                  ? `${typeMetaName} selected — click Continue to configure`
+                  : "Select a memory type to continue"
+                : `Step ${step} of ${maxStep} — ${stepLabels[step - 1]}`}
             </span>
             <div className="flex gap-2">
               <button
@@ -1941,10 +1869,27 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                           ? "bg-[#993c1d] text-white"
                           : isReflectiveWizard
                             ? "bg-[#7c2d87] text-white"
-                            : "bg-ink text-bg",
+                            : step === 1
+                              ? "text-white"
+                              : "bg-ink text-bg",
                   )}
+                  style={
+                    !isEpisodicWizard &&
+                    !isWorkingWizard &&
+                    !isGraphWizard &&
+                    !isReflectiveWizard &&
+                    step === 1
+                      ? { backgroundColor: pickerSpec?.accent ?? "#1a1a1a" }
+                      : undefined
+                  }
                 >
-                  {isEpisodicWizard || isWorkingWizard || isGraphWizard || isReflectiveWizard ? "Continue →" : "Continue"}
+                  {isEpisodicWizard || isWorkingWizard || isGraphWizard || isReflectiveWizard
+                    ? "Continue →"
+                    : step === 1
+                      ? canContinue()
+                        ? `Continue with ${typeMetaName} →`
+                        : "Continue →"
+                      : "Continue"}
                 </button>
               ) : (
                 <button
