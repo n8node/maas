@@ -278,10 +278,13 @@ func (h *Instances) Ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"chunks_added":         res.ChunksAdded,
-			"tokens_consumed":      res.TokensConsumed,
-			"wiki_concepts_added":  res.WikiConceptsAdded,
+			"chunks_added":          res.ChunksAdded,
+			"tokens_consumed":     res.TokensConsumed,
+			"wiki_concepts_added": res.WikiConceptsAdded,
 			"wiki_extraction_note": res.WikiExtractionNote,
+			"graph_entities_added":   res.GraphEntitiesAdded,
+			"graph_relations_added":  res.GraphRelationsAdded,
+			"graph_extraction_note":  res.GraphExtractionNote,
 		},
 	})
 }
@@ -787,6 +790,208 @@ func (h *Instances) DeleteChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Instances) GraphStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	st, err := h.svc.GraphStats(r.Context(), p.UserID, id)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrInvalidType) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": st})
+}
+
+func (h *Instances) GraphEntities(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	limit := 100
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	rows, err := h.svc.GraphListEntities(r.Context(), p.UserID, id, limit)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrInvalidType) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"entities": rows}})
+}
+
+func (h *Instances) GraphRelations(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	limit := 200
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	rows, err := h.svc.GraphListRelations(r.Context(), p.UserID, id, limit)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrInvalidType) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"relations": rows}})
+}
+
+func (h *Instances) GraphRepairQueue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	limit := 50
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			limit = n
+		}
+	}
+	rows, err := h.svc.GraphListRepair(r.Context(), p.UserID, id, limit)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrInvalidType) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"items": rows}})
+}
+
+type graphTraverseBody struct {
+	StartEntityID *string `json:"start_entity_id"`
+	StartName     string  `json:"start_name"`
+	Depth         int     `json:"depth"`
+	UserID        *string `json:"user_id"`
+}
+
+func (h *Instances) GraphTraverse(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	var body graphTraverseBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	in := memory.GraphTraverseInput{
+		StartName: strings.TrimSpace(body.StartName),
+		Depth:     body.Depth,
+		UserScope: body.UserID,
+	}
+	if body.StartEntityID != nil && strings.TrimSpace(*body.StartEntityID) != "" {
+		eid, err := uuid.Parse(strings.TrimSpace(*body.StartEntityID))
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid start_entity_id")
+			return
+		}
+		in.StartEntityID = &eid
+	}
+	res, err := h.svc.GraphTraverse(r.Context(), p.UserID, id, in)
+	if errors.Is(err, billing.ErrTokensExhausted) {
+		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
+		return
+	}
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrInvalidType) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": res})
 }
 
 func parseOptionalTimestamp(raw *string) (*time.Time, error) {

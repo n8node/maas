@@ -711,6 +711,9 @@ export type IngestResultDTO = {
   tokens_consumed: number;
   wiki_concepts_added?: number;
   wiki_extraction_note?: string;
+  graph_entities_added?: number;
+  graph_relations_added?: number;
+  graph_extraction_note?: string;
 };
 
 export async function ingestInstance(
@@ -800,6 +803,244 @@ export async function queryInstance(
     tokens_used: typeof d.tokens_used === "number" && !Number.isNaN(d.tokens_used) ? d.tokens_used : 0,
     synthesized,
     wiki_related_concepts,
+  };
+}
+
+export type GraphStatsDTO = {
+  entities_count: number;
+  relations_count: number;
+  repair_open_count: number;
+  avg_confidence: number;
+  disputed_count: number;
+  entity_types_count: number;
+};
+
+export async function getGraphStats(token: string, instanceId: string): Promise<GraphStatsDTO> {
+  const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/graph/stats`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load graph stats");
+  }
+  const d = data.data;
+  if (!d || typeof d !== "object") {
+    return {
+      entities_count: 0,
+      relations_count: 0,
+      repair_open_count: 0,
+      avg_confidence: 0,
+      disputed_count: 0,
+      entity_types_count: 0,
+    };
+  }
+  const o = d as Record<string, unknown>;
+  const num = (k: string) => (typeof o[k] === "number" && !Number.isNaN(o[k] as number) ? (o[k] as number) : 0);
+  return {
+    entities_count: Math.floor(num("entities_count")),
+    relations_count: Math.floor(num("relations_count")),
+    repair_open_count: Math.floor(num("repair_open_count")),
+    avg_confidence: num("avg_confidence"),
+    disputed_count: Math.floor(num("disputed_count")),
+    entity_types_count: Math.floor(num("entity_types_count")),
+  };
+}
+
+export type GraphEntityDTO = {
+  id: string;
+  name: string;
+  entity_type: string;
+  description: string;
+  confidence: number;
+  state: string;
+  relation_count: number;
+};
+
+export async function listGraphEntities(token: string, instanceId: string, limit?: number): Promise<GraphEntityDTO[]> {
+  const sp = new URLSearchParams();
+  if (typeof limit === "number" && limit > 0) sp.set("limit", String(Math.floor(limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/graph/entities${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { entities?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list graph entities");
+  }
+  const raw = data.data?.entities;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((x): GraphEntityDTO | null => {
+      if (!x || typeof x !== "object") return null;
+      const r = x as Record<string, unknown>;
+      const id = typeof r.id === "string" ? r.id : "";
+      if (!id) return null;
+      return {
+        id,
+        name: typeof r.name === "string" ? r.name : "",
+        entity_type: typeof r.entity_type === "string" ? r.entity_type : "",
+        description: typeof r.description === "string" ? r.description : "",
+        confidence: typeof r.confidence === "number" && !Number.isNaN(r.confidence) ? r.confidence : 0,
+        state: typeof r.state === "string" ? r.state : "",
+        relation_count:
+          typeof r.relation_count === "number" && !Number.isNaN(r.relation_count) ? Math.floor(r.relation_count) : 0,
+      };
+    })
+    .filter((x): x is GraphEntityDTO => x != null);
+}
+
+export type GraphRelationDTO = {
+  id: string;
+  from_entity_id: string;
+  from_name: string;
+  to_entity_id: string;
+  to_name: string;
+  relation_type: string;
+  confidence: number;
+  state: string;
+};
+
+export async function listGraphRelations(token: string, instanceId: string, limit?: number): Promise<GraphRelationDTO[]> {
+  const sp = new URLSearchParams();
+  if (typeof limit === "number" && limit > 0) sp.set("limit", String(Math.floor(limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/graph/relations${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { relations?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list graph relations");
+  }
+  const raw = data.data?.relations;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((x): GraphRelationDTO | null => {
+      if (!x || typeof x !== "object") return null;
+      const r = x as Record<string, unknown>;
+      const id = typeof r.id === "string" ? r.id : "";
+      if (!id) return null;
+      return {
+        id,
+        from_entity_id: typeof r.from_entity_id === "string" ? r.from_entity_id : "",
+        from_name: typeof r.from_name === "string" ? r.from_name : "",
+        to_entity_id: typeof r.to_entity_id === "string" ? r.to_entity_id : "",
+        to_name: typeof r.to_name === "string" ? r.to_name : "",
+        relation_type: typeof r.relation_type === "string" ? r.relation_type : "",
+        confidence: typeof r.confidence === "number" && !Number.isNaN(r.confidence) ? r.confidence : 0,
+        state: typeof r.state === "string" ? r.state : "",
+      };
+    })
+    .filter((x): x is GraphRelationDTO => x != null);
+}
+
+export type GraphRepairItemDTO = {
+  id: string;
+  reason: string;
+  priority: string;
+  status: string;
+  entity_id?: string;
+  relation_id?: string;
+  created_at: string;
+};
+
+export async function listGraphRepairQueue(token: string, instanceId: string, limit?: number): Promise<GraphRepairItemDTO[]> {
+  const sp = new URLSearchParams();
+  if (typeof limit === "number" && limit > 0) sp.set("limit", String(Math.floor(limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/graph/repair-queue${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { items?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list repair queue");
+  }
+  const raw = data.data?.items;
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((x): GraphRepairItemDTO | null => {
+      if (!x || typeof x !== "object") return null;
+      const r = x as Record<string, unknown>;
+      const id = typeof r.id === "string" ? r.id : "";
+      if (!id) return null;
+      const o: GraphRepairItemDTO = {
+        id,
+        reason: typeof r.reason === "string" ? r.reason : "",
+        priority: typeof r.priority === "string" ? r.priority : "",
+        status: typeof r.status === "string" ? r.status : "",
+        created_at: typeof r.created_at === "string" ? r.created_at : "",
+      };
+      if (typeof r.entity_id === "string" && r.entity_id) o.entity_id = r.entity_id;
+      if (typeof r.relation_id === "string" && r.relation_id) o.relation_id = r.relation_id;
+      return o;
+    })
+    .filter((x): x is GraphRepairItemDTO => x != null);
+}
+
+export type GraphTraverseEdgeDTO = {
+  from_entity_id: string;
+  from_name: string;
+  relation_type: string;
+  to_entity_id: string;
+  to_name: string;
+  confidence: number;
+};
+
+export type GraphTraverseResultDTO = {
+  start_entity_id: string;
+  start_entity_name: string;
+  depth: number;
+  edges: GraphTraverseEdgeDTO[];
+  entities_visited: number;
+};
+
+export async function traverseGraph(
+  token: string,
+  instanceId: string,
+  body: { start_entity_id?: string; start_name?: string; depth?: number; user_id?: string },
+): Promise<GraphTraverseResultDTO> {
+  const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/graph/traverse`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Traverse failed");
+  }
+  const d = data.data;
+  if (!d || typeof d !== "object") {
+    throw new Error("Invalid traverse response");
+  }
+  const o = d as Record<string, unknown>;
+  const edgesRaw = o.edges;
+  const edges: GraphTraverseEdgeDTO[] = [];
+  if (Array.isArray(edgesRaw)) {
+    for (const e of edgesRaw) {
+      if (!e || typeof e !== "object") continue;
+      const er = e as Record<string, unknown>;
+      edges.push({
+        from_entity_id: typeof er.from_entity_id === "string" ? er.from_entity_id : "",
+        from_name: typeof er.from_name === "string" ? er.from_name : "",
+        relation_type: typeof er.relation_type === "string" ? er.relation_type : "",
+        to_entity_id: typeof er.to_entity_id === "string" ? er.to_entity_id : "",
+        to_name: typeof er.to_name === "string" ? er.to_name : "",
+        confidence: typeof er.confidence === "number" && !Number.isNaN(er.confidence) ? er.confidence : 0,
+      });
+    }
+  }
+  return {
+    start_entity_id: typeof o.start_entity_id === "string" ? o.start_entity_id : "",
+    start_entity_name: typeof o.start_entity_name === "string" ? o.start_entity_name : "",
+    depth: typeof o.depth === "number" && !Number.isNaN(o.depth) ? Math.floor(o.depth) : 0,
+    edges,
+    entities_visited:
+      typeof o.entities_visited === "number" && !Number.isNaN(o.entities_visited) ? Math.floor(o.entities_visited) : 0,
   };
 }
 

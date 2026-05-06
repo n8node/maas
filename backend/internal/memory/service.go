@@ -315,11 +315,14 @@ type IngestInput struct {
 }
 
 type IngestResult struct {
-	ChunksAdded        int
-	TokensConsumed     int64
-	SourceID           uuid.UUID // wiki_sources.id for wiki ingests; zero for RAG JSON ingest.
-	WikiConceptsAdded  int       // concepts inserted by auto-extract (wiki only)
-	WikiExtractionNote string    // non-empty if extraction skipped/failed (wiki only)
+	ChunksAdded           int
+	TokensConsumed        int64
+	SourceID              uuid.UUID // wiki_sources.id for wiki ingests; zero for RAG JSON ingest.
+	WikiConceptsAdded     int       // concepts inserted by auto-extract (wiki only)
+	WikiExtractionNote    string    // non-empty if extraction skipped/failed (wiki only)
+	GraphEntitiesAdded    int
+	GraphRelationsAdded   int
+	GraphExtractionNote   string
 }
 
 func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in IngestInput) (*IngestResult, error) {
@@ -338,6 +341,8 @@ func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in I
 		return nil, fmt.Errorf("working memory: use session key API (PUT /sessions/:session_id/keys/:key), not text ingest")
 	case "reflective":
 		return s.ingestReflective(ctx, userID, instanceID, inst, in)
+	case "graph":
+		return s.ingestGraph(ctx, userID, instanceID, inst, in)
 	default:
 		return nil, ErrInvalidType
 	}
@@ -439,6 +444,8 @@ func (s *Service) Query(ctx context.Context, userID, instanceID uuid.UUID, in Qu
 		return s.queryWiki(ctx, userID, instanceID, in)
 	case "episodic":
 		return s.queryEpisodic(ctx, userID, instanceID, inst, in)
+	case "graph":
+		return s.queryGraph(ctx, userID, instanceID, in)
 	case "working":
 		return nil, fmt.Errorf("working memory: use session key API for reads, not text query")
 	default:

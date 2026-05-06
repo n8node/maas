@@ -1,10 +1,24 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
-import { ingestInstance, patchInstance, type MemoryInstanceDTO } from "@/lib/api";
+import {
+  getGraphStats,
+  ingestInstance,
+  listGraphEntities,
+  listGraphRelations,
+  listGraphRepairQueue,
+  patchInstance,
+  queryInstance,
+  traverseGraph,
+  type GraphEntityDTO,
+  type GraphRelationDTO,
+  type GraphRepairItemDTO,
+  type GraphStatsDTO,
+  type MemoryInstanceDTO,
+} from "@/lib/api";
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { getToken } from "@/lib/token";
 
@@ -13,54 +27,22 @@ type GraphTab = "playground" | "entities" | "relations" | "repair" | "settings";
 const gCol = "#993c1d";
 const gBg = "#faece7";
 
-const MOCK_ENTITIES = [
-  { name: "MemoryService", type: "product", typeCol: "#185fa5", typeBg: "#e6f1fb", confidence: 0.93, relations: 3 },
-  { name: "API Layer", type: "component", typeCol: "#534ab7", typeBg: "#eeedfe", confidence: 0.91, relations: 2 },
-  { name: "Rate Limiter", type: "infrastructure", typeCol: "#3b6d11", typeBg: "#eaf3de", confidence: 0.87, relations: 1 },
-  { name: "Database", type: "infrastructure", typeCol: "#3b6d11", typeBg: "#eaf3de", confidence: 0.95, relations: 2 },
-  { name: "Redis", type: "component", typeCol: "#534ab7", typeBg: "#eeedfe", confidence: 0.72, relations: 2 },
-] as const;
-
-const MOCK_RELATIONS = [
-  { from: "MemoryService", rel: "enables", to: "API Layer", confidence: 0.91, state: "active" as const },
-  { from: "API Layer", rel: "depends on", to: "Database", confidence: 0.95, state: "active" as const },
-  { from: "Rate Limiter", rel: "part_of", to: "API Layer", confidence: 0.87, state: "active" as const },
-  { from: "Redis", rel: "enables", to: "Rate Limiter", confidence: 0.72, state: "disputed" as const },
-] as const;
-
-const MOCK_REPAIR = [
-  {
-    pri: "H" as const,
-    title: "Redis — Rate Limiter (enables)",
-    sub: "Source deleted — confidence dropped to 0.31",
-    dot: "#a32d2d",
-    bg: "#fcebeb",
-  },
-  {
-    pri: "H" as const,
-    title: "API Layer — PostgreSQL (depends_on)",
-    sub: "Contradicting evidence from source_789",
-    dot: "#a32d2d",
-    bg: "#fcebeb",
-  },
-  {
-    pri: "M" as const,
-    title: "MemoryService (entity)",
-    sub: "Description stale — last updated 45 days ago",
-    dot: "#ba7517",
-    bg: "#faeeda",
-  },
-  {
-    pri: "L" as const,
-    title: "Component — Infrastructure",
-    sub: "Weak evidence — single mention only",
-    dot: "#888780",
-    bg: "#f3f2ef",
-  },
-] as const;
-
 const SECTION_LABEL = "mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle";
 const CARD = "rounded-[12px] border border-border bg-bg";
+
+function typeColors(t: string): { col: string; bg: string } {
+  const m: Record<string, { col: string; bg: string }> = {
+    product: { col: "#185fa5", bg: "#e6f1fb" },
+    component: { col: "#534ab7", bg: "#eeedfe" },
+    infrastructure: { col: "#3b6d11", bg: "#eaf3de" },
+    person: { col: "#993556", bg: "#fbeaf0" },
+    organization: { col: "#854f0b", bg: "#faeeda" },
+    note: { col: "#888780", bg: "#f3f2ef" },
+    entity: { col: gCol, bg: gBg },
+    concept: { col: "#534ab7", bg: "#eeedfe" },
+  };
+  return m[t.toLowerCase()] ?? { col: gCol, bg: gBg };
+}
 
 function formatGraphInstanceId(id: string): string {
   const c = id.replace(/-/g, "");
@@ -91,7 +73,6 @@ function ConfidenceBar({ value }: { value: number }) {
   );
 }
 
-/** Playground graph: MemoryService, API Layer, Database, Rate Limiter, PostgreSQL — match mock. */
 function GraphPlaygroundVisualization() {
   return (
     <svg
@@ -109,54 +90,42 @@ function GraphPlaygroundVisualization() {
       <line x1="260" y1="170" x2="350" y2="120" stroke="#d3d1c7" strokeWidth="1.5" />
       <line x1="260" y1="170" x2="350" y2="190" stroke="#d3d1c7" strokeWidth="1.5" />
       <text x="175" y="88" fontSize="8" fill="#888780" textAnchor="middle">
-        enables
-      </text>
-      <text x="175" y="148" fontSize="8" fill="#888780" textAnchor="middle">
-        depends on
-      </text>
-      <text x="302" y="52" fontSize="8" fill="#888780" textAnchor="middle">
-        part of
+        relation
       </text>
       <g>
         <circle cx="95" cy="120" r="24" fill="#faece7" stroke="#993c1d" strokeWidth="1.5" />
-        <text x="95" y="116" fontSize="8.5" fontWeight="500" fill="#993c1d" textAnchor="middle">
-          Memory
-        </text>
-        <text x="95" y="127" fontSize="8.5" fill="#993c1d" textAnchor="middle">
-          Service
+        <text x="95" y="124" fontSize="8.5" fontWeight="500" fill="#993c1d" textAnchor="middle">
+          Root
         </text>
       </g>
       <g>
         <circle cx="240" cy="70" r="20" fill="#e6f1fb" stroke="#185fa5" strokeWidth="1.5" />
-        <text x="240" y="68" fontSize="8.5" fontWeight="500" fill="#185fa5" textAnchor="middle">
-          API Layer
+        <text x="240" y="74" fontSize="8.5" fontWeight="500" fill="#185fa5" textAnchor="middle">
+          A
         </text>
       </g>
       <g>
         <circle cx="240" cy="170" r="20" fill="#faeeda" stroke="#854f0b" strokeWidth="1.5" />
-        <text x="240" y="164" fontSize="8.5" fontWeight="500" fill="#854f0b" textAnchor="middle">
-          Rate
-        </text>
-        <text x="240" y="174" fontSize="8.5" fill="#854f0b" textAnchor="middle">
-          Limiter
+        <text x="240" y="174" fontSize="8.5" fontWeight="500" fill="#854f0b" textAnchor="middle">
+          B
         </text>
       </g>
       <g>
         <circle cx="375" cy="50" r="18" fill="#eaf3de" stroke="#3b6d11" strokeWidth="1.5" />
-        <text x="375" y="53" fontSize="8.5" fontWeight="500" fill="#3b6d11" textAnchor="middle">
-          Database
+        <text x="375" y="54" fontSize="8.5" fontWeight="500" fill="#3b6d11" textAnchor="middle">
+          C
         </text>
       </g>
       <g>
         <circle cx="375" cy="120" r="18" fill="#f8f8f7" stroke="#888780" strokeWidth="1.5" />
-        <text x="375" y="123" fontSize="8.5" fontWeight="500" fill="#5f5e5a" textAnchor="middle">
-          PostgreSQL
+        <text x="375" y="124" fontSize="8.5" fontWeight="500" fill="#5f5e5a" textAnchor="middle">
+          D
         </text>
       </g>
       <g>
         <circle cx="375" cy="190" r="16" fill="#faece7" stroke="#993c1d" strokeWidth="1.5" />
-        <text x="375" y="186" fontSize="8" fontWeight="500" fill="#993c1d" textAnchor="middle">
-          Redis
+        <text x="375" y="194" fontSize="8" fontWeight="500" fill="#993c1d" textAnchor="middle">
+          E
         </text>
       </g>
     </svg>
@@ -203,33 +172,55 @@ export function GraphInstancePanels({
   const [tab, setTab] = useState<GraphTab>("playground");
   const [settingsBusy, setSettingsBusy] = useState(false);
 
+  const [stats, setStats] = useState<GraphStatsDTO | null>(null);
+  const [entities, setEntities] = useState<GraphEntityDTO[]>([]);
+  const [relations, setRelations] = useState<GraphRelationDTO[]>([]);
+  const [repairItems, setRepairItems] = useState<GraphRepairItemDTO[]>([]);
+  const [dataErr, setDataErr] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
   const [startEntity, setStartEntity] = useState("");
   const [traverseDepth, setTraverseDepth] = useState("2");
-  const [traverseResult, setTraverseResult] = useState<React.ReactNode>(
-    <>
-      MemoryService —{" "}
-      <span className="font-medium text-[#993c1d]">(enables)</span>
-      {` → API Layer `}
-      <span className="font-medium text-[#993c1d]">(EntityID_02)</span>
-      {` — `}
-      <span className="font-medium text-[#993c1d]">(depends_on)</span>
-      {` → Rate Limiter `}
-      <span className="font-medium text-[#993c1d]">(EntityID_04)</span>
-      . Path confidence: 0.87.
-    </>,
-  );
-  const [traverseMeta] = useState("Depth: 2 — Relations: 3 — Entities: 4");
+  const [traverseBusy, setTraverseBusy] = useState(false);
+  const [traverseText, setTraverseText] = useState("");
+  const [traverseMeta, setTraverseMeta] = useState("");
 
   const [ingestText, setIngestText] = useState(
-    "Redis caches API responses for Rate Limiter (enables)",
+    "Redis caches API responses. Rate Limiter depends on Redis. API Layer enables Rate Limiter.",
   );
   const [ingestBusy, setIngestBusy] = useState(false);
   const [ingestMsg, setIngestMsg] = useState<string | null>(null);
 
+  const [queryText, setQueryText] = useState("Redis");
+  const [queryBusy, setQueryBusy] = useState(false);
+  const [queryAnswer, setQueryAnswer] = useState<string | null>(null);
+
   const idLabel = useMemo(() => formatGraphInstanceId(inst.id || "00000000"), [inst.id]);
   const createdLabel = useMemo(() => formatCreatedDate(inst.created_at), [inst.created_at]);
-
   const statusLabel = inst.status ? inst.status.charAt(0).toUpperCase() + inst.status.slice(1) : "—";
+
+  const loadGraphData = useCallback(async () => {
+    if (!token || !instanceId) return;
+    setDataErr(null);
+    try {
+      const [s, e, rel, rep] = await Promise.all([
+        getGraphStats(token, instanceId),
+        listGraphEntities(token, instanceId, 200),
+        listGraphRelations(token, instanceId, 400),
+        listGraphRepairQueue(token, instanceId, 100),
+      ]);
+      setStats(s);
+      setEntities(e);
+      setRelations(rel);
+      setRepairItems(rep);
+    } catch (err) {
+      setDataErr(err instanceof Error ? err.message : "Could not load graph data");
+    }
+  }, [token, instanceId]);
+
+  useEffect(() => {
+    void loadGraphData();
+  }, [loadGraphData, refreshKey]);
 
   async function runIngestExtract() {
     if (!token) return;
@@ -238,11 +229,22 @@ export function GraphInstancePanels({
     setIngestBusy(true);
     setIngestMsg(null);
     try {
-      await ingestInstance(token, instanceId, {
+      const res = await ingestInstance(token, instanceId, {
         text: t,
         source_label: "graph-playground",
       });
-      setIngestMsg("Request accepted. Extraction may run asynchronously.");
+      const parts: string[] = [];
+      if (typeof res.graph_entities_added === "number") {
+        parts.push(`${res.graph_entities_added} entities`);
+      }
+      if (typeof res.graph_relations_added === "number") {
+        parts.push(`${res.graph_relations_added} relations`);
+      }
+      const summary = parts.length > 0 ? parts.join(", ") : "completed";
+      setIngestMsg(
+        `${summary} · ${res.tokens_consumed} tokens${res.graph_extraction_note ? `. ${res.graph_extraction_note}` : ""}`,
+      );
+      setRefreshKey((k) => k + 1);
     } catch (e) {
       setIngestMsg(e instanceof Error ? e.message : "Ingest failed");
     } finally {
@@ -250,27 +252,53 @@ export function GraphInstancePanels({
     }
   }
 
-  function runTraverse() {
-    const d = traverseDepth;
-    const seed = startEntity.trim() || "MemoryService";
-    setTraverseResult(
-      <>
-        {seed} — <span className="font-medium text-[#993c1d]">(enables)</span>
-        {` → API Layer `}
-        <span className="font-medium text-[#993c1d]">(EntityID_02)</span>
-        {d === "1"
-          ? ". Path confidence: 0.82."
-          : (
-              <>
-                {` — `}
-                <span className="font-medium text-[#993c1d]">(depends_on)</span>
-                {` → Rate Limiter `}
-                <span className="font-medium text-[#993c1d]">(EntityID_04)</span>
-                . Path confidence: 0.87.
-              </>
-            )}
-      </>,
-    );
+  async function runTraverse() {
+    if (!token) return;
+    const d = Math.min(5, Math.max(1, parseInt(traverseDepth, 10) || 2));
+    const seed = startEntity.trim();
+    setTraverseBusy(true);
+    setTraverseText("");
+    setTraverseMeta("");
+    try {
+      const body: { start_name?: string; start_entity_id?: string; depth?: number } = { depth: d };
+      if (seed.match(/^[0-9a-f-]{36}$/i)) {
+        body.start_entity_id = seed;
+      } else if (seed) {
+        body.start_name = seed;
+      } else {
+        setTraverseText("Enter a start entity name or UUID.");
+        setTraverseBusy(false);
+        return;
+      }
+      const res = await traverseGraph(token, instanceId, body);
+      const lines: string[] = [];
+      for (const e of res.edges) {
+        lines.push(`${e.from_name} —[${e.relation_type}]→ ${e.to_name} (conf ${e.confidence.toFixed(2)})`);
+      }
+      setTraverseText(lines.length > 0 ? lines.join("\n") : "No outgoing edges in this depth.");
+      setTraverseMeta(`Depth ${res.depth} · ${res.edges.length} edges · ${res.entities_visited} entities visited`);
+      setRefreshKey((k) => k + 1);
+    } catch (e) {
+      setTraverseText(e instanceof Error ? e.message : "Traverse failed");
+    } finally {
+      setTraverseBusy(false);
+    }
+  }
+
+  async function runQuery() {
+    if (!token) return;
+    const q = queryText.trim();
+    if (!q) return;
+    setQueryBusy(true);
+    setQueryAnswer(null);
+    try {
+      const res = await queryInstance(token, instanceId, { query: q, top_k: 8 });
+      setQueryAnswer(res.message + (res.citations?.length ? `\n\nCitations: ${res.citations.length}` : ""));
+    } catch (e) {
+      setQueryAnswer(e instanceof Error ? e.message : "Query failed");
+    } finally {
+      setQueryBusy(false);
+    }
   }
 
   async function onPauseToggle() {
@@ -300,18 +328,24 @@ export function GraphInstancePanels({
     ["settings", "Settings"],
   ];
 
+  const fmtInt = (n: number) => n.toLocaleString();
+
   return (
     <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-bg3">
       <div className="border-b border-border bg-accent-bg px-4 py-3 text-[12px] leading-relaxed text-accent sm:px-6 lg:px-7">
-        <strong className="font-medium text-ink">Demo UI only:</strong>{" "}
+        <strong className="font-medium text-ink">Graph memory:</strong>{" "}
         <span className="text-muted">
-          Graph memory ingest/query and traverse are not wired to production handlers yet — actions here do not mutate a real knowledge graph backend.
-          Use Agents or Wiki/RAG flows for backed APIs today.
+          Ingest extracts entities and relations via the language model when API access is configured on the server. Otherwise a
+          single fallback entity is stored. Traverse and search operate on stored nodes and edges.
         </span>
       </div>
       <div className="border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <MemoryTypePillsRow activeId="graph" />
       </div>
+
+      {dataErr ? (
+        <div className="border-b border-error-border bg-error-bg px-4 py-2 text-[12px] text-error sm:px-6">{dataErr}</div>
+      ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
@@ -331,10 +365,17 @@ export function GraphInstancePanels({
           </span>
           <button
             type="button"
+            onClick={() => void loadGraphData()}
+            className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+          >
+            Refresh data
+          </button>
+          <button
+            type="button"
             onClick={() => setTab("repair")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
-            Run invalidation
+            Repair queue
           </button>
           <button
             type="button"
@@ -354,11 +395,32 @@ export function GraphInstancePanels({
       </div>
 
       <div className="grid w-full min-w-0 grid-cols-2 border-b border-border bg-bg sm:grid-cols-3 lg:grid-cols-5">
-        <GraphKpiCell value="1.1K" label="Entities" sub="8 types" />
-        <GraphKpiCell value="3.4K" label="Relations" sub="6 relation types" />
-        <GraphKpiCell value="4" label="Repair queue" sub="2 high priority" />
-        <GraphKpiCell value="100%" label="Grounding" sub="all have source_id" />
-        <GraphKpiCell value="0.81" label="Avg confidence" sub="17 disputed" className="lg:border-r-0" />
+        <GraphKpiCell
+          value={stats ? fmtInt(stats.entities_count) : "—"}
+          label="Entities"
+          sub={stats ? `${fmtInt(stats.entity_types_count)} types` : "loading"}
+        />
+        <GraphKpiCell
+          value={stats ? fmtInt(stats.relations_count) : "—"}
+          label="Relations"
+          sub="stored edges"
+        />
+        <GraphKpiCell
+          value={stats ? fmtInt(stats.repair_open_count) : "—"}
+          label="Repair queue"
+          sub="open items"
+        />
+        <GraphKpiCell
+          value={stats ? stats.avg_confidence.toFixed(2) : "—"}
+          label="Avg confidence"
+          sub={stats ? `${fmtInt(stats.disputed_count)} disputed` : ""}
+        />
+        <GraphKpiCell
+          value={stats && stats.entities_count > 0 ? "OK" : "—"}
+          label="Ingest"
+          sub="LLM extract when configured"
+          className="lg:border-r-0"
+        />
       </div>
 
       <div className="border-b border-border bg-bg px-4 sm:px-6 lg:px-7">
@@ -391,14 +453,15 @@ export function GraphInstancePanels({
         {tab === "playground" ? (
           <div className="grid w-full min-w-0 grid-cols-1 gap-5 px-4 py-6 lg:grid-cols-2 lg:gap-6 sm:px-6 lg:px-7">
             <div className={clsx(CARD, "p-4 sm:p-5")}>
-              <h2 className={SECTION_LABEL}>Graph visualization</h2>
+              <h2 className={SECTION_LABEL}>Illustration</h2>
               <GraphPlaygroundVisualization />
+              <p className="mt-2 text-[11px] text-subtle">Schema diagram only — your data appears in Entities / Relations.</p>
               <div className="mt-4 flex flex-wrap items-end gap-2">
                 <label className="min-w-[140px] flex-1">
-                  <span className="mb-1 block text-[11px] text-subtle">Start entity</span>
+                  <span className="mb-1 block text-[11px] text-subtle">Start entity (name or id)</span>
                   <input
                     className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 text-[13px] text-ink outline-none focus:border-[#c04d25]"
-                    placeholder="Start entity"
+                    placeholder="Entity name"
                     value={startEntity}
                     onChange={(e) => setStartEntity(e.target.value)}
                   />
@@ -413,14 +476,16 @@ export function GraphInstancePanels({
                     <option value="1">depth 1</option>
                     <option value="2">depth 2</option>
                     <option value="3">depth 3</option>
+                    <option value="4">depth 4</option>
                   </select>
                 </label>
                 <button
                   type="button"
-                  onClick={runTraverse}
-                  className="h-[34px] rounded-lg bg-ink px-4 text-[13px] font-medium text-bg hover:opacity-90"
+                  disabled={traverseBusy}
+                  onClick={() => void runTraverse()}
+                  className="h-[34px] rounded-lg bg-ink px-4 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
-                  Traverse
+                  {traverseBusy ? "…" : "Traverse"}
                 </button>
               </div>
             </div>
@@ -428,11 +493,33 @@ export function GraphInstancePanels({
             <div className="flex flex-col gap-5">
               <div className={clsx(CARD, "p-4 sm:p-5")}>
                 <h2 className={SECTION_LABEL}>Traverse result</h2>
-                <p className="text-[13px] leading-relaxed text-ink">{traverseResult}</p>
-                <p className="mt-3 text-[11px] text-subtle">{traverseMeta}</p>
+                <pre className="max-h-[200px] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-ink">
+                  {traverseText || "Run traverse after ingest."}
+                </pre>
+                {traverseMeta ? <p className="mt-3 text-[11px] text-subtle">{traverseMeta}</p> : null}
               </div>
               <div className={clsx(CARD, "p-4 sm:p-5")}>
-                <h2 className={SECTION_LABEL}>Ingest entity/relation</h2>
+                <h2 className={SECTION_LABEL}>Query graph</h2>
+                <input
+                  className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 text-[13px] text-ink outline-none focus:border-[#c04d25]"
+                  value={queryText}
+                  onChange={(e) => setQueryText(e.target.value)}
+                  placeholder="Search entities…"
+                />
+                <button
+                  type="button"
+                  disabled={queryBusy || !queryText.trim()}
+                  onClick={() => void runQuery()}
+                  className="mt-2 rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                >
+                  {queryBusy ? "…" : "Run query"}
+                </button>
+                {queryAnswer ? (
+                  <pre className="mt-3 max-h-[180px] overflow-auto whitespace-pre-wrap font-mono text-[12px] text-muted">{queryAnswer}</pre>
+                ) : null}
+              </div>
+              <div className={clsx(CARD, "p-4 sm:p-5")}>
+                <h2 className={SECTION_LABEL}>Ingest text → extract graph</h2>
                 <textarea
                   className="min-h-[100px] w-full resize-y rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] text-ink outline-none focus:border-[#c04d25]"
                   value={ingestText}
@@ -462,32 +549,44 @@ export function GraphInstancePanels({
                   <tr className="border-b border-border bg-bg2">
                     <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Entity</th>
                     <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Type</th>
-                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
-                      Confidence
-                    </th>
-                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
-                      Relations
-                    </th>
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Confidence</th>
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Relations</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {MOCK_ENTITIES.map((row) => (
-                    <tr key={row.name} className="border-b border-border last:border-0">
-                      <td className="px-4 py-3 font-medium text-ink">{row.name}</td>
-                      <td className="px-4 py-3">
-                        <span
-                          className="inline-flex rounded-md px-2 py-0.5 text-[11px] font-medium"
-                          style={{ color: row.typeCol, backgroundColor: row.typeBg }}
-                        >
-                          {row.type}
-                        </span>
+                  {entities.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-4 py-6 text-center text-[13px] text-muted">
+                        No entities yet. Ingest text from Playground.
                       </td>
-                      <td className="px-4 py-3">
-                        <ConfidenceBar value={row.confidence} />
-                      </td>
-                      <td className="px-4 py-3 tabular-nums text-muted">{row.relations}</td>
                     </tr>
-                  ))}
+                  ) : (
+                    entities.map((row) => {
+                      const st = typeColors(row.entity_type);
+                      return (
+                        <tr key={row.id} className="border-b border-border last:border-0">
+                          <td className="px-4 py-3 font-medium text-ink">
+                            <div>{row.name}</div>
+                            {row.description ? (
+                              <div className="mt-0.5 line-clamp-2 text-[11px] font-normal text-muted">{row.description}</div>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className="inline-flex rounded-md px-2 py-0.5 text-[11px] font-medium"
+                              style={{ color: st.col, backgroundColor: st.bg }}
+                            >
+                              {row.entity_type}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <ConfidenceBar value={row.confidence} />
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-muted">{row.relation_count}</td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>
@@ -503,41 +602,47 @@ export function GraphInstancePanels({
                     <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">From</th>
                     <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Relation</th>
                     <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">To</th>
-                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
-                      Confidence
-                    </th>
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Confidence</th>
                     <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">State</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {MOCK_RELATIONS.map((row) => (
-                    <tr key={`${row.from}-${row.rel}-${row.to}`} className="border-b border-border last:border-0">
-                      <td className="px-4 py-3 font-medium text-ink">{row.from}</td>
-                      <td className="px-4 py-3">
-                        <span
-                          className="inline-flex rounded-full border border-[#993c1d] px-2 py-0.5 text-[11px] font-medium text-[#993c1d]"
-                          style={{ backgroundColor: gBg }}
-                        >
-                          {row.rel}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 font-medium text-ink">{row.to}</td>
-                      <td className="px-4 py-3">
-                        <ConfidenceBar value={row.confidence} />
-                      </td>
-                      <td className="px-4 py-3">
-                        {row.state === "active" ? (
-                          <span className="inline-flex rounded-full bg-[#eaf3de] px-2 py-0.5 text-[11px] font-medium text-[#3b6d11]">
-                            active
-                          </span>
-                        ) : (
-                          <span className="inline-flex rounded-full border border-[#f09595] bg-[#fcebeb] px-2 py-0.5 text-[11px] font-medium text-[#a32d2d]">
-                            disputed
-                          </span>
-                        )}
+                  {relations.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-[13px] text-muted">
+                        No relations yet.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    relations.map((row) => (
+                      <tr key={row.id} className="border-b border-border last:border-0">
+                        <td className="px-4 py-3 font-medium text-ink">{row.from_name}</td>
+                        <td className="px-4 py-3">
+                          <span
+                            className="inline-flex rounded-full border border-[#993c1d] px-2 py-0.5 text-[11px] font-medium text-[#993c1d]"
+                            style={{ backgroundColor: gBg }}
+                          >
+                            {row.relation_type}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-medium text-ink">{row.to_name}</td>
+                        <td className="px-4 py-3">
+                          <ConfidenceBar value={row.confidence} />
+                        </td>
+                        <td className="px-4 py-3">
+                          {row.state === "active" ? (
+                            <span className="inline-flex rounded-full bg-[#eaf3de] px-2 py-0.5 text-[11px] font-medium text-[#3b6d11]">
+                              active
+                            </span>
+                          ) : (
+                            <span className="inline-flex rounded-full border border-[#f09595] bg-[#fcebeb] px-2 py-0.5 text-[11px] font-medium text-[#a32d2d]">
+                              {row.state}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -551,38 +656,41 @@ export function GraphInstancePanels({
               style={{ borderColor: "#e8c9bf", backgroundColor: gBg }}
             >
               <div>
-                <div className="text-[13px] font-semibold text-[#993c1d]">4 items in repair queue</div>
-                <div className="mt-0.5 text-[12px] text-[#993c1d]/90">2 high priority — source invalidation detected</div>
+                <div className="text-[13px] font-semibold text-[#993c1d]">
+                  {repairItems.length} open in repair queue
+                </div>
+                <div className="mt-0.5 text-[12px] text-[#993c1d]/90">
+                  Items are created when extraction skips relations or flags low-confidence edges.
+                </div>
               </div>
-              <button
-                type="button"
-                className="shrink-0 rounded-lg px-4 py-2 text-[12px] font-medium text-white hover:opacity-90"
-                style={{ backgroundColor: gCol }}
-              >
-                Run Invalidation
-              </button>
             </div>
             <div className={clsx(CARD, "divide-y divide-border")}>
-              {MOCK_REPAIR.map((item) => (
-                <div key={item.title} className="flex items-start gap-3 px-4 py-3.5">
-                  <div
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                    style={{ backgroundColor: item.dot }}
-                  >
-                    {item.pri}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-medium text-ink">{item.title}</div>
-                    <div className="mt-0.5 text-[12px] text-muted">{item.sub}</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-muted hover:bg-bg2"
-                  >
-                    Resolve
-                  </button>
-                </div>
-              ))}
+              {repairItems.length === 0 ? (
+                <div className="px-4 py-8 text-center text-[13px] text-muted">Repair queue is empty.</div>
+              ) : (
+                repairItems.map((item) => {
+                  const pri = item.priority === "high" ? "H" : item.priority === "low" ? "L" : "M";
+                  const dot = item.priority === "high" ? "#a32d2d" : item.priority === "low" ? "#888780" : "#ba7517";
+                  return (
+                    <div key={item.id} className="flex items-start gap-3 px-4 py-3.5">
+                      <div
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                        style={{ backgroundColor: dot }}
+                      >
+                        {pri}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium text-ink">{item.reason}</div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          {item.created_at}
+                          {item.entity_id ? ` · entity ${item.entity_id.slice(0, 8)}…` : ""}
+                          {item.relation_id ? ` · relation ${item.relation_id.slice(0, 8)}…` : ""}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         ) : null}
@@ -610,9 +718,7 @@ export function GraphInstancePanels({
               </div>
               <div className={clsx(CARD, "p-5")}>
                 <h2 className={SECTION_LABEL}>Danger zone</h2>
-                <p className="text-[13px] leading-relaxed text-muted">
-                  Pausing stops all operations. Deleting is permanent.
-                </p>
+                <p className="text-[13px] leading-relaxed text-muted">Pausing stops billing-heavy use. Deleting is permanent.</p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <button
                     type="button"

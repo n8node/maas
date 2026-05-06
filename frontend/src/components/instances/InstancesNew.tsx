@@ -89,6 +89,13 @@ const MEMORY_TYPES: Array<{
     desc: "Short-term key-value store with TTL",
   },
   {
+    id: "graph",
+    name: "Graph",
+    bg: "#faece7",
+    col: "#993c1d",
+    desc: "Typed entities and relations with traverse and repair queue",
+  },
+  {
     id: "reflective",
     name: "Reflective",
     bg: "#fbeaf0",
@@ -315,6 +322,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     requestedType === "wiki" ||
     requestedType === "episodic" ||
     requestedType === "working" ||
+    requestedType === "graph" ||
     requestedType === "reflective"
       ? requestedType
       : "wiki";
@@ -389,18 +397,13 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
   useEffect(() => {
     const t = searchParams.get("type");
-    if (t === "rag" || t === "wiki" || t === "episodic" || t === "working" || t === "reflective") {
+    if (t === "rag" || t === "wiki" || t === "episodic" || t === "working" || t === "graph" || t === "reflective") {
       setMemoryType(t);
       setStep(1);
       if (t === "episodic") setName("Coach Bot History");
       if (t === "working") setName("Session Context");
       if (t === "reflective") setName("User Behavioural Patterns");
-      return;
-    }
-    if (t === "graph") {
-      setMemoryType("wiki");
-      setStep(1);
-      setName("Product Knowledge Base");
+      if (t === "graph") setName("Entity Graph");
     }
   }, [searchParams]);
 
@@ -729,6 +732,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                           if (t.id === "working") setName("Session Context");
                           else if (t.id === "episodic") setName("Coach Bot History");
                           else if (t.id === "reflective") setName("User Behavioural Patterns");
+                          else if (t.id === "graph") setName("Entity Graph");
                           else setName("Product Knowledge Base");
                         }}
                         className={clsx(
@@ -762,21 +766,6 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       </button>
                     );
                   })}
-                  <div
-                    className="relative rounded-[12px] border border-dashed border-border2 bg-bg2/80 p-3.5 text-left"
-                    aria-hidden={false}
-                  >
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[7px]" style={{ background: "#faece7" }}>
-                        <span className="h-3.5 w-3.5 rounded-full" style={{ background: "#993c1d" }} />
-                      </div>
-                      <span className="rounded bg-bg px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted">Coming soon</span>
-                    </div>
-                    <div className="text-[13px] font-medium text-ink">Graph memory</div>
-                    <div className="mt-1 text-[11px] leading-snug text-subtle">
-                      Entity graph ingest, traverse, and repair are not connected to the API in this build. The dashboard playground below is an interaction mock only.
-                    </div>
-                  </div>
                 </div>
               </>
             ) : null}

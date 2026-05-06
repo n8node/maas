@@ -3,7 +3,7 @@
 import Link from "next/link";
 import clsx from "clsx";
 
-/** Cross-links between instance detail pages + create flows. Graph is disabled until APIs ship. */
+/** Cross-links between instance detail pages + create flows. */
 export const MEMORY_INSTANCE_PILL_SPECS = [
   { id: "rag", label: "RAG", href: "/instances/new?type=rag", col: "#185fa5", bg: "#e6f1fb", soon: false },
   { id: "wiki", label: "Wiki", href: "/instances/new?type=wiki", col: "#534ab7", bg: "#eeedfe", soon: false },
@@ -23,7 +23,7 @@ export const MEMORY_INSTANCE_PILL_SPECS = [
     bg: "#faeeda",
     soon: false,
   },
-  { id: "graph", label: "Graph", href: "#", col: "#993c1d", bg: "#faece7", soon: true },
+  { id: "graph", label: "Graph", href: "/instances/new?type=graph", col: "#993c1d", bg: "#faece7", soon: false },
   { id: "reflective", label: "Reflective", href: "/instances/new?type=reflective", col: "#993556", bg: "#fbeaf0", soon: false },
   { id: "agent", label: "Agent (unified)", href: "/agents", col: "#1a1a1a", bg: "#f3f2ef", soon: false },
 ] as const;

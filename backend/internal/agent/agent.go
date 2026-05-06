@@ -361,7 +361,7 @@ func (s *Service) UnifiedQuery(ctx context.Context, agentID uuid.UUID, userID uu
 			d := j.d
 			mt := strings.ToLower(strings.TrimSpace(d.MemoryType))
 			ul := UnifiedQueryLayer{InstanceID: d.InstanceID, MemoryType: d.MemoryType, Role: d.Role}
-			if mt == "graph" || mt == "reflective" {
+			if mt == "reflective" {
 				ul.Error = "memory type query not implemented on platform"
 				out[idx] = ul
 				return
@@ -482,7 +482,7 @@ func (s *Service) UnifiedIngest(ctx context.Context, agentID uuid.UUID, userID u
 			return nil, *tgt, err
 		}
 		return &memory.IngestResult{ChunksAdded: 1}, *tgt, nil
-	case "rag", "wiki", "episodic":
+	case "rag", "wiki", "episodic", "graph":
 		res, err := s.mem.Ingest(ctx, userID, *tgt, memory.IngestInput{
 			Text:         in.Text,
 			UserScope:    in.UserScope,
