@@ -21,7 +21,7 @@ export const REFLECTIVE_STEP_HINTS = [
   "Name & use case",
   "Emotion vocabulary",
   "Cross-episode synthesis",
-  "Models & privacy",
+  "Pipeline & privacy",
   "Confirm and launch",
 ] as const;
 
@@ -78,21 +78,6 @@ const USE_CASES: Array<{ id: string; icon: string; title: string; desc: string }
     desc: "Aggregate sentiment and behaviour patterns across user cohorts",
   },
 ];
-
-const EXTRACT_MODELS = [
-  { value: "google/gemini-2.5-flash", label: "google/gemini-2.5-flash — recommended" },
-  { value: "anthropic/claude-haiku-4.5", label: "anthropic/claude-haiku-4.5 — alternative" },
-] as const;
-
-const SYNTH_MODELS = [
-  { value: "anthropic/claude-sonnet-4", label: "anthropic/claude-sonnet-4 — recommended" },
-  { value: "openai/gpt-4.1", label: "openai/gpt-4.1 — alternative" },
-] as const;
-
-const EMBED_MODELS = [
-  { value: "openai/text-embedding-3-large", label: "openai/text-embedding-3-large (3072-dim) — recommended" },
-  { value: "openai/text-embedding-3-small", label: "openai/text-embedding-3-small — faster" },
-] as const;
 
 const STALE_OPTIONS = [
   { value: "30", label: "30 days without new evidence" },
@@ -164,9 +149,6 @@ export function useReflectiveMemoryForm() {
   const [confidenceCap, setConfidenceCap] = useState(true);
   const [decayStale, setDecayStale] = useState(true);
   const [staleDays, setStaleDays] = useState<string>("60");
-  const [extractModel, setExtractModel] = useState<string>(EXTRACT_MODELS[0].value);
-  const [synthModel, setSynthModel] = useState<string>(SYNTH_MODELS[0].value);
-  const [embedModel, setEmbedModel] = useState<string>(EMBED_MODELS[0].value);
   const [isolateData, setIsolateData] = useState(true);
   const [consentRequired, setConsentRequired] = useState(true);
   const [gdprDelete, setGdprDelete] = useState(true);
@@ -202,9 +184,7 @@ export function useReflectiveMemoryForm() {
         staleness: staleDays,
       },
       models: {
-        extraction: extractModel,
-        synthesis: synthModel,
-        embedding: embedModel,
+        use_platform_defaults: true,
       },
       privacy: {
         isolate_reflective_tier: isolateData,
@@ -219,8 +199,6 @@ export function useReflectiveMemoryForm() {
       consentRequired,
       decayStale,
       description,
-      embedModel,
-      extractModel,
       gdprDelete,
       isolateData,
       minEpisodes,
@@ -228,7 +206,6 @@ export function useReflectiveMemoryForm() {
       retentionAfter,
       retentionPolicyOn,
       staleDays,
-      synthModel,
       tensionEnabled,
       useCases,
     ],
@@ -251,12 +228,6 @@ export function useReflectiveMemoryForm() {
     setDecayStale,
     staleDays,
     setStaleDays,
-    extractModel,
-    setExtractModel,
-    synthModel,
-    setSynthModel,
-    embedModel,
-    setEmbedModel,
     isolateData,
     setIsolateData,
     consentRequired,
@@ -285,8 +256,6 @@ export function ReflectiveMemoryWizardStep({
   setName: (s: string) => void;
 }) {
   const staleLabel = useMemo(() => STALE_OPTIONS.find((o) => o.value === form.staleDays)?.label ?? "—", [form.staleDays]);
-  const extractShort = extractModelShort(form.extractModel);
-  const synthShort = synthModelShort(form.synthModel);
 
   if (step === 1) {
     return (
@@ -793,7 +762,7 @@ export function ReflectiveMemoryWizardStep({
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
             <path d="M2 10L5 3l2 4 2-3 1 2h2" stroke="currentColor" strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" fill="none" />
           </svg>
-          Step 4 · Extraction models &amp; privacy
+          Step 4 · Processing pipeline &amp; privacy
         </div>
         <h1 className="text-[18px] font-medium tracking-tight text-ink">Two-model pipeline and data controls</h1>
         <p className="mt-1.5 max-w-3xl text-[13px] leading-relaxed text-subtle">
@@ -807,21 +776,21 @@ export function ReflectiveMemoryWizardStep({
             {[
               {
                 title: "Per-episode reaction extraction",
-                desc: "After each conversation episode, the cheap model reads the transcript and extracts reaction states, intensity, valence, and epistemic status.",
-                badge: "Gemini 2.5 Flash · cheap · low reasoning",
+                desc: "After each conversation episode, a fast, low-reasoning model reads the transcript and extracts reaction states, intensity, valence, and epistemic status.",
+                badge: "Extraction · fast · low reasoning",
                 badgeClass: "bg-[#eaf3de] text-[#3b6d11]",
               },
               {
                 title: "Cross-episode pattern synthesis",
-                desc: "After the router confirms ≥N episodes have matching signals, the smart model synthesises the behavioural pattern description, names the tension, and writes the rationale.",
-                badge: "Claude Sonnet 4 · smart model required",
+                desc: "After the router confirms ≥N episodes have matching signals, a capable model synthesises the behavioural pattern description, names the tension, and writes the rationale.",
+                badge: "Synthesis · high quality",
                 badgeClass: "bg-[#eeedfe] text-[#534ab7]",
               },
               {
                 title: "Gardener maintenance",
                 desc: "Periodic review of stale patterns, tension resolution proposals, and confidence recalculation when source episodes are deleted.",
-                badge: "Claude Sonnet 4 · Gardener Phase 1 only",
-                badgeClass: "bg-[#eeedfe] text-[#534ab7]",
+                badge: "Maintenance · review pass",
+                badgeClass: "bg-[#e6f1fb] text-[#185fa5]",
               },
             ].map((row, idx) => (
               <div key={row.title} className={clsx("flex gap-3 px-3.5 py-2.5", idx < 2 && "border-b border-border")}>
@@ -844,60 +813,16 @@ export function ReflectiveMemoryWizardStep({
         </section>
 
         <section className="mt-6">
-          <h2 className={FS_T}>Model configuration</h2>
-          <div className="space-y-3.5">
-            <div>
-              <label className="mb-1.5 block text-[12px] text-muted" htmlFor="rf-extract">
-                Reaction extraction model{" "}
-                <span className="font-normal text-[#854f0b]">— cheap + low reasoning · NEVER use smart model here</span>
-              </label>
-              <select
-                id="rf-extract"
-                value={form.extractModel}
-                onChange={(e) => form.setExtractModel(e.target.value)}
-                className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 text-[12px] outline-none focus:border-[#9b3aa8]"
-              >
-                {EXTRACT_MODELS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-[12px] text-muted" htmlFor="rf-synth">
-                Pattern synthesis model <span className="font-normal text-[#534ab7]">— smart model required</span>
-              </label>
-              <select
-                id="rf-synth"
-                value={form.synthModel}
-                onChange={(e) => form.setSynthModel(e.target.value)}
-                className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 text-[12px] outline-none focus:border-[#9b3aa8]"
-              >
-                {SYNTH_MODELS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1.5 block text-[12px] text-muted" htmlFor="rf-embed">
-                Embedding model <span className="font-normal text-subtle">— semantic reaction search</span>
-              </label>
-              <select
-                id="rf-embed"
-                value={form.embedModel}
-                onChange={(e) => form.setEmbedModel(e.target.value)}
-                className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 text-[12px] outline-none focus:border-[#9b3aa8]"
-              >
-                {EMBED_MODELS.map((m) => (
-                  <option key={m.value} value={m.value}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <h2 className={FS_T}>Language models &amp; embeddings</h2>
+          <div className="rounded-xl border border-border bg-bg px-4 py-3.5 text-[12px] leading-relaxed text-muted">
+            <p>
+              Extraction, synthesis, embedding, and maintenance use the <strong className="font-medium text-ink">platform defaults</strong>{" "}
+              configured on the server (same as other memory types). You do not need to pick model IDs here.
+            </p>
+            <p className="mt-2 border-t border-border pt-2.5 text-[11px] text-subtle">
+              Operators tune model references via environment; changing them applies to new processing without editing this
+              instance.
+            </p>
           </div>
         </section>
 
@@ -1029,8 +954,7 @@ export function ReflectiveMemoryWizardStep({
             ["Pattern threshold", `≥ ${form.minEpisodes} cross-episode episodes`],
             ["Tension detection", form.tensionEnabled ? "Enabled" : "Disabled"],
             ["Pattern staleness", staleLabel],
-            ["Extraction model", extractShort],
-            ["Pattern synthesis model", synthShort],
+            ["Models & embeddings", "Platform defaults (server configuration)"],
             ["Consent flag required", form.consentRequired ? "Yes" : "No"],
             ["GDPR deletion endpoint", form.gdprDelete ? "Enabled" : "Disabled"],
             ["Data retention", retLabel],
@@ -1120,12 +1044,4 @@ export function ReflectiveMemoryWizardStep({
       </div>
     </>
   );
-}
-
-function extractModelShort(v: string) {
-  return EXTRACT_MODELS.find((x) => x.value === v)?.label.split(" —")[0] ?? v;
-}
-
-function synthModelShort(v: string) {
-  return SYNTH_MODELS.find((x) => x.value === v)?.label.split(" —")[0] ?? v;
 }
