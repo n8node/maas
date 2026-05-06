@@ -1,17 +1,188 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
+import { type FormEvent, useMemo, useState } from "react";
 import clsx from "clsx";
 
-import { type MemoryInstanceDTO } from "@/lib/api";
+import {
+  ingestInstance,
+  patchInstance,
+  type MemoryInstanceDTO,
+} from "@/lib/api";
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
+import { getToken } from "@/lib/token";
 
+/** Reflective memory type accent — mnemoniqa-design-system */
 const COL = "#993556";
+type ReflectiveTab = "reactions" | "patterns" | "tensions" | "action_log" | "settings";
 
-type Tab = "overview" | "reactions" | "patterns" | "settings";
+const MOCK_STATS = {
+  patterns: 47,
+  patternsSub: "≥3 episodes each",
+  tensions: 12,
+  tensionsSub: "3 unresolved",
+  reactions: 284,
+  reactionsSub: "312 users tracked",
+  avgConfidence: "0.79",
+  avgConfidenceSub: "68% inferred",
+  repairQueue: 8,
+  repairQueueSub: "low confidence",
+} as const;
 
-const BG_PANEL = "#fbeaf0";
+const MOCK_REACTIONS: Array<{
+  state: string;
+  epistemic: "explicit" | "inferred";
+  user: string;
+  intensity: number;
+  age: string;
+}> = [
+  { state: "frustration", epistemic: "explicit", user: "user_alice", intensity: 0.82, age: "2d ago" },
+  { state: "clarity", epistemic: "inferred", user: "user_bob", intensity: 0.71, age: "1w ago" },
+  { state: "anxiety", epistemic: "explicit", user: "user_alice", intensity: 0.65, age: "3d ago" },
+  { state: "overwhelmed", epistemic: "inferred", user: "user_carol", intensity: 0.88, age: "5d ago" },
+];
+
+type PatternCardMock = {
+  kind: "pattern" | "tension";
+  title: string;
+  meta: string;
+  body: string;
+};
+
+const MOCK_PATTERNS: PatternCardMock[] = [
+  {
+    kind: "pattern",
+    title: "Stress peaks before deadlines",
+    meta: "7 episodes · confidence 0.87",
+    body:
+      "User shows frustration + overwhelmed reactions in the 3 days before reported deadlines. Detected across 7 episodes, 3 months history.",
+  },
+  {
+    kind: "pattern",
+    title: "Creative clarity after physical rest",
+    meta: "4 episodes · confidence 0.79",
+    body: "Clarity and inspiration appear after episodes mentioning exercise or good sleep. Cross-user pattern validated.",
+  },
+  {
+    kind: "tension",
+    title: "Avoidance of financial topics",
+    meta: "5 episodes · confidence 0.71",
+    body: "User deflects or shows anxiety when budget topics arise. Inferred from topic-concept co-occurrence.",
+  },
+];
+
+const MOCK_TENSIONS: Array<{
+  title: string;
+  episodes: string;
+  body: string;
+  status: "unresolved" | "monitoring";
+}> = [
+  {
+    title: "Autonomy vs. accountability",
+    episodes: "5 episodes",
+    body: "User expresses desire for independence but shows anxiety when not reporting progress on shared goals.",
+    status: "unresolved",
+  },
+  {
+    title: "Growth vs. stability",
+    episodes: "4 episodes",
+    body: "Inspiration when discussing new projects conflicts with overwhelmed reactions when scope expands.",
+    status: "unresolved",
+  },
+  {
+    title: "Perfectionism vs. speed",
+    episodes: "3 episodes",
+    body: "Frustration appears both when quality is low AND when deadline pressure forces quick decisions.",
+    status: "monitoring",
+  },
+];
+
+type ActionMock = {
+  action: "create" | "attach" | "reject";
+  dot: "green" | "blue" | "gray";
+  title: string;
+  detail: string;
+};
+
+const MOCK_ACTION_LOG: ActionMock[] = [
+  {
+    action: "create",
+    dot: "green",
+    title: "Stress peaks before deadlines",
+    detail: "≥3 cross-episode evidence confirmed — pattern created",
+  },
+  {
+    action: "attach",
+    dot: "blue",
+    title: "Stress peaks before deadlines",
+    detail: "New anxiety reaction ep_312 strengthens evidence, confidence +0.08",
+  },
+  {
+    action: "create",
+    dot: "green",
+    title: "Avoidance of financial topics",
+    detail: "inferred pattern from reaction + topic co-occurrence",
+  },
+  {
+    action: "reject",
+    dot: "gray",
+    title: "candidate → residuals",
+    detail: "Single-episode frustration — insufficient evidence (need ≥3)",
+  },
+];
+
+function KpiCell({
+  label,
+  value,
+  sub,
+  className,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  className?: string;
+}) {
+  return (
+    <div className={clsx("border-r border-border px-4 py-3 sm:px-5", className)}>
+      <div className="text-[22px] font-medium tracking-tight text-ink">{value}</div>
+      <div className="mt-0.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">{label}</div>
+      {sub ? <div className="mt-0.5 text-[11px] text-muted">{sub}</div> : null}
+    </div>
+  );
+}
+
+function EpistemicPill({ kind }: { kind: "explicit" | "inferred" }) {
+  if (kind === "explicit") {
+    return (
+      <span className="rounded-md bg-[#eeedfe] px-2 py-0.5 text-[11px] font-medium text-[#534ab7]">explicit</span>
+    );
+  }
+  return (
+    <span className="rounded-md bg-[#faeeda] px-2 py-0.5 text-[11px] font-medium text-[#854f0b]">inferred</span>
+  );
+}
+
+function ActionBadge({ kind }: { kind: ActionMock["action"] }) {
+  if (kind === "create") {
+    return (
+      <span className="rounded-md bg-[#eaf3de] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#3b6d11]">
+        create
+      </span>
+    );
+  }
+  if (kind === "attach") {
+    return (
+      <span className="rounded-md bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#185fa5]">
+        attach
+      </span>
+    );
+  }
+  return (
+    <span className="rounded-md bg-bg2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-subtle">
+      reject
+    </span>
+  );
+}
 
 export function ReflectiveInstancePanels({
   instanceId,
@@ -22,95 +193,481 @@ export function ReflectiveInstancePanels({
   instanceId: string;
   inst: MemoryInstanceDTO;
   onRefreshInstance: () => void;
-  onDeleteInstance: () => void;
+  onDeleteInstance: () => void | Promise<void>;
 }) {
-  void onRefreshInstance;
-  const [tab, setTab] = useState<Tab>("overview");
+  const token = getToken() ?? "";
+  const [tab, setTab] = useState<ReflectiveTab>("reactions");
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [ingestOpen, setIngestOpen] = useState(false);
+  const [ingestText, setIngestText] = useState("");
+  const [ingestUser, setIngestUser] = useState("");
+  const [ingestConsent, setIngestConsent] = useState(true);
+  const [ingestBusy, setIngestBusy] = useState(false);
+  const [ingestErr, setIngestErr] = useState<string | null>(null);
+
+  const [reactionFilter, setReactionFilter] = useState("");
+  const [epistemicFilter, setEpistemicFilter] = useState<"all" | "explicit" | "inferred">("all");
+
+  const consentRequired = useMemo(() => {
+    const p = inst.config?.privacy as Record<string, unknown> | undefined;
+    return p?.consent_required_on_ingest === true;
+  }, [inst.config]);
+
+  const statusLabel = inst.status ? inst.status.charAt(0).toUpperCase() + inst.status.slice(1) : "—";
+
+  const createdLabel = useMemo(() => {
+    try {
+      return new Date(inst.created_at).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+    } catch {
+      return "—";
+    }
+  }, [inst.created_at]);
+
+  const displayId = inst.id.length > 12 ? `${inst.id.slice(0, 8)}…` : inst.id;
+
+  const filteredReactions = useMemo(() => {
+    const q = reactionFilter.trim().toLowerCase();
+    return MOCK_REACTIONS.filter((r) => {
+      if (epistemicFilter !== "all" && r.epistemic !== epistemicFilter) return false;
+      if (!q) return true;
+      return r.state.includes(q) || r.user.toLowerCase().includes(q);
+    });
+  }, [reactionFilter, epistemicFilter]);
+
+  async function onPauseToggle() {
+    if (!token) return;
+    setSettingsBusy(true);
+    try {
+      await patchInstance(token, instanceId, {
+        status: inst.status === "active" ? "paused" : "active",
+      });
+      onRefreshInstance();
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function onIngestSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!token) return;
+    if (consentRequired && !ingestConsent) {
+      setIngestErr("Consent is required for this instance.");
+      return;
+    }
+    setIngestBusy(true);
+    setIngestErr(null);
+    try {
+      await ingestInstance(token, instanceId, {
+        text: ingestText,
+        user_id: ingestUser.trim() || undefined,
+        source_label: "dashboard-reflective",
+      });
+      setIngestText("");
+      setIngestOpen(false);
+      onRefreshInstance();
+    } catch (err) {
+      setIngestErr(err instanceof Error ? err.message : "Ingest failed");
+    } finally {
+      setIngestBusy(false);
+    }
+  }
+
+  const tabs: [ReflectiveTab, string][] = [
+    ["reactions", "Reactions"],
+    ["patterns", "Patterns"],
+    ["tensions", "Tensions"],
+    ["action_log", "Action log"],
+    ["settings", "Settings"],
+  ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-bg3">
-      <header className="sticky top-0 z-10 shrink-0 border-b border-border bg-bg">
-        <div className="flex h-[52px] items-center gap-0 px-7">
-          <div className="mr-4 flex min-w-0 flex-1 flex-col justify-center">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h1 className="truncate text-[15px] font-medium tracking-tight text-ink">{inst.name}</h1>
-              <span
-                className="shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white"
-                style={{ backgroundColor: COL }}
-              >
-                Reflective
-              </span>
+    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-bg3">
+      <div className="border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
+        <MemoryTypePillsRow activeId="reflective" />
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
+        <div className="flex items-center gap-2 text-[12px] text-muted">
+          <Link href="/instances" className="hover:text-ink">
+            Instances
+          </Link>
+          <span className="text-border2">›</span>
+          <span className="font-semibold text-ink">{inst.name}</span>
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
+            <span className={clsx("h-2 w-2 rounded-full", inst.status === "active" ? "bg-[#639922]" : "bg-[#ba7517]")} />
+            {statusLabel}
+          </span>
+          <button
+            type="button"
+            onClick={() => setTab("settings")}
+            className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+          >
+            Settings
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIngestErr(null);
+              setIngestOpen(true);
+            }}
+            className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
+          >
+            Ingest
+          </button>
+        </div>
+      </div>
+
+      <div className="grid w-full min-w-0 grid-cols-2 border-b border-border bg-bg sm:grid-cols-3 lg:grid-cols-5">
+        <KpiCell label="Patterns" value={String(MOCK_STATS.patterns)} sub={MOCK_STATS.patternsSub} />
+        <KpiCell label="Tensions" value={String(MOCK_STATS.tensions)} sub={MOCK_STATS.tensionsSub} />
+        <KpiCell label="Reactions" value={String(MOCK_STATS.reactions)} sub={MOCK_STATS.reactionsSub} />
+        <KpiCell label="Avg confidence" value={MOCK_STATS.avgConfidence} sub={MOCK_STATS.avgConfidenceSub} />
+        <KpiCell
+          label="Repair queue"
+          value={String(MOCK_STATS.repairQueue)}
+          sub={MOCK_STATS.repairQueueSub}
+          className="border-r-0 sm:border-r lg:border-r-0"
+        />
+      </div>
+
+      <div className="relative z-20 border-b border-border bg-bg px-4 sm:px-6 lg:px-7">
+        <nav className="flex flex-wrap gap-1 pt-1" aria-label="Reflective sections">
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={clsx(
+                "-mb-px border-b-2 px-3 py-3 text-[13px] transition-colors",
+                tab === id
+                  ? "font-medium text-ink"
+                  : "border-transparent text-muted hover:text-ink",
+              )}
+              style={tab === id ? { borderColor: COL } : undefined}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-7">
+        {tab === "reactions" ? (
+          <div className="mx-auto max-w-[1100px]">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <input
+                type="search"
+                placeholder="Filter reactions…"
+                value={reactionFilter}
+                onChange={(e) => setReactionFilter(e.target.value)}
+                className="h-[38px] w-full max-w-md rounded-lg border border-border2 bg-bg px-3 text-[13px] text-ink outline-none placeholder:text-subtle focus:border-[#d3d1c7]"
+              />
+              <div className="inline-flex rounded-lg border border-border2 bg-bg p-0.5">
+                {(["all", "explicit", "inferred"] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setEpistemicFilter(f)}
+                    className={clsx(
+                      "rounded-md px-3 py-1.5 text-[12px] font-medium capitalize",
+                      epistemicFilter === f ? "bg-bg2 text-ink" : "text-muted hover:text-ink",
+                    )}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
             </div>
-            <p className="truncate text-[11px] text-subtle">
-              Instance <span className="font-mono">{instanceId.slice(0, 8)}…</span> · {inst.status}
+
+            <div className="mt-5 overflow-hidden rounded-xl border border-border bg-bg">
+              <div className="overflow-x-auto">
+                <div className="min-w-[640px]">
+                  <div className="grid grid-cols-[1fr_100px_120px_140px_72px] gap-2 border-b border-border bg-bg2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
+                    <div>Reaction state</div>
+                    <div>Epistemic</div>
+                    <div>User</div>
+                    <div>Intensity</div>
+                    <div className="text-right">Age</div>
+                  </div>
+                  {filteredReactions.map((row, i) => (
+                    <div
+                      key={`${row.user}-${i}`}
+                      className="grid grid-cols-[1fr_100px_120px_140px_72px] items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-0"
+                    >
+                  <div className="flex items-center gap-2 font-medium text-ink">
+                    <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COL }} aria-hidden />
+                    <span className="lowercase">{row.state}</span>
+                  </div>
+                  <div>
+                    <EpistemicPill kind={row.epistemic} />
+                  </div>
+                  <div className="font-mono text-[12px] text-muted">{row.user}</div>
+                  <div className="flex items-center gap-2">
+                    <span className="relative h-2 w-[72px] shrink-0 overflow-hidden rounded-full bg-border" aria-hidden>
+                      <span
+                        className="absolute left-0 top-0 h-2 rounded-full"
+                        style={{ width: `${Math.round(row.intensity * 100)}%`, backgroundColor: COL }}
+                      />
+                    </span>
+                    <span className="w-10 shrink-0 tabular-nums text-[12px] text-muted">{row.intensity.toFixed(2)}</span>
+                  </div>
+                      <div className="text-right text-[12px] text-muted">{row.age}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <p className="mt-3 text-[11px] text-subtle">
+              Sample rows mirror the dashboard reference; live totals will populate when Reflective ingestion and listing are connected to the API.
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-4">
-            <button
-              type="button"
-              className="text-[12px] font-medium text-error hover:underline"
-              onClick={onDeleteInstance}
-            >
-              Delete
-            </button>
-            <Link href="/instances" className="text-[12px] font-medium text-accent hover:underline">
-              All instances
-            </Link>
-          </div>
-        </div>
-        <div className="px-7">
-          <MemoryTypePillsRow activeId="reflective" />
-          <nav className="flex gap-0">
-            {(
-              [
-                ["overview", "Overview"],
-                ["reactions", "Reactions"],
-                ["patterns", "Patterns"],
-                ["settings", "Settings"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className={clsx(
-                  "relative flex h-[46px] items-center px-4 text-[13px] hover:text-ink",
-                  tab === id ? "font-medium text-ink" : "text-muted",
-                )}
-              >
-                {label}
-                {tab === id ? (
-                  <span className="absolute bottom-0 left-3 right-3 h-0.5 rounded-sm" style={{ backgroundColor: COL }} />
-                ) : null}
-              </button>
-            ))}
-          </nav>
-        </div>
-      </header>
+        ) : null}
 
-      <div className="flex-1 overflow-y-auto px-7 py-6">
-        {tab === "overview" ? (
-          <div className="max-w-[720px] space-y-4">
-            <div className="rounded-xl border border-border bg-bg px-4 py-3.5 text-[13px] leading-relaxed text-muted">
-              Reflective ingestion, reaction extraction, and pattern APIs are staged for a future backend release. Your
-              wizard configuration is stored with this instance and will apply when extraction is wired.
+        {tab === "patterns" ? (
+          <div className="mx-auto flex max-w-[900px] flex-col gap-4">
+            {MOCK_PATTERNS.map((c) => (
+              <div key={c.title} className="rounded-xl border border-border bg-bg px-5 py-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-[15px] font-semibold tracking-tight text-ink">{c.title}</div>
+                    <div className="mt-1 text-[12px] text-muted">{c.meta}</div>
+                  </div>
+                  <span
+                    className={clsx(
+                      "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                      c.kind === "pattern"
+                        ? "bg-[#eaf3de] text-[#3b6d11]"
+                        : "bg-[#faeeda] text-[#854f0b]",
+                    )}
+                  >
+                    {c.kind}
+                  </span>
+                </div>
+                <p className="mt-3 text-[13px] leading-relaxed text-ink">{c.body}</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                  >
+                    View episodes
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                  >
+                    Add to core memory
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {tab === "tensions" ? (
+          <div className="mx-auto flex max-w-[900px] flex-col gap-4">
+            {MOCK_TENSIONS.map((c) => (
+              <div key={c.title} className="rounded-xl border border-border bg-bg px-5 py-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="text-[15px] font-semibold tracking-tight text-ink">{c.title}</div>
+                    <div className="mt-1 text-[12px] text-muted">{c.episodes}</div>
+                  </div>
+                  <span
+                    className={clsx(
+                      "shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                      c.status === "unresolved"
+                        ? "border-[#f09595] bg-[#fcebeb] text-[#a32d2d]"
+                        : "border-[#e8c48a] bg-[#faeeda] text-[#854f0b]",
+                    )}
+                  >
+                    {c.status}
+                  </span>
+                </div>
+                <p className="mt-3 text-[13px] leading-relaxed text-muted">{c.body}</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                  >
+                    View evidence
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                  >
+                    Mark resolved
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {tab === "action_log" ? (
+          <div className="mx-auto max-w-[900px] space-y-0 overflow-hidden rounded-xl border border-border bg-bg">
+            {MOCK_ACTION_LOG.map((row, i) => (
+              <div
+                key={i}
+                className={clsx("border-b border-border px-5 py-4 last:border-0", i === 0 && "rounded-t-xl", i === MOCK_ACTION_LOG.length - 1 && "rounded-b-xl")}
+              >
+                <div className="flex gap-3">
+                  <span
+                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor:
+                        row.dot === "green" ? "#639922" : row.dot === "blue" ? "#185fa5" : "#d3d1c7",
+                    }}
+                    aria-hidden
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ActionBadge kind={row.action} />
+                      <span className="text-[13px] font-semibold text-ink">{row.title}</span>
+                    </div>
+                    <p className="mt-1 text-[12px] italic leading-relaxed text-muted">{row.detail}</p>
+                    <p className="mt-2 font-mono text-[11px] text-subtle">
+                      worker:reflective · just now
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        {tab === "settings" ? (
+          <div className="mx-auto grid max-w-[960px] gap-4 md:grid-cols-2">
+            <div className="rounded-xl border border-border bg-bg px-5 py-4">
+              <h2 className="mb-4 text-[10px] font-semibold uppercase tracking-[0.1em] text-subtle">Basic</h2>
+              <dl className="space-y-0">
+                {(
+                  [
+                    ["Name", inst.name],
+                    ["Type", "Reflective"],
+                    ["Created", createdLabel],
+                    ["Instance ID", displayId],
+                  ] as const
+                ).map(([k, v]) => (
+                  <div
+                    key={k}
+                    className="flex items-center justify-between gap-4 border-b border-border py-2.5 text-[13px] last:border-0"
+                  >
+                    <dt className="text-muted">{k}</dt>
+                    <dd className="text-right font-medium text-ink">{v}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
-            <div
-              className="rounded-xl px-4 py-3 text-[12px]"
-              style={{ background: BG_PANEL, border: `1px solid ${COL}33`, color: COL }}
-            >
-              <strong>Privacy:</strong> This memory type carries sensitive behavioural data — follow your consent flows
-              and retention choices from the wizard.
+            <div className="rounded-xl border border-border bg-bg px-5 py-4">
+              <h2 className="mb-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-subtle">Danger zone</h2>
+              <p className="mb-4 text-[12px] leading-snug text-muted">
+                Pausing stops all operations. Deleting is permanent.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={settingsBusy || !token}
+                  onClick={() => void onPauseToggle()}
+                  className="rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                >
+                  {inst.status === "active" ? "Pause instance" : "Resume instance"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void onDeleteInstance()}
+                  className="rounded-lg border border-error-border bg-bg px-3 py-2 text-[12px] font-medium text-error hover:bg-error-bg"
+                >
+                  Delete instance
+                </button>
+              </div>
             </div>
           </div>
-        ) : (
-          <div className="rounded-xl border border-border bg-bg px-4 py-8 text-center text-[13px] text-muted">
-            {tab === "reactions" ? "Reactions list and playground — coming soon." : null}
-            {tab === "patterns" ? "Cross-episode patterns and tensions — coming soon." : null}
-            {tab === "settings" ? "Instance JSON config is editable via API; dashboard editor coming soon." : null}
-          </div>
-        )}
+        ) : null}
       </div>
+
+      {ingestOpen ? (
+        <div
+          className="fixed inset-0 z-[100] flex items-end justify-center bg-ink/20 p-4 sm:items-center"
+          role="dialog"
+          aria-modal
+          aria-labelledby="rf-ingest-title"
+          onClick={() => setIngestOpen(false)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-border bg-bg p-5 shadow-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="rf-ingest-title" className="text-[15px] font-medium text-ink">
+              Ingest episode
+            </h2>
+            <p className="mt-1 text-[12px] text-muted">
+              POST text to this instance. Reflective extraction will run when the pipeline is enabled on the server.
+            </p>
+            <form onSubmit={(e) => void onIngestSubmit(e)} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-[12px] text-muted" htmlFor="rf-ingest-text">
+                  Transcript / content
+                </label>
+                <textarea
+                  id="rf-ingest-text"
+                  required
+                  rows={4}
+                  value={ingestText}
+                  onChange={(e) => setIngestText(e.target.value)}
+                  className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] text-ink outline-none focus:border-[#d3d1c7]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] text-muted" htmlFor="rf-ingest-user">
+                  user_id <span className="text-subtle">(optional)</span>
+                </label>
+                <input
+                  id="rf-ingest-user"
+                  value={ingestUser}
+                  onChange={(e) => setIngestUser(e.target.value)}
+                  className="h-[36px] w-full rounded-lg border border-border2 bg-bg px-3 font-mono text-[12px] outline-none focus:border-[#d3d1c7]"
+                />
+              </div>
+              {consentRequired ? (
+                <label className="flex items-start gap-2 text-[12px] text-muted">
+                  <input
+                    type="checkbox"
+                    checked={ingestConsent}
+                    onChange={(e) => setIngestConsent(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    User consent for reflective processing (<code className="font-mono text-[11px]">consent</code> equivalent for this form)
+                  </span>
+                </label>
+              ) : null}
+              {ingestErr ? <p className="text-[12px] text-error">{ingestErr}</p> : null}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setIngestOpen(false)}
+                  className="rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] font-medium text-ink hover:bg-bg2"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={ingestBusy || !token}
+                  className="rounded-lg bg-ink px-3 py-2 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                >
+                  {ingestBusy ? "Sending…" : "Send ingest"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
