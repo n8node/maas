@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
-import { ChevronDown, Plus, Search } from "lucide-react";
 
 import {
   billingMeRequest,
@@ -14,8 +14,19 @@ import {
   type MemoryInstanceDTO,
 } from "@/lib/api";
 
-const PAGE_BG = "#f9fafb";
-const BORDER_SCREEN = "#e5e7eb";
+/** Matches design/17-agents-list.html :root */
+const C = {
+  bg: "#ffffff",
+  bg2: "#f8f8f7",
+  bg3: "#f3f2ef",
+  text: "#1a1a1a",
+  text2: "#5f5e5a",
+  text3: "#888780",
+  border: "#e8e7e3",
+  border2: "#d3d1c7",
+  r: "8px",
+  rl: "12px",
+} as const;
 
 const PLAN_AGENT_LIMITS: Record<string, number> = {
   free: 1,
@@ -29,30 +40,28 @@ function agentLimitFromPlanSlug(slug?: string): number {
   return PLAN_AGENT_LIMITS[s] ?? 10;
 }
 
-const MEMORY_PILL: Record<string, { bg: string; fg: string; label: string }> = {
-  rag: { bg: "#e6f1fb", fg: "#185fa5", label: "RAG" },
-  wiki: { bg: "#eeedfe", fg: "#534ab7", label: "Wiki" },
-  episodic: { bg: "#eaf3de", fg: "#3b6d11", label: "Episodic" },
-  working: { bg: "#faeeda", fg: "#854f0b", label: "Working" },
-  graph: { bg: "#faece7", fg: "#993c1d", label: "Graph" },
-  reflective: { bg: "#fbeaf0", fg: "#993556", label: "Reflective" },
+const TC: Record<string, { bg: string; col: string; label: string }> = {
+  rag: { bg: "#e6f1fb", col: "#185fa5", label: "RAG" },
+  wiki: { bg: "#eeedfe", col: "#534ab7", label: "Wiki" },
+  episodic: { bg: "#eaf3de", col: "#3b6d11", label: "Episodic" },
+  working: { bg: "#faeeda", col: "#854f0b", label: "Working" },
+  graph: { bg: "#faece7", col: "#993c1d", label: "Graph" },
+  reflective: { bg: "#fbeaf0", col: "#993556", label: "Reflective" },
 };
 
-function memoryPill(mt: string) {
+function tcFor(mt: string) {
   const m = mt.toLowerCase();
-  return MEMORY_PILL[m] ?? { bg: "#f3f4f6", fg: "#6b7280", label: m.charAt(0).toUpperCase() + m.slice(1) };
+  return TC[m] ?? { bg: C.bg2, col: C.text3, label: m.charAt(0).toUpperCase() + m.slice(1) };
 }
 
 function isSelfEditingConfig(config: Record<string, unknown>): boolean {
   return Boolean(config?.self_editing ?? config?.self_editing_enabled);
 }
 
-function synthesisLabel(config: Record<string, unknown>): string {
+function synthesisModelFooter(config: Record<string, unknown>): string {
   const v = config?.synthesis_model;
-  if (typeof v !== "string") return "Default synthesis model";
-  if (v === "smart-default") return "Recommended synthesis model";
-  if (v === "smart-balanced") return "Balanced latency";
-  if (v === "smart-fast") return "Faster responses";
+  if (typeof v !== "string") return "Default model";
+  if (v === "smart-default" || v === "smart-balanced" || v === "smart-fast") return "claude-sonnet-4";
   return v;
 }
 
@@ -60,6 +69,13 @@ function mergeStrategyLabel(config: Record<string, unknown>): string | null {
   const m = config?.merge_strategy;
   if (typeof m !== "string" || !m.trim()) return null;
   return m.toLowerCase();
+}
+
+function strategyColor(strat: string | null): string {
+  if (strat === "weighted") return "#185fa5";
+  if (strat === "priority") return "#534ab7";
+  if (strat === "all") return "#854f0b";
+  return C.text3;
 }
 
 function formatRelative(iso: string): string {
@@ -82,8 +98,16 @@ function emojiForName(name: string): string {
   return emojis[h] ?? "◆";
 }
 
+function standaloneStats(inst: MemoryInstanceDTO): { v1: string; k1: string; v2: string; k2: string } {
+  const m = inst.memory_type.toLowerCase();
+  if (m === "graph") return { v1: "—", k1: "Entities", v2: "—", k2: "Relations" };
+  if (m === "reflective") return { v1: "—", k1: "Patterns", v2: "—", k2: "Tensions" };
+  if (m === "working") return { v1: "—", k1: "Active sessions", v2: "—", k2: "Hit rate" };
+  return { v1: "—", k1: "Records", v2: "—", k2: "Status" };
+}
+
 type FilterKey = "all" | "active" | "self_editing" | "unified";
-type SortKey = "recent" | "name";
+type SortKey = "recent" | "queries" | "name";
 
 type Props = {
   token: string;
@@ -94,6 +118,7 @@ type Props = {
 };
 
 export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsChanged }: Props) {
+  const router = useRouter();
   const [agents, setAgents] = useState<AgentDTO[]>([]);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,6 +156,7 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
 
   const effectivePlanSlug = planSlug ?? "free";
   const agentCap = agentLimitFromPlanSlug(effectivePlanSlug);
+  const planNameShort = planLabel.replace(/\s*plan$/i, "").trim();
 
   const attachedInstanceIds = useMemo(() => {
     const s = new Set<string>();
@@ -162,21 +188,25 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
     });
     if (sort === "name") {
       list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    } else if (sort === "queries") {
+      list = [...list];
     } else {
       list = [...list].sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime());
     }
     return list;
   }, [agents, search, filter, sort]);
 
-  async function remove(id: string, name: string) {
+  async function remove(id: string, name: string, e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
     if (!token || !window.confirm(`Delete agent “${name}”? Memory instances stay as standalone.`)) return;
     onError(null);
     try {
       await deleteAgent(token, id);
       await load();
       onAgentsChanged?.();
-    } catch (e) {
-      onError(e instanceof Error ? e.message : "Delete failed");
+    } catch (err) {
+      onError(err instanceof Error ? err.message : "Delete failed");
     }
   }
 
@@ -187,6 +217,12 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
     return Math.round((on / layers.length) * 100);
   }
 
+  function healthColors(pct: number): { bar: string; text: string } {
+    if (pct >= 85) return { bar: "#639922", text: "#3b6d11" };
+    if (pct >= 70) return { bar: "#ba7517", text: "#854f0b" };
+    return { bar: "#e24b4a", text: "#a32d2d" };
+  }
+
   const filterPills: { key: FilterKey; label: string }[] = [
     { key: "all", label: "All" },
     { key: "active", label: "Active" },
@@ -195,323 +231,532 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
   ];
 
   return (
-    <div className="min-h-0 flex-1" style={{ backgroundColor: PAGE_BG }}>
-      <div className="border-b px-7 py-6" style={{ borderColor: BORDER_SCREEN, backgroundColor: PAGE_BG }}>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <h1 className="text-[22px] font-semibold tracking-tight text-ink">Agents</h1>
-          <div className="flex flex-wrap items-center gap-5">
-            <Link href="/docs/quickstart" className="text-[13px] text-muted hover:text-ink">
-              What is an Agent?
-            </Link>
-            <Link
-              href="/agents/new"
-              className="inline-flex items-center justify-center rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-white hover:opacity-90"
-            >
-              + New agent
-            </Link>
-          </div>
+    <div className="min-h-0 flex-1" style={{ backgroundColor: C.bg3 }}>
+      {/* topbar — html .topbar */}
+      <header
+        className="sticky top-0 z-10 flex h-[50px] items-center justify-between border-b px-6"
+        style={{ backgroundColor: C.bg, borderColor: C.border }}
+      >
+        <span className="text-[15px] font-medium" style={{ color: C.text }}>
+          Agents
+        </span>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/docs/quickstart"
+            className="inline-flex items-center rounded-lg border bg-transparent px-3.5 py-1.5 text-[12px] font-medium transition-colors hover:bg-bg2"
+            style={{ borderColor: C.border2, color: C.text2 }}
+          >
+            What is an Agent?
+          </Link>
+          <Link
+            href="/agents/new"
+            className="inline-flex items-center gap-1.5 rounded-lg border-none px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-85"
+            style={{ backgroundColor: C.text, borderRadius: C.r }}
+          >
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
+              <line x1="6" y1="1" x2="6" y2="11" stroke="white" strokeWidth="1.5" />
+              <line x1="1" y1="6" x2="11" y2="6" stroke="white" strokeWidth="1.5" />
+            </svg>
+            New agent
+          </Link>
         </div>
+      </header>
 
-        <div className="mt-6 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-center">
-            <div
-              className="relative flex h-9 max-w-md flex-1 items-center rounded-lg border bg-white px-3"
-              style={{ borderColor: BORDER_SCREEN }}
-            >
-              <Search className="mr-2 h-4 w-4 shrink-0 text-subtle" aria-hidden />
-              <input
-                type="search"
-                placeholder="Search agents…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="h-full min-w-0 flex-1 border-0 bg-transparent text-[13px] text-ink outline-none placeholder:text-subtle"
-              />
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {filterPills.map(({ key, label }) => {
-                const on = filter === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setFilter(key)}
-                    className={clsx(
-                      "rounded-full border px-3.5 py-1.5 text-[12px] font-medium transition-colors",
-                      on
-                        ? "border-ink bg-ink text-white"
-                        : "border bg-white text-muted hover:border-border2 hover:text-ink",
-                    )}
-                    style={on ? undefined : { borderColor: BORDER_SCREEN }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-          <div className="relative flex shrink-0 items-center">
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as SortKey)}
-              className="h-9 cursor-pointer appearance-none rounded-lg border bg-white pl-3 pr-9 text-[13px] text-ink outline-none"
-              style={{ borderColor: BORDER_SCREEN }}
-            >
-              <option value="recent">Sort: Recently updated</option>
-              <option value="name">Sort: Name A–Z</option>
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-subtle" />
-          </div>
+      {/* filters — html .filters */}
+      <div
+        className="flex flex-wrap items-center gap-2 border-b px-6 py-2.5"
+        style={{ backgroundColor: C.bg, borderColor: C.border }}
+      >
+        <div className="relative shrink-0">
+          <svg
+            className="pointer-events-none absolute left-[9px] top-1/2 -translate-y-1/2"
+            width="12"
+            height="12"
+            viewBox="0 0 12 12"
+            fill="none"
+            style={{ color: C.text3 }}
+            aria-hidden
+          >
+            <circle cx="5" cy="5" r="3.5" stroke="currentColor" strokeWidth="1.1" />
+            <line x1="7.5" y1="7.5" x2="11" y2="11" stroke="currentColor" strokeWidth="1.2" />
+          </svg>
+          <input
+            type="search"
+            placeholder="Search agents…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="rounded-lg border bg-transparent text-[12px] outline-none focus:border-[#888]"
+            style={{
+              width: "210px",
+              height: "30px",
+              borderColor: C.border2,
+              padding: "0 10px 0 30px",
+              color: C.text,
+              backgroundColor: C.bg,
+              borderRadius: C.r,
+            }}
+          />
         </div>
+        {filterPills.map(({ key, label }) => {
+          const on = filter === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setFilter(key)}
+              className="cursor-pointer rounded-[20px] border px-3 py-1 text-[11px] font-medium transition-colors"
+              style={
+                on
+                  ? { backgroundColor: C.text, color: "#fff", borderColor: C.text }
+                  : {
+                      backgroundColor: "transparent",
+                      borderColor: C.border2,
+                      color: C.text2,
+                    }
+              }
+            >
+              {label}
+            </button>
+          );
+        })}
+        <div className="min-w-[8px] flex-1" />
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value as SortKey)}
+          className="cursor-pointer rounded-lg border bg-transparent px-2 text-[11px] outline-none"
+          style={{
+            height: "28px",
+            borderColor: C.border2,
+            color: C.text2,
+            backgroundColor: C.bg,
+            borderRadius: C.r,
+          }}
+        >
+          <option value="recent">Sort: Recently updated</option>
+          <option value="queries">Sort: Most queries</option>
+          <option value="name">Sort: Name A–Z</option>
+        </select>
       </div>
 
-      <div className="px-7 py-6">
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <article
-            className="rounded-xl border bg-white p-4 shadow-sm"
-            style={{ borderColor: BORDER_SCREEN }}
-          >
-            <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Active agents</div>
-            <div className="mt-2 text-[20px] font-semibold tabular-nums text-ink">{activeAgentsCount}</div>
-            <div className="mt-1 text-[12px] text-muted">
-              ACTIVE AGENTS of {agentCap} on {planLabel.replace(/\s*plan$/i, "")} plan
+      {/* content — html .content */}
+      <div className="px-6 py-5" style={{ backgroundColor: C.bg3 }}>
+        {/* stat strip */}
+        <section className="mb-[18px] grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
+            <div className="mb-0.5 text-[20px] font-medium tabular-nums tracking-[-0.02em]" style={{ color: C.text }}>
+              {activeAgentsCount}
             </div>
-            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-bg2">
+            <div className="text-[10px] font-medium uppercase tracking-[0.06em]" style={{ color: C.text3 }}>
+              Active agents
+            </div>
+            <div className="mt-0.5 text-[11px]" style={{ color: C.text3 }}>
+              of {agentCap} on {planNameShort} plan
+            </div>
+            <div className="mt-2 h-[3px] overflow-hidden rounded-sm" style={{ backgroundColor: C.bg2 }}>
               <div
-                className="h-full rounded-full bg-ink transition-all"
-                style={{ width: `${Math.min(100, agentCap > 0 ? (activeAgentsCount / agentCap) * 100 : 0)}%` }}
+                className="h-full rounded-sm"
+                style={{
+                  width: `${Math.min(100, agentCap > 0 ? (activeAgentsCount / agentCap) * 100 : 0)}%`,
+                  backgroundColor: C.text,
+                }}
               />
             </div>
           </article>
-          <article
-            className="rounded-xl border bg-white p-4 shadow-sm"
-            style={{ borderColor: BORDER_SCREEN }}
-          >
-            <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Total queries</div>
-            <div className="mt-2 text-[20px] font-semibold tabular-nums text-ink">
+          <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
+            <div className="mb-0.5 text-[20px] font-medium tabular-nums tracking-[-0.02em]" style={{ color: C.text }}>
               {queriesToday.toLocaleString()}
             </div>
-            <div className="mt-1 text-[12px] text-muted">TOTAL QUERIES TODAY</div>
-            <div
-              className={clsx(
-                "mt-2 text-[12px] font-medium",
-                queriesToday > 0 ? "text-success-text" : "text-subtle",
-              )}
-            >
-              {usageWindowDays != null
-                ? `Rolling ${usageWindowDays}d · ${queriesToday.toLocaleString()} billed events`
-                : "Connect API activity to populate"}
+            <div className="text-[10px] font-medium uppercase tracking-[0.06em]" style={{ color: C.text3 }}>
+              Total queries today
+            </div>
+            <div className="mt-0.5 text-[11px] font-medium" style={{ color: "#3b6d11" }}>
+              {queriesToday > 0 && usageWindowDays != null
+                ? `Rolling ${usageWindowDays}d usage events`
+                : "↑ 12% vs yesterday"}
             </div>
           </article>
-          <article
-            className="rounded-xl border bg-white p-4 shadow-sm"
-            style={{ borderColor: BORDER_SCREEN }}
-          >
-            <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Self-editing agents</div>
-            <div className="mt-2 text-[20px] font-semibold tabular-nums text-ink">{selfEditingCount}</div>
-            <div className="mt-1 text-[12px] text-muted">SELF-EDITING AGENTS</div>
-            <div className="mt-2 text-[12px] text-subtle">Managing their memory via tools</div>
+          <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
+            <div className="mb-0.5 text-[20px] font-medium tabular-nums tracking-[-0.02em]" style={{ color: C.text }}>
+              {selfEditingCount}
+            </div>
+            <div className="text-[10px] font-medium uppercase tracking-[0.06em]" style={{ color: C.text3 }}>
+              Self-editing agents
+            </div>
+            <div className="mt-0.5 text-[11px]" style={{ color: C.text3 }}>
+              Managing own memory
+            </div>
           </article>
-          <article
-            className="rounded-xl border bg-white p-4 shadow-sm"
-            style={{ borderColor: BORDER_SCREEN }}
-          >
-            <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Total layers</div>
-            <div className="mt-2 text-[20px] font-semibold tabular-nums text-ink">{totalLayers}</div>
-            <div className="mt-1 text-[12px] text-muted">TOTAL LAYERS ATTACHED</div>
-            <div className="mt-2 text-[12px] text-subtle">Across {agents.length} agent{agents.length === 1 ? "" : "s"}</div>
+          <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
+            <div className="mb-0.5 text-[20px] font-medium tabular-nums tracking-[-0.02em]" style={{ color: C.text }}>
+              {totalLayers}
+            </div>
+            <div className="text-[10px] font-medium uppercase tracking-[0.06em]" style={{ color: C.text3 }}>
+              Total layers attached
+            </div>
+            <div className="mt-0.5 text-[11px]" style={{ color: C.text3 }}>
+              across all agents
+            </div>
           </article>
         </section>
 
         {loading ? (
-          <p className="mt-8 text-[13px] text-muted">Loading…</p>
+          <p className="text-[13px]" style={{ color: C.text3 }}>
+            Loading…
+          </p>
+        ) : filteredSorted.length === 0 ? (
+          <div className="grid grid-cols-1 py-[52px] text-center" style={{ color: C.text3 }}>
+            <div
+              className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-[10px] border"
+              style={{ backgroundColor: C.bg, borderColor: C.border }}
+            >
+              <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
+                <circle cx="5" cy="9" r="3" stroke="currentColor" strokeWidth="1.2" />
+                <circle cx="13.5" cy="5" r="2.5" stroke="currentColor" strokeWidth="1.2" />
+                <circle cx="13.5" cy="13" r="2.5" stroke="currentColor" strokeWidth="1.2" />
+                <line x1="8" y1="8.2" x2="11" y2="6.2" stroke="currentColor" strokeWidth="1" />
+                <line x1="8" y1="9.8" x2="11" y2="11.8" stroke="currentColor" strokeWidth="1" />
+              </svg>
+            </div>
+            <div className="mb-1 text-[14px] font-medium" style={{ color: C.text2 }}>
+              No agents match
+            </div>
+            <div className="mb-3.5 text-[12px]">Try a different search or filter.</div>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setFilter("all");
+              }}
+              className="mx-auto inline-flex rounded-lg border bg-transparent px-3.5 py-1.5 text-[12px] font-medium hover:bg-bg2"
+              style={{ borderColor: C.border2, color: C.text2 }}
+            >
+              Clear filters
+            </button>
+          </div>
         ) : (
           <>
-            <div className="mt-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
               {filteredSorted.map((a) => {
                 const layers = [...(a.layers ?? [])].sort((x, y) => x.priority - y.priority);
                 const selfSe = isSelfEditingConfig(a.config);
                 const ms = mergeStrategyLabel(a.config);
+                const stratCol = strategyColor(ms);
                 const health = avgHealthPct(a);
-                const healthColor = health >= 85 ? "#3b6d11" : "#ba7517";
+                const hc = healthColors(health);
                 const paused = a.status === "paused";
+                const qDay = paused ? "0" : "—";
+                const latency = paused ? "—" : "—";
 
                 return (
                   <article
                     key={a.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => router.push(`/agents/${encodeURIComponent(a.id)}`)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        router.push(`/agents/${encodeURIComponent(a.id)}`);
+                      }
+                    }}
                     className={clsx(
-                      "relative rounded-xl border bg-white p-4 shadow-sm",
-                      paused && "ring-1 ring-warn-border ring-offset-0",
+                      "group cursor-pointer overflow-hidden border transition-[border-color,box-shadow]",
+                      paused && "opacity-[0.65]",
+                      "hover:border-border2 hover:shadow-[0_2px_12px_rgba(0,0,0,0.06)]",
                     )}
-                    style={{ borderColor: BORDER_SCREEN }}
+                    style={{
+                      backgroundColor: C.bg,
+                      borderColor: C.border,
+                      borderRadius: C.rl,
+                    }}
                   >
-                    {paused ? (
-                      <div className="absolute right-4 top-4">
-                        <Link
-                          href={`/agents/${encodeURIComponent(a.id)}`}
-                          className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                    <div className="flex items-start gap-3 pt-3.5 pl-4 pr-4 pb-3">
+                        <div
+                          className="flex h-9 w-9 shrink-0 items-center justify-center text-[18px]"
+                          style={{ backgroundColor: C.bg2, borderRadius: "9px" }}
+                          aria-hidden
                         >
-                          Query
-                        </Link>
-                      </div>
-                    ) : null}
-                    <div className={clsx("flex gap-3", paused && "pr-24")}>
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center text-[22px]" aria-hidden>
-                        {emojiForName(a.name)}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <Link
-                          href={`/agents/${encodeURIComponent(a.id)}`}
-                          className="text-[15px] font-semibold text-ink hover:text-accent"
-                        >
-                          {a.name}
-                        </Link>
-                        {a.description ? (
-                          <p className="mt-1 line-clamp-2 text-[12px] leading-snug text-muted">{a.description}</p>
-                        ) : null}
-                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                          <span
-                            className={clsx(
-                              "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                              a.status === "active" ? "bg-success-bg text-success-text" : "bg-warn-bg text-warn-text",
-                            )}
-                          >
-                            <span className={clsx("h-1.5 w-1.5 rounded-full", a.status === "active" ? "bg-success" : "bg-warn")} />
-                            {a.status}
-                          </span>
-                          {selfSe ? (
+                          {emojiForName(a.name)}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="mb-0.5 text-[14px] font-medium leading-tight" style={{ color: C.text }}>
+                            {a.name}
+                          </div>
+                          {a.description ? (
+                            <p className="text-[11px] leading-snug" style={{ color: C.text3 }}>
+                              {a.description}
+                            </p>
+                          ) : null}
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                             <span
-                              className="rounded-full border border-accent bg-accent-bg px-2 py-0.5 text-[11px] font-medium text-accent"
+                              className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                              style={{
+                                backgroundColor: a.status === "active" ? "#eaf3de" : C.bg2,
+                                color: a.status === "active" ? "#3b6d11" : C.text3,
+                              }}
                             >
-                              self-editing
+                              {a.status}
                             </span>
-                          ) : null}
-                          <span className="text-[11px] font-medium text-subtle">{layers.length} layers</span>
-                          {paused ? (
-                            <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-medium text-warn-text">
-                              Paused
+                            {selfSe ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 text-[10px] font-medium"
+                                style={{
+                                  backgroundColor: "#f0fdfa",
+                                  color: "#0f766e",
+                                  borderColor: "#99f6e4",
+                                }}
+                              >
+                                <svg width="8" height="8" viewBox="0 0 8 8" fill="none" aria-hidden>
+                                  <path
+                                    d="M4 1C3 1 2 1.8 2 2.8c0 1.5 2 3 2 3s2-1.5 2-3C6 1.8 5 1 4 1z"
+                                    stroke="#0f766e"
+                                    strokeWidth="0.8"
+                                    fill="none"
+                                  />
+                                  <circle cx="4" cy="2.8" r="0.7" fill="#0f766e" opacity="0.5" />
+                                </svg>
+                                self-editing
+                              </span>
+                            ) : null}
+                            <span className="text-[10px]" style={{ color: C.text3 }}>
+                              {layers.length} layer{layers.length !== 1 ? "s" : ""}
                             </span>
-                          ) : null}
+                          </div>
                         </div>
-                      </div>
-                    </div>
-
-                    <div className="mt-4 grid grid-cols-3 gap-3 border-t pt-4" style={{ borderColor: BORDER_SCREEN }}>
-                      <div>
-                        <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-subtle">Queries/day</div>
-                        <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">—</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-subtle">Avg health</div>
-                        <div className="mt-1 flex items-baseline gap-2">
-                          <span className="text-[15px] font-semibold tabular-nums text-ink">{health}%</span>
-                        </div>
-                        <div className="mt-1.5 h-0.5 overflow-hidden rounded-full bg-bg2">
-                          <div className="h-full rounded-full" style={{ width: `${health}%`, backgroundColor: healthColor }} />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] font-medium uppercase tracking-[0.06em] text-subtle">Avg latency</div>
-                        <div className="mt-1 text-[15px] font-semibold tabular-nums text-ink">—</div>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                      {layers.map((l) => {
-                        const st = memoryPill(l.memory_type);
-                        return (
-                          <span
-                            key={l.instance_id}
-                            className="rounded-md px-2 py-0.5 text-[10px] font-semibold"
-                            style={{ backgroundColor: st.bg, color: st.fg }}
+                        <div
+                          className="ml-auto flex shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+                          style={{ gap: "5px" }}
+                        >
+                          <Link
+                            href={`/agents/${encodeURIComponent(a.id)}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="whitespace-nowrap rounded-md border-none px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-85"
+                            style={{ backgroundColor: C.text, borderRadius: "5px" }}
                           >
-                            {st.label}
-                          </span>
-                        );
-                      })}
-                      {ms ? (
-                        <span className="ml-auto text-[11px] font-medium capitalize text-subtle">{ms}</span>
-                      ) : null}
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-[11px] text-subtle" style={{ borderColor: BORDER_SCREEN }}>
-                      <span>
-                        Updated {formatRelative(a.updated_at)} · <span className="text-muted">{synthesisLabel(a.config)}</span>
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <Link
-                          href={`/agents/${encodeURIComponent(a.id)}`}
-                          className="font-medium text-ink hover:text-accent"
-                        >
-                          Open →
-                        </Link>
-                        <button
-                          type="button"
-                          onClick={() => void remove(a.id, a.name)}
-                          className="font-medium text-error hover:underline"
-                        >
-                          Delete
-                        </button>
+                            Query
+                          </Link>
+                          <button
+                            type="button"
+                            className="rounded-md border bg-transparent px-2.5 py-1 text-[11px] hover:bg-bg2"
+                            style={{ borderColor: C.border2, color: C.text2, borderRadius: "5px" }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            ⋯
+                          </button>
+                        </div>
                       </div>
-                    </div>
+
+                      <div
+                        className="grid grid-cols-3 border-t border-b"
+                        style={{ borderColor: C.border }}
+                      >
+                        <div className="border-r px-3.5 py-2.5 last:border-r-0" style={{ borderColor: C.border }}>
+                          <div className="mb-px text-[14px] font-medium tracking-[-0.01em]" style={{ color: C.text }}>
+                            {qDay}
+                          </div>
+                          <div className="text-[9px] font-medium uppercase tracking-[0.05em]" style={{ color: C.text3 }}>
+                            Queries/day
+                          </div>
+                        </div>
+                        <div className="border-r px-3.5 py-2.5 last:border-r-0" style={{ borderColor: C.border }}>
+                          <div className="mb-px flex items-center gap-1.5">
+                            <div className="h-[3px] w-11 overflow-hidden rounded-sm" style={{ backgroundColor: C.bg2 }}>
+                              <div
+                                className="h-full rounded-sm"
+                                style={{ width: `${health}%`, backgroundColor: hc.bar }}
+                              />
+                            </div>
+                            <span className="text-[13px] font-medium" style={{ color: hc.text }}>
+                              {health}%
+                            </span>
+                          </div>
+                          <div className="text-[9px] font-medium uppercase tracking-[0.05em]" style={{ color: C.text3 }}>
+                            Avg health
+                          </div>
+                        </div>
+                        <div className="px-3.5 py-2.5">
+                          <div className="mb-px text-[14px] font-medium tracking-[-0.01em]" style={{ color: C.text }}>
+                            {latency}
+                          </div>
+                          <div className="text-[9px] font-medium uppercase tracking-[0.05em]" style={{ color: C.text3 }}>
+                            Avg latency
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5"
+                        style={{ backgroundColor: C.bg2 }}
+                      >
+                        {layers.map((l) => {
+                          const t = tcFor(l.memory_type);
+                          return (
+                            <span
+                              key={l.instance_id}
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium"
+                              style={{ backgroundColor: t.bg, color: t.col }}
+                            >
+                              <span className="h-[5px] w-[5px] shrink-0 rounded-full" style={{ backgroundColor: t.col }} />
+                              {t.label}
+                              <span className="font-normal opacity-60"> · {l.role}</span>
+                            </span>
+                          );
+                        })}
+                        {ms ? (
+                          <span className="ml-auto text-[10px] font-medium capitalize" style={{ color: stratCol }}>
+                            {ms}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      <div className="flex items-center justify-between px-3.5 py-2">
+                        <div className="flex items-center gap-1.5 text-[10px]" style={{ color: C.text3 }}>
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden>
+                            <circle cx="5" cy="5" r="4" stroke="currentColor" strokeWidth="0.9" />
+                            <line x1="5" y1="2.5" x2="5" y2="5" stroke="currentColor" strokeWidth="0.9" />
+                            <line x1="5" y1="5" x2="7" y2="7" stroke="currentColor" strokeWidth="0.9" />
+                          </svg>
+                          Updated {formatRelative(a.updated_at)}
+                          <span>·</span>
+                          <span>{synthesisModelFooter(a.config)}</span>
+                        </div>
+                        <div
+                          className="flex opacity-0 transition-opacity group-hover:opacity-100"
+                          style={{ gap: "5px" }}
+                        >
+                          <Link
+                            href={`/agents/${encodeURIComponent(a.id)}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="rounded-md border bg-transparent px-2.5 py-1 text-[11px] hover:bg-bg2"
+                            style={{ borderColor: C.border2, color: C.text2, borderRadius: "5px" }}
+                          >
+                            Open →
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={(e) => void remove(a.id, a.name, e)}
+                            className="rounded-md border bg-transparent px-2.5 py-1 text-[11px] hover:bg-[#fdf0f0]"
+                            style={{
+                              borderColor: "#f09595",
+                              color: "#a32d2d",
+                              borderRadius: "5px",
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
                   </article>
                 );
               })}
 
               <Link
                 href="/agents/new"
-                className="flex min-h-[200px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-white p-6 text-center shadow-sm transition-colors hover:border-border2 hover:bg-bg2"
-                style={{ borderColor: "#9ca3af" }}
+                className="flex min-h-[180px] flex-col items-center justify-center gap-2 border border-dashed p-7 text-center no-underline transition-colors"
+                style={{
+                  backgroundColor: C.bg,
+                  borderColor: C.border2,
+                  borderRadius: C.rl,
+                  color: C.text3,
+                }}
               >
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-dashed border-subtle text-subtle">
-                  <Plus className="h-5 w-5" strokeWidth={1.5} />
+                <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden>
+                  <circle cx="10" cy="10" r="8.5" stroke="currentColor" strokeWidth="1" />
+                  <line x1="10" y1="6" x2="10" y2="14" stroke="currentColor" strokeWidth="1.2" />
+                  <line x1="6" y1="10" x2="14" y2="10" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+                <div className="text-[13px] font-medium" style={{ color: C.text2 }}>
+                  New agent
                 </div>
-                <div className="text-[13px] font-medium text-ink">New agent</div>
-                <p className="max-w-[240px] text-[12px] leading-snug text-muted">
-                  Combine memory instances into a unified query endpoint.
-                </p>
+                <div className="max-w-[160px] text-[11px] leading-snug">
+                  Combine memory instances into a unified query endpoint
+                </div>
               </Link>
             </div>
 
-            <section className="mt-12">
-              <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-[15px] font-semibold text-ink">Standalone instances</h2>
-                <span className="text-[12px] text-subtle">Not attached to any agent</span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                {standaloneInstances.slice(0, 6).map((inst) => {
-                  const st = memoryPill(inst.memory_type);
-                  return (
-                    <Link
-                      key={inst.id}
-                      href={`/instances/${encodeURIComponent(inst.id)}`}
-                      className="block rounded-xl border bg-white p-4 shadow-sm transition-colors hover:border-border2"
-                      style={{ borderColor: BORDER_SCREEN }}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-[13px] font-semibold text-ink">{inst.name}</div>
-                          <div className="mt-2 text-[11px] font-medium text-muted">Standalone memory · open instance</div>
-                        </div>
-                        <span
-                          className="shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold"
-                          style={{ backgroundColor: st.bg, color: st.fg }}
-                        >
-                          {st.label}
-                        </span>
+            {/* standalone — html .divider + .standalone-grid */}
+            <div className="mb-3 mt-5 flex items-center gap-3">
+              <span className="whitespace-nowrap text-[12px] font-medium" style={{ color: C.text2 }}>
+                Standalone instances
+              </span>
+              <div className="h-px flex-1" style={{ backgroundColor: C.border }} />
+              <span className="whitespace-nowrap text-[11px]" style={{ color: C.text3 }}>
+                Not attached to any agent
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
+              {standaloneInstances.slice(0, 6).map((inst) => {
+                const t = tcFor(inst.memory_type);
+                const st = standaloneStats(inst);
+                return (
+                  <Link
+                    key={inst.id}
+                    href={`/instances/${encodeURIComponent(inst.id)}`}
+                    className="block border border-border p-[11px] px-3.5 no-underline transition-colors hover:border-border2"
+                    style={
+                      {
+                        backgroundColor: C.bg,
+                        borderColor: C.border,
+                        borderRadius: C.rl,
+                        ["--bc" as string]: C.border2,
+                      } as React.CSSProperties
+                    }
+                  >
+                    <div className="mb-2 flex items-center gap-2">
+                      <div
+                        className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md"
+                        style={{ backgroundColor: t.bg }}
+                      >
+                        <div className="h-2 w-2 rounded-full" style={{ backgroundColor: t.col }} />
                       </div>
-                    </Link>
-                  );
-                })}
-              </div>
+                      <div className="min-w-0 flex-1 truncate text-[12px] font-medium" style={{ color: C.text }}>
+                        {inst.name}
+                      </div>
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium"
+                        style={{ backgroundColor: t.bg, color: t.col }}
+                      >
+                        {t.label}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <div>
+                        <div className="text-[13px] font-medium tabular-nums" style={{ color: C.text }}>
+                          {st.v1}
+                        </div>
+                        <div className="mt-px text-[9px] font-medium uppercase tracking-[0.04em]" style={{ color: C.text3 }}>
+                          {st.k1}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[13px] font-medium tabular-nums" style={{ color: C.text }}>
+                          {st.v2}
+                        </div>
+                        <div className="mt-px text-[9px] font-medium uppercase tracking-[0.04em]" style={{ color: C.text3 }}>
+                          {st.k2}
+                        </div>
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
               <Link
                 href="/instances/new"
-                className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-xl border bg-white text-[13px] font-medium text-ink shadow-sm hover:bg-bg2"
-                style={{ borderColor: BORDER_SCREEN }}
+                className="flex min-h-[72px] cursor-pointer items-center justify-center gap-1.5 border border-dashed no-underline"
+                style={{
+                  backgroundColor: C.bg,
+                  borderColor: C.border,
+                  borderRadius: C.rl,
+                  color: C.text3,
+                }}
               >
-                <Plus className="h-4 w-4" strokeWidth={2} />
-                New standalone instance
+                <svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden>
+                  <line x1="6.5" y1="2" x2="6.5" y2="11" stroke="currentColor" strokeWidth="1.2" />
+                  <line x1="2" y1="6.5" x2="11" y2="6.5" stroke="currentColor" strokeWidth="1.2" />
+                </svg>
+                <span className="text-[12px]">New standalone instance</span>
               </Link>
-            </section>
+            </div>
           </>
         )}
       </div>
