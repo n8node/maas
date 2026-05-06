@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import clsx from "clsx";
 
 import {
@@ -73,62 +73,265 @@ function ConfidenceBar({ value }: { value: number }) {
   );
 }
 
-function GraphPlaygroundVisualization() {
+const GRAPH_VIZ_W = 560;
+const GRAPH_VIZ_H = 300;
+const GRAPH_MAX_NODES = 90;
+
+/** Edges for layout: active relations with both endpoints in the chosen entity set. */
+function activeGraphEdges(relations: GraphRelationDTO[]): Array<{ from: string; to: string; label: string }> {
+  return relations
+    .filter((r) => r.state !== "archived")
+    .map((r) => ({
+      from: r.from_entity_id,
+      to: r.to_entity_id,
+      label: r.relation_type || "related",
+    }));
+}
+
+function computeForceLayout(
+  nodeIds: string[],
+  edges: Array<{ from: string; to: string }>,
+  width: number,
+  height: number,
+): Map<string, { x: number; y: number }> {
+  const n = nodeIds.length;
+  const pos = new Map<string, { x: number; y: number }>();
+  const cx = width / 2;
+  const cy = height / 2;
+  const idSet = new Set(nodeIds);
+  for (let i = 0; i < n; i++) {
+    const angle = (2 * Math.PI * i) / Math.max(n, 1);
+    const r0 = Math.min(width, height) * 0.32;
+    pos.set(nodeIds[i], { x: cx + r0 * Math.cos(angle), y: cy + r0 * Math.sin(angle) });
+  }
+  const area = width * height;
+  const k = Math.sqrt(area / Math.max(n, 1));
+  const edgeList = edges.filter((e) => idSet.has(e.from) && idSet.has(e.to));
+  const iterations = n <= 20 ? 140 : n <= 50 ? 100 : 70;
+  for (let iter = 0; iter < iterations; iter++) {
+    const disp = new Map<string, { dx: number; dy: number }>();
+    for (const id of nodeIds) disp.set(id, { dx: 0, dy: 0 });
+
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const a = nodeIds[i];
+        const b = nodeIds[j];
+        const pa = pos.get(a)!;
+        const pb = pos.get(b)!;
+        let dx = pa.x - pb.x;
+        let dy = pa.y - pb.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+        const f = (k * k) / dist;
+        dx = (dx / dist) * f;
+        dy = (dy / dist) * f;
+        disp.get(a)!.dx += dx;
+        disp.get(a)!.dy += dy;
+        disp.get(b)!.dx -= dx;
+        disp.get(b)!.dy -= dy;
+      }
+    }
+
+    for (const e of edgeList) {
+      const pa = pos.get(e.from)!;
+      const pb = pos.get(e.to)!;
+      let dx = pb.x - pa.x;
+      let dy = pb.y - pa.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const f = ((dist * dist) / k) * 0.06;
+      dx = (dx / dist) * f;
+      dy = (dy / dist) * f;
+      disp.get(e.from)!.dx += dx;
+      disp.get(e.from)!.dy += dy;
+      disp.get(e.to)!.dx -= dx;
+      disp.get(e.to)!.dy -= dy;
+    }
+
+    const t = iter < iterations * 0.65 ? 1 : 0.55;
+    for (const id of nodeIds) {
+      const p = pos.get(id)!;
+      disp.get(id)!.dx += (cx - p.x) * 0.02;
+      disp.get(id)!.dy += (cy - p.y) * 0.02;
+    }
+
+    const padX = 52;
+    const padY = 44;
+    for (const id of nodeIds) {
+      const p = pos.get(id)!;
+      const d = disp.get(id)!;
+      const len = Math.sqrt(d.dx * d.dx + d.dy * d.dy) || 1;
+      const cap = Math.min(len, 14) / len;
+      p.x += d.dx * cap * t;
+      p.y += d.dy * cap * t;
+      p.x = Math.max(padX, Math.min(width - padX, p.x));
+      p.y = Math.max(padY, Math.min(height - padY, p.y));
+    }
+  }
+  return pos;
+}
+
+function shortenEdge(x1: number, y1: number, x2: number, y2: number, r1: number, r2: number) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.sqrt(dx * dx + dy * dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  return {
+    x1: x1 + ux * r1,
+    y1: y1 + uy * r1,
+    x2: x2 - ux * r2,
+    y2: y2 - uy * r2,
+  };
+}
+
+function truncateLabel(s: string, max: number): string {
+  const t = s.trim();
+  if (t.length <= max) return t;
+  return t.slice(0, max - 1) + "…";
+}
+
+function GraphLiveSchema({
+  entities,
+  relations,
+  highlightQuery,
+  onSelectEntityName,
+}: {
+  entities: GraphEntityDTO[];
+  relations: GraphRelationDTO[];
+  highlightQuery: string;
+  onSelectEntityName?: (name: string) => void;
+}) {
+  const { nodeById, positions, edges, omittedEntityCount } = useMemo(() => {
+    const sorted = [...entities].sort((a, b) => (b.relation_count ?? 0) - (a.relation_count ?? 0));
+    const picked = sorted.slice(0, GRAPH_MAX_NODES);
+    const nodeById = new Map(picked.map((e) => [e.id, e]));
+    const nodeIds = picked.map((e) => e.id);
+    const rawEdges = activeGraphEdges(relations).filter((e) => nodeById.has(e.from) && nodeById.has(e.to));
+    const positions = computeForceLayout(nodeIds, rawEdges, GRAPH_VIZ_W, GRAPH_VIZ_H);
+    return {
+      nodeById,
+      positions,
+      edges: rawEdges,
+      omittedEntityCount: Math.max(0, entities.length - picked.length),
+    };
+  }, [entities, relations]);
+
+  const q = highlightQuery.trim().toLowerCase();
+  const highlightId = q
+    ? [...nodeById.values()].find((e) => e.id.toLowerCase() === q || e.name.toLowerCase() === q)?.id
+    : undefined;
+
+  const arrowMarkerId = `arrow-graph-${useId().replace(/:/g, "")}`;
+
+  if (entities.length === 0) {
+    return (
+      <div className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border2 bg-bg2/60 px-4 py-8 text-center">
+        <p className="text-[13px] font-medium text-muted">No entities yet</p>
+        <p className="mt-1 max-w-sm text-[12px] leading-relaxed text-subtle">
+          Ingest text on the right to extract entities and relations. The diagram updates automatically.
+        </p>
+      </div>
+    );
+  }
+
+  const NODE_R = 22;
+
   return (
-    <svg
-      width="100%"
-      height="240"
-      viewBox="0 0 520 240"
-      xmlns="http://www.w3.org/2000/svg"
-      className="block max-h-[240px]"
-      aria-hidden
-    >
-      <line x1="120" y1="120" x2="220" y2="70" stroke="#d3d1c7" strokeWidth="1.5" />
-      <line x1="120" y1="120" x2="220" y2="170" stroke="#d3d1c7" strokeWidth="1.5" />
-      <line x1="260" y1="70" x2="350" y2="50" stroke="#d3d1c7" strokeWidth="1.5" />
-      <line x1="260" y1="70" x2="350" y2="120" stroke="#d3d1c7" strokeWidth="1.5" />
-      <line x1="260" y1="170" x2="350" y2="120" stroke="#d3d1c7" strokeWidth="1.5" />
-      <line x1="260" y1="170" x2="350" y2="190" stroke="#d3d1c7" strokeWidth="1.5" />
-      <text x="175" y="88" fontSize="8" fill="#888780" textAnchor="middle">
-        relation
-      </text>
-      <g>
-        <circle cx="95" cy="120" r="24" fill="#faece7" stroke="#993c1d" strokeWidth="1.5" />
-        <text x="95" y="124" fontSize="8.5" fontWeight="500" fill="#993c1d" textAnchor="middle">
-          Root
-        </text>
-      </g>
-      <g>
-        <circle cx="240" cy="70" r="20" fill="#e6f1fb" stroke="#185fa5" strokeWidth="1.5" />
-        <text x="240" y="74" fontSize="8.5" fontWeight="500" fill="#185fa5" textAnchor="middle">
-          A
-        </text>
-      </g>
-      <g>
-        <circle cx="240" cy="170" r="20" fill="#faeeda" stroke="#854f0b" strokeWidth="1.5" />
-        <text x="240" y="174" fontSize="8.5" fontWeight="500" fill="#854f0b" textAnchor="middle">
-          B
-        </text>
-      </g>
-      <g>
-        <circle cx="375" cy="50" r="18" fill="#eaf3de" stroke="#3b6d11" strokeWidth="1.5" />
-        <text x="375" y="54" fontSize="8.5" fontWeight="500" fill="#3b6d11" textAnchor="middle">
-          C
-        </text>
-      </g>
-      <g>
-        <circle cx="375" cy="120" r="18" fill="#f8f8f7" stroke="#888780" strokeWidth="1.5" />
-        <text x="375" y="124" fontSize="8.5" fontWeight="500" fill="#5f5e5a" textAnchor="middle">
-          D
-        </text>
-      </g>
-      <g>
-        <circle cx="375" cy="190" r="16" fill="#faece7" stroke="#993c1d" strokeWidth="1.5" />
-        <text x="375" y="194" fontSize="8" fontWeight="500" fill="#993c1d" textAnchor="middle">
-          E
-        </text>
-      </g>
-    </svg>
+    <div>
+      <svg
+        width="100%"
+        height={GRAPH_VIZ_H}
+        viewBox={`0 0 ${GRAPH_VIZ_W} ${GRAPH_VIZ_H}`}
+        xmlns="http://www.w3.org/2000/svg"
+        className="block select-none"
+        role="img"
+        aria-label="Graph of entities and relations"
+      >
+        <defs>
+          <marker id={arrowMarkerId} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 Z" fill="#d3d1c7" />
+          </marker>
+        </defs>
+        {edges.map((e, i) => {
+          const p1 = positions.get(e.from);
+          const p2 = positions.get(e.to);
+          if (!p1 || !p2) return null;
+          const line = shortenEdge(p1.x, p1.y, p2.x, p2.y, NODE_R, NODE_R);
+          const mx = (line.x1 + line.x2) / 2;
+          const my = (line.y1 + line.y2) / 2;
+          const label = truncateLabel(e.label.replace(/_/g, " "), 14);
+          return (
+            <g key={`${e.from}-${e.to}-${i}`}>
+              <line
+                x1={line.x1}
+                y1={line.y1}
+                x2={line.x2}
+                y2={line.y2}
+                stroke="#d3d1c7"
+                strokeWidth={1.25}
+                markerEnd={`url(#${arrowMarkerId})`}
+              />
+              <text x={mx} y={my - 4} fontSize="7.5" fill="#888780" textAnchor="middle">
+                {label}
+              </text>
+            </g>
+          );
+        })}
+        {[...nodeById.values()].map((ent) => {
+          const p = positions.get(ent.id);
+          if (!p) return null;
+          const { col, bg } = typeColors(ent.entity_type || "entity");
+          const active = highlightId === ent.id;
+          const r = NODE_R;
+          const label = truncateLabel(ent.name, 13);
+          return (
+            <g
+              key={ent.id}
+              className={onSelectEntityName ? "cursor-pointer" : undefined}
+              onClick={() => onSelectEntityName?.(ent.name)}
+              onKeyDown={(ev) => {
+                if (onSelectEntityName && (ev.key === "Enter" || ev.key === " ")) {
+                  ev.preventDefault();
+                  onSelectEntityName(ent.name);
+                }
+              }}
+              {...(onSelectEntityName ? { tabIndex: 0, role: "button" } : {})}
+            >
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={r}
+                fill={bg}
+                stroke={col}
+                strokeWidth={active ? 2.8 : 1.5}
+                style={{ filter: active ? "drop-shadow(0 0 4px rgba(153,60,29,0.35))" : undefined }}
+              />
+              <title>{`${ent.name} · ${ent.entity_type}`}</title>
+              <text
+                x={p.x}
+                y={p.y + 4}
+                fontSize="8.5"
+                fontWeight="500"
+                fill={col}
+                textAnchor="middle"
+              >
+                {label}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+      {omittedEntityCount > 0 ? (
+        <p className="mt-2 text-[10px] text-subtle">
+          Showing {nodeById.size} of {entities.length} entities (dense layouts are capped). Open{" "}
+          <strong className="font-medium text-muted">Entities</strong> for the full list.
+        </p>
+      ) : (
+        <p className="mt-2 text-[10px] text-subtle">
+          Click a node to set the traverse start. Matches the{" "}
+          <strong className="font-medium text-muted">Start entity</strong> field when it equals name or id.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -453,9 +656,13 @@ export function GraphInstancePanels({
         {tab === "playground" ? (
           <div className="grid w-full min-w-0 grid-cols-1 gap-5 px-4 py-6 lg:grid-cols-2 lg:gap-6 sm:px-6 lg:px-7">
             <div className={clsx(CARD, "p-4 sm:p-5")}>
-              <h2 className={SECTION_LABEL}>Illustration</h2>
-              <GraphPlaygroundVisualization />
-              <p className="mt-2 text-[11px] text-subtle">Schema diagram only — your data appears in Entities / Relations.</p>
+              <h2 className={SECTION_LABEL}>Live graph</h2>
+              <GraphLiveSchema
+                entities={entities}
+                relations={relations}
+                highlightQuery={startEntity}
+                onSelectEntityName={(name) => setStartEntity(name)}
+              />
               <div className="mt-4 flex flex-wrap items-end gap-2">
                 <label className="min-w-[140px] flex-1">
                   <span className="mb-1 block text-[11px] text-subtle">Start entity (name or id)</span>
