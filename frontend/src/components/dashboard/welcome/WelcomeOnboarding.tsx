@@ -28,6 +28,8 @@ import { getToken } from "@/lib/token";
 type Props = {
   user: MeUser;
   onLogout: () => void;
+  /** Superadmin opened `/?welcome_preview=1` to inspect the new-user welcome flow. */
+  superadminPreview?: boolean;
 };
 
 type DemoId = "rag" | "wiki" | "agent";
@@ -72,7 +74,7 @@ function trustBadge(state: "active" | "stale" | "disputed") {
   return "bg-[#fcebeb] text-[#a32d2d]";
 }
 
-export function WelcomeOnboarding({ user, onLogout }: Props) {
+export function WelcomeOnboarding({ user, onLogout, superadminPreview = false }: Props) {
   const token = getToken() ?? "";
   const whatsNextRef = useRef<HTMLDivElement | null>(null);
   const [billing, setBilling] = useState<BillingMeData | null>(null);
@@ -216,6 +218,24 @@ export function WelcomeOnboarding({ user, onLogout }: Props) {
           }}
           aria-hidden
         />
+
+        {superadminPreview ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-accent-bg px-4 py-2 text-[12px]">
+            <p className="min-w-0 text-accent">
+              <span className="font-medium">Welcome preview</span>
+              <span className="text-muted">
+                {" "}
+                — Superadmin-only; new accounts with no instances see this screen automatically.
+              </span>
+            </p>
+            <Link
+              href="/"
+              className="shrink-0 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2"
+            >
+              Back to overview
+            </Link>
+          </div>
+        ) : null}
 
         {showOnboardingBar ? (
           <div className="sticky top-0 z-30 flex items-center gap-3.5 bg-ink px-6 py-2.5 text-white">

@@ -1,16 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
 import { WelcomeOnboarding } from "@/components/dashboard/welcome/WelcomeOnboarding";
 import { OverviewDashboard } from "@/components/dashboard/OverviewDashboard";
 import { listInstances, meRequest, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
-export default function DashboardHome() {
+function DashboardHomeContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const welcomePreviewRequested = searchParams.get("welcome_preview") === "1";
+
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
   /** null while not resolved */
@@ -61,6 +64,10 @@ export default function DashboardHome() {
     router.refresh();
   }
 
+  const superadminWelcomePreview = Boolean(
+    user?.role === "superadmin" && welcomePreviewRequested,
+  );
+
   if (loading) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg3 px-6">
@@ -69,8 +76,14 @@ export default function DashboardHome() {
     );
   }
 
-  if (user && showWelcome === true) {
-    return <WelcomeOnboarding user={user} onLogout={logout} />;
+  if (user && (showWelcome === true || superadminWelcomePreview)) {
+    return (
+      <WelcomeOnboarding
+        user={user}
+        onLogout={logout}
+        superadminPreview={superadminWelcomePreview}
+      />
+    );
   }
 
   if (user) {
@@ -96,5 +109,19 @@ export default function DashboardHome() {
         </Link>
       </div>
     </main>
+  );
+}
+
+export default function DashboardHome() {
+  return (
+    <Suspense
+      fallback={
+        <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-bg3 px-6">
+          <p className="text-sm text-muted">Loading…</p>
+        </main>
+      }
+    >
+      <DashboardHomeContent />
+    </Suspense>
   );
 }

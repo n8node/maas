@@ -133,18 +133,27 @@ export function DashboardSidebar({
           Billing
         </Link>
         {isSuperadmin ? (
-          <Link
-            href="/superadmin"
-            className={clsx(
-              "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-              pathname === "/superadmin" && "bg-bg2 font-medium text-ink",
-            )}
-          >
-            Superadmin
-            <span className="ml-auto rounded bg-error-bg px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-error">
-              admin
-            </span>
-          </Link>
+          <>
+            <Link
+              href="/?welcome_preview=1"
+              className="mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink"
+            >
+              Welcome preview
+              <span className="ml-auto rounded bg-accent-bg px-1.5 py-0.5 text-[9px] font-semibold text-accent">you</span>
+            </Link>
+            <Link
+              href="/superadmin"
+              className={clsx(
+                "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+                pathname === "/superadmin" && "bg-bg2 font-medium text-ink",
+              )}
+            >
+              Superadmin
+              <span className="ml-auto rounded bg-error-bg px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-error">
+                admin
+              </span>
+            </Link>
+          </>
         ) : null}
         <span className="flex cursor-not-allowed items-center gap-2 rounded-md px-3 py-[7px] text-muted opacity-80">
           Settings
