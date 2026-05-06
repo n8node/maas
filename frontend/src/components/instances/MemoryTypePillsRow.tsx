@@ -47,11 +47,24 @@ export function MemoryTypePillsRow({ activeId, hoverStyle = "default" }: Props) 
     <div className="flex flex-wrap gap-2">
       {MEMORY_INSTANCE_PILL_SPECS.map((p) => {
         if (p.id === activeId) {
+          const isAgentTab = p.id === "agent";
           return (
             <span
               key={p.id}
-              className="inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[12px] font-medium text-ink shadow-sm"
-              style={{ borderColor: p.col, backgroundColor: p.bg }}
+              className={clsx(
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] text-ink",
+                isAgentTab
+                  ? "border-2 border-ink bg-bg font-semibold"
+                  : "border font-medium shadow-sm",
+              )}
+              style={
+                isAgentTab
+                  ? undefined
+                  : {
+                      borderColor: p.col,
+                      backgroundColor: p.bg,
+                    }
+              }
             >
               <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: p.col }} aria-hidden />
               {p.label}

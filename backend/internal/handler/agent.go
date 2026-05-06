@@ -123,8 +123,9 @@ func (h *Agents) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchAgentBody struct {
-	Name   *string `json:"name"`
-	Status *string `json:"status"`
+	Name   *string         `json:"name"`
+	Status *string         `json:"status"`
+	Config json.RawMessage `json:"config"`
 }
 
 func (h *Agents) Patch(w http.ResponseWriter, r *http.Request) {
@@ -147,7 +148,11 @@ func (h *Agents) Patch(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	if err := h.svc.Patch(r.Context(), id, p.UserID, body.Name, body.Status); err != nil {
+	cfg := body.Config
+	if len(cfg) == 0 {
+		cfg = nil
+	}
+	if err := h.svc.Patch(r.Context(), id, p.UserID, body.Name, body.Status, cfg); err != nil {
 		if errors.Is(err, agent.ErrNotFound) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
 			return
@@ -260,6 +265,46 @@ func (h *Agents) RemoveLayer(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type patchLayerBody struct {
+	Enabled bool `json:"enabled"`
+}
+
+func (h *Agents) PatchLayer(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	iid, err := uuid.Parse(chi.URLParam(r, "instanceId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid instance id")
+		return
+	}
+	var body patchLayerBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	if err := h.svc.PatchLayer(r.Context(), aid, p.UserID, iid, body.Enabled); err != nil {
+		if errors.Is(err, agent.ErrNotFound) {
+			WriteError(w, http.StatusNotFound, "NOT_FOUND", "layer not found")
+			return
+		}
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

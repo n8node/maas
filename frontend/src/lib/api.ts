@@ -456,6 +456,40 @@ export async function removeAgentLayer(token: string, agentId: string, instanceI
   }
 }
 
+export async function patchAgentLayer(token: string, agentId: string, instanceId: string, body: { enabled: boolean }): Promise<void> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/layers/${encodeURIComponent(instanceId)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not update layer");
+  }
+}
+
+export async function patchAgent(
+  token: string,
+  id: string,
+  body: { name?: string; status?: "active" | "paused"; config?: Record<string, unknown> },
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not update agent");
+  }
+}
+
 export async function agentQuery(
   token: string,
   agentId: string,

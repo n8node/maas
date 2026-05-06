@@ -104,37 +104,61 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, des
 	return id, err
 }
 
-func (s *Service) Patch(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, name *string, status *string) error {
+func (s *Service) Patch(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, name *string, status *string, configPatch json.RawMessage) error {
 	if _, err := s.ownerAgent(ctx, agentID, userID); err != nil {
 		return err
 	}
-	n := ""
+	hasConfig := len(configPatch) > 0 && string(configPatch) != "null"
+	if name == nil && status == nil && !hasConfig {
+		return fmt.Errorf("nothing to patch")
+	}
 	if name != nil {
-		n = strings.TrimSpace(*name)
+		n := strings.TrimSpace(*name)
 		if n == "" {
 			return fmt.Errorf("name required")
 		}
+		if _, err := s.pool.Exec(ctx, `UPDATE agents SET name=$3,updated_at=now() WHERE id=$1 AND user_id=$2`, agentID, userID, n); err != nil {
+			return err
+		}
 	}
-	st := ""
 	if status != nil {
-		st = strings.TrimSpace(*status)
+		st := strings.TrimSpace(*status)
 		if st != "active" && st != "paused" {
 			return fmt.Errorf("invalid status")
 		}
+		if _, err := s.pool.Exec(ctx, `UPDATE agents SET status=$3,updated_at=now() WHERE id=$1 AND user_id=$2`, agentID, userID, st); err != nil {
+			return err
+		}
 	}
-	if name == nil && status == nil {
-		return fmt.Errorf("nothing to patch")
+	if hasConfig {
+		if _, err := s.pool.Exec(ctx, `
+			UPDATE agents SET config = COALESCE(config, '{}'::jsonb) || $3::jsonb, updated_at = now()
+			WHERE id = $1 AND user_id = $2`,
+			agentID, userID, string(configPatch)); err != nil {
+			return err
+		}
 	}
-	if name != nil && status != nil {
-		_, err := s.pool.Exec(ctx, `UPDATE agents SET name=$3,status=$4,updated_at=now() WHERE id=$1 AND user_id=$2`, agentID, userID, n, st)
+	return nil
+}
+
+// PatchLayer toggles layer participation in unified query/ingest.
+func (s *Service) PatchLayer(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, instanceID uuid.UUID, enabled bool) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE agent_layers al SET enabled = $4
+		FROM agents a
+		WHERE al.agent_id = a.id
+		  AND al.agent_id = $1
+		  AND al.instance_id = $3
+		  AND a.user_id = $2`,
+		agentID, userID, instanceID, enabled,
+	)
+	if err != nil {
 		return err
 	}
-	if name != nil {
-		_, err := s.pool.Exec(ctx, `UPDATE agents SET name=$3,updated_at=now() WHERE id=$1 AND user_id=$2`, agentID, userID, n)
-		return err
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET status=$3,updated_at=now() WHERE id=$1 AND user_id=$2`, agentID, userID, st)
-	return err
+	return nil
 }
 
 func (s *Service) Delete(ctx context.Context, agentID uuid.UUID, userID uuid.UUID) error {
