@@ -578,9 +578,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   function planAllowsMemoryType(id: MemoryKind): boolean {
     const allowed = billing?.plan?.allowed_memory_types;
     if (!billing?.plan || !allowed || allowed.length === 0) return true;
-    if (!allowed.includes(id)) return false;
-    if (id === "reflective" && !billing.plan.reflective_enabled) return false;
-    return true;
+    return allowed.includes(id);
   }
 
   const planLine =

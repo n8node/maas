@@ -185,16 +185,6 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 		allowed, err = s.planAllowsMemoryType(ctx, userID, "graph")
 	case "reflective":
 		allowed, err = s.planAllowsMemoryType(ctx, userID, "reflective")
-		if err == nil && allowed {
-			var sum *billing.Summary
-			sum, err = s.bill.GetSummary(ctx, userID)
-			if err != nil {
-				break
-			}
-			if sum.Plan == nil || !sum.Plan.ReflectiveEnabled {
-				allowed = false
-			}
-		}
 	default:
 		return uuid.Nil, ErrInvalidType
 	}
