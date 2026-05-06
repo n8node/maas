@@ -156,6 +156,8 @@ export function GraphPlaygroundCanvas({
   const gRef = useRef<d3.Selection<SVGGElement, unknown, null, undefined> | null>(null);
   const apiRef = useRef<{ setHighlight: (id: string | null) => void } | null>(null);
   const selectedIdRef = useRef<string | null>(null);
+  /** After user pans/zooms, do not auto-fit on simulation settle or debounced resize. */
+  const userViewportLockRef = useRef(false);
 
   const [size, setSize] = useState({ w: 640, h: 380 });
   const [disabledEntityTypes, setDisabledEntityTypes] = useState<Set<string>>(new Set());
@@ -266,8 +268,8 @@ export function GraphPlaygroundCanvas({
       const t = computeFitTransform(nodes, linkPairs as Array<{ s: string; t: string }>, width, height);
       if (!t) return;
       const sel = d3.select(svg);
-      if (animate) sel.transition().duration(380).call(zoom.transform, t);
-      else sel.call(zoom.transform, t);
+      if (animate) sel.interrupt().transition().duration(380).call(zoom.transform, t);
+      else sel.interrupt().call(zoom.transform, t);
     },
     [size.w, size.h, linkPairs],
   );
@@ -282,6 +284,8 @@ export function GraphPlaygroundCanvas({
       simRef.current = null;
       return;
     }
+
+    userViewportLockRef.current = false;
 
     let cancelled = false;
 
@@ -327,6 +331,7 @@ export function GraphPlaygroundCanvas({
       .zoom<SVGSVGElement, unknown>()
       .scaleExtent([0.12, 4])
       .on("zoom", (ev) => {
+        if (ev.sourceEvent) userViewportLockRef.current = true;
         gRoot.attr("transform", ev.transform.toString());
       });
     zoomRef.current = zoom;
@@ -606,8 +611,11 @@ export function GraphPlaygroundCanvas({
       nodeG.attr("transform", (d) => `translate(${d.x ?? 0},${d.y ?? 0})`);
     });
 
+    let simulationEndCount = 0;
     simulation.on("end", () => {
       if (cancelled) return;
+      simulationEndCount++;
+      if (simulationEndCount !== 1) return;
       const svg = svgRef.current;
       const zoom = zoomRef.current;
       if (!svg || !zoom) return;
@@ -615,7 +623,7 @@ export function GraphPlaygroundCanvas({
       const vh = svg.clientHeight || height;
       const t = computeFitTransform(simNodes, pairs, vw, vh);
       if (!t) return;
-      d3.select(svg).transition().duration(320).call(zoom.transform, t);
+      d3.select(svg).interrupt().transition().duration(320).call(zoom.transform, t);
     });
 
     apiRef.current = { setHighlight: setDimNeighbors };
@@ -633,7 +641,7 @@ export function GraphPlaygroundCanvas({
     };
   }, [visibleEntities, visibleRelations, layoutNonce, traverseSet, onStartEntityChange, idSet]);
 
-  /** Keep layout centered and view fitted when the container resizes — without tearing down the simulation. */
+  /** Update force center when the container size changes; refit only if the user has not adjusted zoom/pan. */
   useEffect(() => {
     const sim = simRef.current;
     if (!sim) return;
@@ -647,11 +655,11 @@ export function GraphPlaygroundCanvas({
     }
     if (w < 40 || h < 40) return;
     sim.force("center", d3.forceCenter(w / 2, h / 2));
-    sim.alpha(sim.alpha() > 0.01 ? Math.min(0.35, sim.alpha() + 0.1) : 0.2).restart();
-    const t = window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      if (userViewportLockRef.current) return;
       fitToNodesRef.current(false);
-    }, 0);
-    return () => clearTimeout(t);
+    }, 120);
+    return () => clearTimeout(tid);
   }, [size.w, size.h]);
 
   useEffect(() => {
@@ -696,8 +704,8 @@ export function GraphPlaygroundCanvas({
   }
 
   return (
-    <div className="flex min-h-[420px] w-full min-w-0 flex-1 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
+    <div className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border pb-2">
         <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Entity type</span>
         <div className="flex flex-wrap gap-1">
           {entityTypesInData.map((t) => {
@@ -767,7 +775,10 @@ export function GraphPlaygroundCanvas({
         <button
           type="button"
           title="Fit to screen"
-          onClick={() => fitToNodes()}
+          onClick={() => {
+            userViewportLockRef.current = false;
+            fitToNodes();
+          }}
           className="flex h-7 w-7 items-center justify-center rounded-lg border border-border2 text-muted hover:bg-bg2"
         >
           ⧉
@@ -805,13 +816,15 @@ export function GraphPlaygroundCanvas({
         </div>
       ) : null}
 
-      <div className="flex min-h-[360px] min-w-0 flex-1 gap-0 rounded-[12px] border border-border bg-bg3">
-        <div ref={wrapRef} className="relative min-h-[360px] w-0 min-w-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 w-full min-w-0 flex-1 gap-0 rounded-[12px] border border-border bg-bg3">
+        <div
+          ref={wrapRef}
+          className="relative min-h-0 w-0 min-w-0 flex-1 overflow-hidden"
+          style={{ minHeight: "min(68vh, 640px)" }}
+        >
           <svg
             ref={svgRef}
-            width={size.w}
-            height={size.h}
-            className="block min-w-0 max-w-full cursor-grab touch-none active:cursor-grabbing"
+            className="absolute inset-0 block h-full w-full min-h-0 min-w-0 cursor-grab touch-none active:cursor-grabbing"
           />
           <div className="pointer-events-none absolute left-2 top-2 rounded-md border border-border bg-bg px-2 py-1 text-[10px] text-subtle">
             <span className="font-medium text-ink">{visibleEntities.length}</span> nodes ·{" "}
@@ -824,10 +837,11 @@ export function GraphPlaygroundCanvas({
             <button
               type="button"
               onClick={() => {
+                userViewportLockRef.current = true;
                 const z = zoomRef.current;
                 const svg = svgRef.current;
                 if (!z || !svg) return;
-                d3.select(svg).transition().call(z.scaleBy, 1.25);
+                d3.select(svg).interrupt().transition().call(z.scaleBy, 1.25);
               }}
               className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-bg text-[14px] text-muted hover:bg-bg2"
             >
@@ -836,10 +850,11 @@ export function GraphPlaygroundCanvas({
             <button
               type="button"
               onClick={() => {
+                userViewportLockRef.current = true;
                 const z = zoomRef.current;
                 const svg = svgRef.current;
                 if (!z || !svg) return;
-                d3.select(svg).transition().call(z.scaleBy, 0.8);
+                d3.select(svg).interrupt().transition().call(z.scaleBy, 0.8);
               }}
               className="flex h-7 w-7 items-center justify-center rounded-md border border-border bg-bg text-[14px] text-muted hover:bg-bg2"
             >

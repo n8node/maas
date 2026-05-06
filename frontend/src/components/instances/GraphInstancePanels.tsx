@@ -401,16 +401,18 @@ export function GraphInstancePanels({
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         {tab === "playground" ? (
-          <div className="grid w-full min-w-0 grid-cols-1 gap-5 px-4 py-6 lg:grid-cols-2 lg:gap-6 sm:px-6 lg:px-7">
-            <div className={clsx(CARD, "p-4 sm:p-5")}>
+          <div className="grid w-full min-w-0 grid-cols-1 gap-5 px-4 py-6 lg:grid-cols-2 lg:gap-6 sm:px-6 lg:px-7 lg:items-start">
+            <div className={clsx(CARD, "flex min-h-[min(72vh,780px)] flex-col p-4 sm:p-5")}>
               <h2 className={SECTION_LABEL}>Live graph</h2>
-              <GraphPlaygroundCanvas
-                entities={entities}
-                relations={relations}
-                startEntityField={startEntity}
-                onStartEntityChange={onGraphStartEntityChange}
-                traversePathEdges={traverseHighlightEdges}
-              />
+              <div className="flex min-h-0 flex-1 flex-col">
+                <GraphPlaygroundCanvas
+                  entities={entities}
+                  relations={relations}
+                  startEntityField={startEntity}
+                  onStartEntityChange={onGraphStartEntityChange}
+                  traversePathEdges={traverseHighlightEdges}
+                />
+              </div>
               <div className="mt-4 flex flex-wrap items-end gap-2">
                 <label className="min-w-[140px] flex-1">
                   <span className="mb-1 block text-[11px] text-subtle">Start entity (name or id)</span>
