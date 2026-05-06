@@ -163,6 +163,26 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 	if amount <= 0 {
 		return fmt.Errorf("amount must be positive")
 	}
+	if ledger != nil && ledger.InstanceID != nil {
+		var demo bool
+		err := s.pool.QueryRow(ctx, `
+			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
+			*ledger.InstanceID, userID).Scan(&demo)
+		if err == nil && demo {
+			op := strings.TrimSpace(ledger.Operation)
+			if op != "" {
+				mt := strings.TrimSpace(ledger.MemoryType)
+				_, insErr := s.pool.Exec(ctx, `
+					INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
+					VALUES ($1, $2, 0, $3, $4)`,
+					userID, op, ledger.InstanceID, mt)
+				if insErr != nil {
+					return insErr
+				}
+			}
+			return nil
+		}
+	}
 	if err := s.reconcileActivePlanBucket(ctx, userID); err != nil {
 		return err
 	}

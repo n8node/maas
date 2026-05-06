@@ -7,6 +7,15 @@ module.exports = {
   ],
   theme: {
     extend: {
+      keyframes: {
+        welcomeblink: {
+          "0%, 100%": { opacity: "0.3" },
+          "50%": { opacity: "1" },
+        },
+      },
+      animation: {
+        welcomeblink: "welcomeblink 1.2s ease-in-out infinite",
+      },
       colors: {
         bg: "#ffffff",
         bg2: "#f8f8f7",

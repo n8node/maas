@@ -4,33 +4,60 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { WelcomeOnboarding } from "@/components/dashboard/welcome/WelcomeOnboarding";
 import { OverviewDashboard } from "@/components/dashboard/OverviewDashboard";
-import { meRequest, type MeUser } from "@/lib/api";
+import { listInstances, meRequest, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 export default function DashboardHome() {
   const router = useRouter();
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
+  /** null while not resolved */
+  const [showWelcome, setShowWelcome] = useState<boolean | null>(null);
 
   useEffect(() => {
     const token = getToken();
     if (!token) {
       setLoading(false);
+      setShowWelcome(null);
       return;
     }
+    let cancelled = false;
     meRequest(token)
-      .then(setUser)
-      .catch(() => {
-        clearToken();
-        setUser(null);
+      .then(async (u) => {
+        if (cancelled) return;
+        setUser(u);
+        try {
+          const inst = await listInstances(token);
+          if (!cancelled) {
+            setShowWelcome(inst.length === 0);
+          }
+        } catch {
+          if (!cancelled) {
+            setShowWelcome(false);
+          }
+        }
       })
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (!cancelled) {
+          clearToken();
+          setUser(null);
+          setShowWelcome(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   function logout() {
     clearToken();
     setUser(null);
+    setShowWelcome(null);
     router.refresh();
   }
 
@@ -40,6 +67,10 @@ export default function DashboardHome() {
         <p className="text-sm text-muted">Loading…</p>
       </main>
     );
+  }
+
+  if (user && showWelcome === true) {
+    return <WelcomeOnboarding user={user} onLogout={logout} />;
   }
 
   if (user) {

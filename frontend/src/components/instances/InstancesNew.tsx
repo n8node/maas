@@ -29,6 +29,7 @@ import {
   type BillingMeData,
   type MeUser,
 } from "@/lib/api";
+import { markOnboardingInstanceCreated } from "@/lib/onboardingStorage";
 import { getToken } from "@/lib/token";
 import clsx from "clsx";
 
@@ -578,6 +579,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
           `Instance was created, but some wizard ingests failed:\n\n${failures.join("\n")}\n\nYou can retry from the Playground.`,
         );
       }
+      markOnboardingInstanceCreated();
       router.push(`/instances/${id}`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not create instance");
