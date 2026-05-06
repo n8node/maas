@@ -50,6 +50,7 @@ func New(opts Options) http.Handler {
 	keysH := handler.NewAPIKeys(opts.Config, keyRepo)
 	billH := handler.NewBilling(bill)
 	billAdm := handler.NewBillingAdmin(bill)
+	llmPromptsAdm := handler.NewAdminLLMPrompts(opts.Pool)
 	var memOpts []memory.ServiceOption
 	if strings.TrimSpace(opts.Config.OpenRouterAPIKey) != "" {
 		memOpts = append(memOpts, memory.WithEmbedder(openrouter.NewEmbeddingClient(opts.Config)))
@@ -164,6 +165,8 @@ func New(opts Options) http.Handler {
 			r.Patch("/packages/{id}", billAdm.UpdatePackage)
 			r.Post("/payments", billAdm.RecordPayment)
 			r.Get("/payments", billAdm.ListPayments)
+			r.Get("/llm/graph-ingest-system-prompt", llmPromptsAdm.GetGraphIngestSystemPrompt)
+			r.Patch("/llm/graph-ingest-system-prompt", llmPromptsAdm.PatchGraphIngestSystemPrompt)
 		})
 	})
 

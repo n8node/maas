@@ -7,7 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import {
   adminCreatePlan,
   adminDeletePlan,
+  adminGetGraphIngestSystemPrompt,
   adminListPlans,
+  adminPatchGraphIngestSystemPrompt,
   adminUpdatePlan,
   meRequest,
   type MeUser,
@@ -76,6 +78,12 @@ export default function SuperadminPage() {
   const [formErr, setFormErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const [graphPrompt, setGraphPrompt] = useState("");
+  const [defaultGraphPrompt, setDefaultGraphPrompt] = useState("");
+  const [graphPromptListErr, setGraphPromptListErr] = useState<string | null>(null);
+  const [graphPromptSaveErr, setGraphPromptSaveErr] = useState<string | null>(null);
+  const [graphPromptSaving, setGraphPromptSaving] = useState(false);
+
   const loadPlans = useCallback(async () => {
     if (!token) return;
     setListErr(null);
@@ -84,6 +92,18 @@ export default function SuperadminPage() {
       setPlans(list);
     } catch (e) {
       setListErr(e instanceof Error ? e.message : "Failed to load plans");
+    }
+  }, [token]);
+
+  const loadGraphIngestPrompt = useCallback(async () => {
+    if (!token) return;
+    setGraphPromptListErr(null);
+    try {
+      const d = await adminGetGraphIngestSystemPrompt(token);
+      setGraphPrompt(d.system_prompt);
+      setDefaultGraphPrompt(d.default_system_prompt);
+    } catch (e) {
+      setGraphPromptListErr(e instanceof Error ? e.message : "Failed to load graph ingest prompt");
     }
   }, [token]);
 
@@ -105,7 +125,8 @@ export default function SuperadminPage() {
   useEffect(() => {
     if (!user || user.role !== "superadmin") return;
     loadPlans();
-  }, [user, loadPlans]);
+    void loadGraphIngestPrompt();
+  }, [user, loadPlans, loadGraphIngestPrompt]);
 
   useEffect(() => {
     if (!loading && !user && !getToken()) {
@@ -176,6 +197,20 @@ export default function SuperadminPage() {
     }
   }
 
+  async function saveGraphIngestPrompt() {
+    if (!token) return;
+    setGraphPromptSaveErr(null);
+    setGraphPromptSaving(true);
+    try {
+      const next = await adminPatchGraphIngestSystemPrompt(token, graphPrompt);
+      setGraphPrompt(next);
+    } catch (e) {
+      setGraphPromptSaveErr(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setGraphPromptSaving(false);
+    }
+  }
+
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-bg3">
@@ -212,8 +247,9 @@ export default function SuperadminPage() {
         <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[10px] font-medium uppercase tracking-wide text-subtle">Mnemoniqa</p>
-            <h1 className="mt-1 text-[15px] font-medium text-ink">Superadmin — Plans</h1>
+            <h1 className="mt-1 text-[15px] font-medium text-ink">Superadmin</h1>
             <p className="mt-1 text-xs text-muted">Signed in as {user.email}</p>
+            <p className="mt-0.5 text-[11px] text-muted">Billing plans and platform LLM prompts.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -235,6 +271,54 @@ export default function SuperadminPage() {
         {listErr ? (
           <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-xs text-error">{listErr}</div>
         ) : null}
+
+        <div className="mb-8 rounded-lg border border-border bg-bg p-5">
+          <h2 className="text-[13px] font-medium text-ink">Graph memory — ingest system prompt</h2>
+          <p className="mt-1 text-xs text-muted">
+            System instructions for the language model when graph instances extract entities and relations from ingested
+            text. Applies to new ingest requests after save.
+          </p>
+          {graphPromptListErr ? (
+            <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-xs text-error">
+              {graphPromptListErr}
+            </div>
+          ) : null}
+          {graphPromptSaveErr ? (
+            <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-xs text-error">
+              {graphPromptSaveErr}
+            </div>
+          ) : null}
+          <textarea
+            className="mt-3 min-h-[220px] w-full resize-y rounded-lg border border-border2 bg-bg px-3 py-2.5 font-mono text-[12px] leading-relaxed text-ink placeholder:text-muted focus:border-muted focus:outline-none"
+            spellCheck={false}
+            value={graphPrompt}
+            onChange={(e) => setGraphPrompt(e.target.value)}
+            aria-label="Graph ingest system prompt"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={graphPromptSaving || !graphPrompt.trim()}
+              onClick={() => void saveGraphIngestPrompt()}
+              className="rounded-lg bg-ink px-4 py-2 text-xs font-medium text-bg hover:opacity-90 disabled:opacity-50"
+            >
+              {graphPromptSaving ? "Saving…" : "Save prompt"}
+            </button>
+            <button
+              type="button"
+              disabled={!defaultGraphPrompt}
+              onClick={() => {
+                setGraphPromptSaveErr(null);
+                setGraphPrompt(defaultGraphPrompt);
+              }}
+              className="rounded-lg border border-border2 bg-bg px-4 py-2 text-xs text-muted hover:bg-bg2 disabled:opacity-50"
+            >
+              Reset to default text
+            </button>
+          </div>
+        </div>
+
+        <h2 className="mb-3 text-[13px] font-medium text-ink">Billing plans</h2>
 
         <div className="overflow-x-auto rounded-lg border border-border bg-bg">
           <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">

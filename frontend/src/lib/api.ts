@@ -263,6 +263,44 @@ export async function adminDeletePlan(token: string, id: string): Promise<void> 
   }
 }
 
+export type AdminGraphIngestPromptDTO = {
+  system_prompt: string;
+  default_system_prompt: string;
+};
+
+export async function adminGetGraphIngestSystemPrompt(token: string): Promise<AdminGraphIngestPromptDTO> {
+  const res = await fetch(`${API_BASE}/admin/llm/graph-ingest-system-prompt`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as {
+    data?: { system_prompt?: string; default_system_prompt?: string };
+  } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load graph ingest prompt");
+  }
+  return {
+    system_prompt: typeof data.data?.system_prompt === "string" ? data.data.system_prompt : "",
+    default_system_prompt:
+      typeof data.data?.default_system_prompt === "string" ? data.data.default_system_prompt : "",
+  };
+}
+
+export async function adminPatchGraphIngestSystemPrompt(token: string, systemPrompt: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/admin/llm/graph-ingest-system-prompt`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ system_prompt: systemPrompt }),
+  });
+  const data = (await parseJson(res)) as { data?: { system_prompt?: string } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not save graph ingest prompt");
+  }
+  return typeof data.data?.system_prompt === "string" ? data.data.system_prompt : systemPrompt;
+}
+
 export type ApiKeyDTO = {
   id: string;
   name: string;

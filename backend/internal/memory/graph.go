@@ -14,6 +14,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/platformsettings"
 )
 
 func graphConfigAutoExtract(cfg map[string]any) bool {
@@ -88,11 +89,7 @@ func (s *Service) graphLLMExtract(ctx context.Context, plainText string) (graphL
 	if s.chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return empty, 0, fmt.Errorf("chat not configured")
 	}
-	system := `You extract a small knowledge graph from the user's text.
-Return ONLY a single JSON object (no markdown fences), shape:
-{"entities":[{"name":"short unique label","entity_type":"e.g. person/product/component/organization/concept","description":"one sentence"}],
-"relations":[{"from_name":"must match an entity name","to_name":"must match an entity name","relation_type":"snake_case e.g. depends_on, part_of, enables"}]}
-Rules: at most 24 entities and 36 relations. Every relation must reference entity names exactly as in entities[].name. Use UTF-8. If no graph-like content, return {"entities":[],"relations":[]}.`
+	system := platformsettings.ResolveGraphExtractSystemPrompt(ctx, s.pool)
 	user := "Text:\n" + plainText
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
