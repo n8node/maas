@@ -81,6 +81,36 @@ function degreeFor(id: string, pairs: Array<{ s: string; t: string }>): number {
   return pairs.filter((p) => p.s === id || p.t === id).length;
 }
 
+/** Fit graph bounding box into the viewport (SVG pixel space before zoom). */
+function computeFitTransform(
+  nodes: SimNode[],
+  pairs: Array<{ s: string; t: string }>,
+  width: number,
+  height: number,
+): d3.ZoomTransform | null {
+  if (width < 8 || height < 8) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const d of nodes) {
+    if (d.x == null || d.y == null) continue;
+    const deg = degreeFor(d.id, pairs);
+    const r = nodeRadius(d, deg) + 8;
+    minX = Math.min(minX, d.x - r);
+    minY = Math.min(minY, d.y - r);
+    maxX = Math.max(maxX, d.x + r);
+    maxY = Math.max(maxY, d.y + r);
+  }
+  if (!Number.isFinite(minX)) return null;
+  const bw = maxX - minX || 1;
+  const bh = maxY - minY || 1;
+  const k = Math.min(2.2, 0.88 * Math.min(width / bw, height / bh));
+  const tx = width / 2 - (k * (minX + maxX)) / 2;
+  const ty = height / 2 - (k * (minY + maxY)) / 2;
+  return d3.zoomIdentity.translate(tx, ty).scale(k);
+}
+
 function wrapLabelLines(name: string, maxCharsPerLine: number, maxLines: number): string[] {
   const words = name.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return ["—"];
@@ -213,39 +243,31 @@ export function GraphPlaygroundCanvas({
 
   useEffect(() => {
     resize();
+    const raf = requestAnimationFrame(() => resize());
     const ro = new ResizeObserver(() => resize());
     if (wrapRef.current) ro.observe(wrapRef.current);
-    return () => ro.disconnect();
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
   }, [resize]);
 
-  const fitToNodes = useCallback(() => {
-    const nodes = nodesRef.current;
-    const svg = svgRef.current;
-    const zoom = zoomRef.current;
-    const g = gRef.current;
-    if (!nodes.length || !svg || !zoom || !g) return;
-    const { w: width, h: height } = size;
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const d of nodes) {
-      if (d.x == null || d.y == null) continue;
-      const deg = degreeFor(d.id, linkPairs as Array<{ s: string; t: string }>);
-      const r = nodeRadius(d, deg) + 6;
-      minX = Math.min(minX, d.x - r);
-      minY = Math.min(minY, d.y - r);
-      maxX = Math.max(maxX, d.x + r);
-      maxY = Math.max(maxY, d.y + r);
-    }
-    if (!Number.isFinite(minX)) return;
-    const bw = maxX - minX || 1;
-    const bh = maxY - minY || 1;
-    const k = Math.min(2, 0.82 * Math.min(width / bw, height / bh));
-    const tx = width / 2 - k * (minX + maxX) / 2;
-    const ty = height / 2 - k * (minY + maxY) / 2;
-    d3.select(svg).transition().duration(380).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
-  }, [size, linkPairs]);
+  const fitToNodes = useCallback(
+    (animate = true) => {
+      const nodes = nodesRef.current;
+      const svg = svgRef.current;
+      const zoom = zoomRef.current;
+      if (!nodes.length || !svg || !zoom) return;
+      const width = svg.clientWidth || size.w;
+      const height = svg.clientHeight || size.h;
+      const t = computeFitTransform(nodes, linkPairs as Array<{ s: string; t: string }>, width, height);
+      if (!t) return;
+      const sel = d3.select(svg);
+      if (animate) sel.transition().duration(380).call(zoom.transform, t);
+      else sel.call(zoom.transform, t);
+    },
+    [size.w, size.h, linkPairs],
+  );
 
   useEffect(() => {
     const svgEl = svgRef.current;
@@ -254,6 +276,9 @@ export function GraphPlaygroundCanvas({
       simRef.current = null;
       return;
     }
+
+    let cancelled = false;
+    let didAutoFit = false;
 
     const width = size.w;
     const height = size.h;
@@ -570,12 +595,26 @@ export function GraphPlaygroundCanvas({
       nodeG.attr("transform", (d) => `translate(${d.x ?? 0},${d.y ?? 0})`);
     });
 
+    simulation.on("end", () => {
+      if (cancelled || didAutoFit) return;
+      didAutoFit = true;
+      const svg = svgRef.current;
+      const zoom = zoomRef.current;
+      if (!svg || !zoom) return;
+      const vw = svg.clientWidth || width;
+      const vh = svg.clientHeight || height;
+      const t = computeFitTransform(simNodes, pairs, vw, vh);
+      if (!t) return;
+      d3.select(svg).transition().duration(400).call(zoom.transform, t);
+    });
+
     apiRef.current = { setHighlight: setDimNeighbors };
     if (selectedIdRef.current && idSet.has(selectedIdRef.current)) {
       setDimNeighbors(selectedIdRef.current);
     }
 
     return () => {
+      cancelled = true;
       simulation.stop();
       simRef.current = null;
       gRef.current = null;
@@ -635,7 +674,7 @@ export function GraphPlaygroundCanvas({
   }
 
   return (
-    <div className="flex min-h-[420px] w-full min-w-0 flex-col gap-3">
+    <div className="flex min-h-[420px] w-full min-w-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
         <span className="text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Entity type</span>
         <div className="flex flex-wrap gap-1">
@@ -745,13 +784,12 @@ export function GraphPlaygroundCanvas({
       ) : null}
 
       <div className="flex min-h-[360px] min-w-0 flex-1 gap-0 rounded-[12px] border border-border bg-bg3">
-        <div ref={wrapRef} className="relative min-h-[360px] min-w-0 flex-1 overflow-hidden">
+        <div ref={wrapRef} className="relative min-h-[360px] w-0 min-w-0 flex-1 overflow-hidden">
           <svg
             ref={svgRef}
             width={size.w}
             height={size.h}
-            className="block cursor-grab touch-none active:cursor-grabbing"
-            style={{ maxWidth: "100%" }}
+            className="block min-w-0 max-w-full cursor-grab touch-none active:cursor-grabbing"
           />
           <div className="pointer-events-none absolute left-2 top-2 rounded-md border border-border bg-bg px-2 py-1 text-[10px] text-subtle">
             <span className="font-medium text-ink">{visibleEntities.length}</span> nodes ·{" "}
