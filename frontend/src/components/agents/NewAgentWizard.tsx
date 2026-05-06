@@ -331,6 +331,15 @@ export function NewAgentWizard({ token }: Props) {
   });
   const selfEditOk = !selfEditing || (hasWorking && hasEpisodic && hasArchival);
 
+  const selfEditMissingLabels = useMemo(() => {
+    if (!selfEditing) return [] as string[];
+    const missing: string[] = [];
+    if (!hasWorking) missing.push("Working (core memory)");
+    if (!hasEpisodic) missing.push("Episodic (recall)");
+    if (!hasArchival) missing.push("Wiki or RAG (archival)");
+    return missing;
+  }, [selfEditing, hasWorking, hasEpisodic, hasArchival]);
+
   const canContinue = useMemo(() => {
     if (step === 1) return name.trim().length > 0;
     if (step === 2) return stack.length > 0;
@@ -938,13 +947,24 @@ export function NewAgentWizard({ token }: Props) {
                     <div className="text-[13px] font-medium text-ink">Enable self-editing</div>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-subtle">
                       The agent manages its own memory via tool calls during conversations. It reads and writes core, recall, and archival
-                      memory autonomously — no developer API calls needed per turn. <strong className="text-ink">Requires Working layer (core memory) + Episodic layer (recall).</strong>
+                      memory autonomously — no developer API calls needed per turn.{" "}
+                      <strong className="text-ink">
+                        Requires one layer of each: Working (core), Episodic (recall), and Wiki or RAG (archival).
+                      </strong>
                     </p>
                   </div>
                   <SeToggle on={selfEditing} onToggle={() => setSelfEditing((v) => !v)} />
                 </div>
-                {!selfEditOk && selfEditing ? (
-                  <p className="mt-2 text-[12px] text-[#a32d2d]">Add Working and Episodic instances as layers in step 2 to enable self-editing.</p>
+                {selfEditing && selfEditMissingLabels.length > 0 ? (
+                  <div className="mt-2 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">
+                    <span className="font-medium">Continue is disabled until your stack includes:</span>
+                    <ul className="mt-1.5 list-inside list-disc space-y-0.5">
+                      {selfEditMissingLabels.map((label) => (
+                        <li key={label}>{label}</li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-[11px] text-muted">Go back to step 2 and attach the missing instance types, or pick a template that includes them (e.g. Coach or Support).</p>
+                  </div>
                 ) : null}
               </section>
 
