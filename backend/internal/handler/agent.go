@@ -37,9 +37,32 @@ func (h *Agents) List(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
+	ids := make([]uuid.UUID, len(list))
+	for i := range list {
+		ids[i] = list[i].ID
+	}
+	layersByAgent, err := h.svc.LayersByAgentIDs(r.Context(), p.UserID, ids)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
 	out := make([]map[string]any, 0, len(list))
 	for _, a := range list {
-		out = append(out, agentRow(a))
+		row := agentRow(a)
+		layers := layersByAgent[a.ID]
+		layersOut := make([]map[string]any, 0, len(layers))
+		for _, d := range layers {
+			layersOut = append(layersOut, map[string]any{
+				"instance_id": d.InstanceID.String(),
+				"memory_type": d.MemoryType,
+				"name":        d.Name,
+				"role":        d.Role,
+				"priority":    d.Priority,
+				"enabled":     d.Enabled,
+			})
+		}
+		row["layers"] = layersOut
+		out = append(out, row)
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"agents": out}})
 }

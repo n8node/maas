@@ -494,3 +494,31 @@ func (s *Service) UnifiedIngest(ctx context.Context, agentID uuid.UUID, userID u
 		return nil, *tgt, ErrBadTargetType
 	}
 }
+
+// LayersByAgentIDs returns layers for many agents in one query (dashboard list).
+func (s *Service) LayersByAgentIDs(ctx context.Context, userID uuid.UUID, agentIDs []uuid.UUID) (map[uuid.UUID][]LayerDetail, error) {
+	out := make(map[uuid.UUID][]LayerDetail)
+	if len(agentIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT al.agent_id, al.instance_id, m.memory_type, al.role, al.priority, al.enabled, m.name
+		FROM agent_layers al
+		JOIN memory_instances m ON m.id = al.instance_id AND m.user_id = $1
+		WHERE al.agent_id = ANY($2::uuid[])
+		ORDER BY al.agent_id, al.priority ASC, al.created_at ASC`,
+		userID, agentIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var aid uuid.UUID
+		var d LayerDetail
+		if err := rows.Scan(&aid, &d.InstanceID, &d.MemoryType, &d.Role, &d.Priority, &d.Enabled, &d.Name); err != nil {
+			return nil, err
+		}
+		out[aid] = append(out[aid], d)
+	}
+	return out, rows.Err()
+}
