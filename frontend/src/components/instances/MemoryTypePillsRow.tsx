@@ -24,7 +24,7 @@ export const MEMORY_INSTANCE_PILL_SPECS = [
     soon: false,
   },
   { id: "graph", label: "Graph", href: "#", col: "#993c1d", bg: "#faece7", soon: true },
-  { id: "reflective", label: "Reflective", href: "#", col: "#993556", bg: "#fbeaf0", soon: true },
+  { id: "reflective", label: "Reflective", href: "/instances/new?type=reflective", col: "#993556", bg: "#fbeaf0", soon: false },
   { id: "agent", label: "Agent (unified)", href: "/agents", col: "#1a1a1a", bg: "#f3f2ef", soon: false },
 ] as const;
 

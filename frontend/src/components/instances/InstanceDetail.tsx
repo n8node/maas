@@ -10,6 +10,7 @@ import { GraphInstancePanels } from "@/components/instances/GraphInstancePanels"
 import { RagInstancePanels } from "@/components/instances/RagInstancePanels";
 import { WikiInstancePanels } from "@/components/instances/WikiInstancePanels";
 import { WorkingInstancePanels } from "@/components/instances/WorkingInstancePanels";
+import { ReflectiveInstancePanels } from "@/components/instances/ReflectiveInstancePanels";
 import { deleteInstance, getInstance, type MeUser, type MemoryInstanceDTO } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
@@ -81,6 +82,7 @@ export function InstanceDetail({ user, onLogout, instanceId }: Props) {
   const isEpisodic = mt === "episodic";
   const isWorking = mt === "working";
   const isGraph = mt === "graph";
+  const isReflective = mt === "reflective";
   const typeBadge =
     mt === "rag"
       ? "RAG"
@@ -92,10 +94,12 @@ export function InstanceDetail({ user, onLogout, instanceId }: Props) {
             ? "Working"
             : mt === "graph"
               ? "Graph"
-              : mt
+              : mt === "reflective"
+                ? "Reflective"
+                : mt
                 ? mt.toUpperCase()
                 : "Unknown";
-  const fullBleed = isWiki || isRag || isEpisodic || isWorking || isGraph;
+  const fullBleed = isWiki || isRag || isEpisodic || isWorking || isGraph || isReflective;
 
   return (
     <InstancesShell
@@ -149,6 +153,13 @@ export function InstanceDetail({ user, onLogout, instanceId }: Props) {
         />
       ) : isGraph ? (
         <GraphInstancePanels
+          instanceId={instanceId}
+          inst={inst}
+          onRefreshInstance={load}
+          onDeleteInstance={onDelete}
+        />
+      ) : isReflective ? (
+        <ReflectiveInstancePanels
           instanceId={instanceId}
           inst={inst}
           onRefreshInstance={load}
