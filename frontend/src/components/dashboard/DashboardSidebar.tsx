@@ -145,7 +145,7 @@ export function DashboardSidebar({
               href="/superadmin"
               className={clsx(
                 "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-                pathname === "/superadmin" && "bg-bg2 font-medium text-ink",
+                (pathname === "/superadmin" || pathname.startsWith("/superadmin/")) && "bg-bg2 font-medium text-ink",
               )}
             >
               Superadmin

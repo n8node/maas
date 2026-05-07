@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Mnemoniqa — Admin</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  /* base — same as main app */
+  --bg:#fff;--bg2:#f8f8f7;--bg3:#f3f2ef;
+  --text:#1a1a1a;--text2:#5f5e5a;--text3:#888780;
+  --border:#e8e7e3;--border2:#d3d1c7;
+  --r:8px;--rl:12px;
+  --font:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  --mono:'SF Mono','Fira Mono',monospace;
+  /* admin blue accent palette */
+  --ab:#1a56b0;        /* primary blue */
+  --ab-mid:#2563eb;    /* medium blue */
+  --ab-light:#3b82f6;  /* light blue */
+  --ab-bg:#eff6ff;     /* blue bg */
+  --ab-bg2:#dbeafe;    /* blue bg 2 */
+  --ab-border:#bfdbfe; /* blue border */
+  --ab-muted:#93c5fd;  /* muted blue */
+  /* sidebar specific */
+  --sb-bg:#0f172a;     /* very dark navy */
+  --sb-hover:#1e293b;
+  --sb-active:#1d4ed8;
+  --sb-text:rgba(255,255,255,.7);
+  --sb-text-active:#fff;
+  --sb-border:rgba(255,255,255,.06);
+}
+body{font-family:var(--font);font-size:13px;background:var(--bg3);color:var(--text);min-height:100vh;display:flex}
+
+/* ── SIDEBAR ── */
+.sb{width:220px;flex-shrink:0;background:var(--sb-bg);display:flex;flex-direction:column;position:fixed;top:0;left:0;height:100vh;z-index:20}
+.sb-logo{padding:18px 16px 14px;border-bottom:1px solid var(--sb-border);display:flex;align-items:center;gap:9px}
+.sb-ico{width:28px;height:28px;background:var(--ab-mid);border-radius:7px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.sb-wordmark{display:flex;flex-direction:column;gap:1px}
+.sb-brand{font-size:13px;font-weight:600;color:#fff;letter-spacing:-.01em}
+.sb-admin-badge{font-size:9px;font-weight:600;background:var(--ab-mid);color:#fff;padding:1px 6px;border-radius:3px;letter-spacing:.06em;width:fit-content}
+.sb-nav{flex:1;padding:10px 8px;overflow-y:auto}
+.sb-section{font-size:10px;font-weight:500;color:rgba(255,255,255,.3);letter-spacing:.09em;text-transform:uppercase;padding:12px 10px 5px}
+.sb-section:first-child{padding-top:4px}
+.sb-a{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--r);font-size:12px;color:var(--sb-text);cursor:pointer;text-decoration:none;transition:background .1s,color .1s;position:relative}
+.sb-a:hover{background:var(--sb-hover);color:#fff}
+.sb-a.on{background:var(--sb-active);color:var(--sb-text-active);font-weight:500}
+.sb-a svg{opacity:.6;flex-shrink:0}
+.sb-a.on svg{opacity:1}
+.sb-badge{margin-left:auto;font-size:10px;background:rgba(255,255,255,.12);color:rgba(255,255,255,.7);padding:1px 6px;border-radius:8px;font-weight:500}
+.sb-badge.red{background:#dc2626;color:#fff}
+.sb-badge.yellow{background:#d97706;color:#fff}
+.sb-divider{height:1px;background:var(--sb-border);margin:8px 10px}
+.sb-foot{padding:12px 14px;border-top:1px solid var(--sb-border);display:flex;align-items:center;gap:9px}
+.sb-av{width:28px;height:28px;border-radius:50%;background:var(--ab-mid);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0}
+.sb-user{font-size:11px;color:rgba(255,255,255,.6)}
+.sb-user strong{display:block;color:#fff;font-size:12px;font-weight:500}
+.sb-exit{margin-left:auto;font-size:10px;color:rgba(255,255,255,.35);text-decoration:none;cursor:pointer}
+.sb-exit:hover{color:rgba(255,255,255,.7)}
+
+/* ── MAIN ── */
+.main{margin-left:220px;flex:1;display:flex;flex-direction:column}
+
+/* TOPBAR */
+.topbar{background:var(--bg);border-bottom:1px solid var(--border);height:50px;display:flex;align-items:center;padding:0 24px;gap:12px;position:sticky;top:0;z-index:10}
+.tb-title{font-size:15px;font-weight:500;color:var(--text)}
+.tb-breadcrumb{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text3)}
+.tb-sep{color:var(--border2)}
+.tb-cur{color:var(--text);font-weight:500}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.tb-search{height:30px;border:1px solid var(--border2);border-radius:var(--r);padding:0 10px 0 30px;font-size:12px;background:var(--bg2);color:var(--text);font-family:var(--font);width:220px}
+.tb-search:focus{outline:none;border-color:var(--ab-light);background:var(--bg)}
+.tb-search-wrap{position:relative}
+.tb-search-ico{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--text3);pointer-events:none}
+.alert-btn{width:30px;height:30px;border-radius:var(--r);border:1px solid var(--border2);background:transparent;display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative;color:var(--text2)}
+.alert-btn:hover{background:var(--bg2)}
+.alert-dot{width:7px;height:7px;border-radius:50%;background:#dc2626;position:absolute;top:5px;right:5px;border:1.5px solid var(--bg)}
+.imp-banner{background:var(--ab-bg2);border-bottom:1px solid var(--ab-border);padding:8px 24px;display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ab)}
+.imp-banner strong{color:var(--ab)}
+.imp-end{margin-left:auto;font-size:11px;font-weight:500;color:var(--ab);cursor:pointer;text-decoration:underline}
+
+/* CONTENT */
+.content{padding:24px;flex:1}
+
+/* PANEL */
+.panel{display:none}.panel.active{display:block}
+
+/* KPI STRIP */
+.kpi-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:20px}
+.kpi{background:var(--bg);border:1px solid var(--border);border-radius:var(--rl);padding:14px 16px;position:relative;overflow:hidden}
+.kpi::after{content:'';position:absolute;top:0;left:0;right:0;height:3px;border-radius:var(--rl) var(--rl) 0 0}
+.kpi-blue::after{background:var(--ab-mid)}
+.kpi-green::after{background:#16a34a}
+.kpi-amber::after{background:#d97706}
+.kpi-red::after{background:#dc2626}
+.kpi-label{font-size:10px;font-weight:500;color:var(--text3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:6px}
+.kpi-value{font-size:24px;font-weight:500;letter-spacing:-.03em;margin-bottom:3px;line-height:1}
+.kpi-delta{font-size:11px;color:var(--text3);display:flex;align-items:center;gap:4px}
+.delta-up{color:#16a34a}.delta-down{color:#dc2626}
+.kpi-sub{font-size:10px;color:var(--text3);margin-top:6px}
+.kpi-bar{height:3px;background:var(--bg2);border-radius:2px;overflow:hidden;margin-top:8px}
+.kpi-fill{height:100%;border-radius:2px;background:var(--ab-mid)}
+
+/* TWO COL */
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.three-col{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:12px}
+
+/* CARD */
+.card{background:var(--bg);border:1px solid var(--border);border-radius:var(--rl);overflow:hidden;margin-bottom:12px}
+.card:last-child{margin-bottom:0}
+.card-head{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between}
+.card-title{font-size:12px;font-weight:500;color:var(--text2);display:flex;align-items:center;gap:7px}
+.card-actions{display:flex;gap:6px}
+.btn-xs{padding:4px 10px;border-radius:5px;border:1px solid var(--border2);background:transparent;font-size:11px;color:var(--text2);cursor:pointer;font-family:var(--font);white-space:nowrap}
+.btn-xs:hover{background:var(--bg2)}
+.btn-xs.blue{background:var(--ab-mid);color:#fff;border-color:var(--ab-mid)}.btn-xs.blue:hover{opacity:.88}
+.btn-xs.danger{color:#dc2626;border-color:#fca5a5}.btn-xs.danger:hover{background:#fef2f2}
+
+/* TABLE */
+.tbl{width:100%}
+.tbl-head{display:grid;padding:7px 16px;background:var(--bg2);border-bottom:1px solid var(--border)}
+.th{font-size:10px;font-weight:500;color:var(--text3);text-transform:uppercase;letter-spacing:.06em}
+.tbl-row{display:grid;padding:9px 16px;border-bottom:1px solid var(--border);align-items:center;transition:background .1s;cursor:pointer}
+.tbl-row:last-child{border-bottom:none}
+.tbl-row:hover{background:var(--bg2)}
+.td{font-size:12px;display:flex;align-items:center;gap:5px;overflow:hidden}
+.td.right{justify-content:flex-end}
+.td.mono{font-family:var(--mono);font-size:11px}
+.user-av{width:24px;height:24px;border-radius:50%;background:var(--ab-bg2);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;color:var(--ab);flex-shrink:0}
+.plan-badge{font-size:10px;font-weight:500;padding:2px 7px;border-radius:4px}
+.pb-free{background:var(--bg2);color:var(--text3)}
+.pb-pro{background:#eeedfe;color:#534ab7}
+.pb-biz{background:#1a1a1a;color:#fff}
+.status-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.dot-ok{background:#16a34a}.dot-warn{background:#d97706}.dot-err{background:#dc2626}.dot-off{background:var(--border2)}
+.conf-bar-wrap{width:60px;height:4px;background:var(--bg2);border-radius:2px;overflow:hidden}
+.conf-bar{height:100%;border-radius:2px}
+
+/* CHART PLACEHOLDER */
+.chart-area{height:120px;display:flex;align-items:flex-end;gap:3px;padding:12px 16px 0}
+.chart-bar{flex:1;border-radius:2px 2px 0 0;min-width:4px;opacity:.85;transition:opacity .1s}
+.chart-bar:hover{opacity:1}
+.chart-labels{display:flex;justify-content:space-between;padding:4px 16px 12px;font-size:9px;color:var(--text3)}
+
+/* ACTIVITY LOG */
+.act-row{display:flex;align-items:flex-start;gap:10px;padding:9px 16px;border-bottom:1px solid var(--border)}
+.act-row:last-child{border-bottom:none}
+.act-ico{width:22px;height:22px;border-radius:5px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:11px;margin-top:1px}
+.act-title{font-size:12px;font-weight:500;margin-bottom:1px}
+.act-meta{font-size:10px;color:var(--text3);line-height:1.3}
+.act-time{margin-left:auto;font-size:10px;color:var(--text3);flex-shrink:0;padding-top:2px}
+
+/* WORKER STATUS */
+.worker-row{display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid var(--border)}
+.worker-row:last-child{border-bottom:none}
+.wr-name{font-size:12px;font-weight:500;flex:1}
+.wr-queue{font-size:11px;color:var(--text3)}
+.wr-status{font-size:10px;font-weight:500;padding:2px 8px;border-radius:10px}
+.ws-ok{background:#dcfce7;color:#15803d}
+.ws-busy{background:#fef3c7;color:#b45309}
+.ws-err{background:#fee2e2;color:#dc2626}
+.wr-bar-wrap{width:80px;height:4px;background:var(--bg2);border-radius:2px;overflow:hidden}
+.wr-bar{height:100%;border-radius:2px}
+
+/* METRIC TILES */
+.metric-tile{background:var(--bg);border:1px solid var(--border);border-radius:var(--r);padding:11px 13px}
+.mt-v{font-size:18px;font-weight:500;letter-spacing:-.02em;margin-bottom:2px}
+.mt-k{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.05em}
+
+/* FLAG TOGGLE */
+.flag-row{display:flex;align-items:flex-start;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--border)}
+.flag-row:last-child{border-bottom:none}
+.flag-name{font-size:13px;font-weight:500;margin-bottom:2px}
+.flag-desc{font-size:11px;color:var(--text3);line-height:1.35}
+.tgl{width:32px;height:18px;border-radius:9px;position:relative;cursor:pointer;flex-shrink:0;margin-top:2px}
+.tgl.on{background:var(--ab-mid)}.tgl.off{background:var(--border2)}
+.tgl::after{content:'';position:absolute;width:12px;height:12px;background:#fff;border-radius:50%;top:3px;transition:left .15s}
+.tgl.on::after{left:17px}.tgl.off::after{left:3px}
+
+/* HEALTH GRID */
+.health-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:12px 16px}
+.hc{background:var(--bg2);border-radius:var(--r);padding:10px 12px;display:flex;flex-direction:column;gap:4px}
+.hc-name{font-size:11px;font-weight:500}
+.hc-status{font-size:10px;display:flex;align-items:center;gap:4px}
+.hc-latency{font-size:10px;color:var(--text3)}
+
+/* PROMO / TOKEN TOOLS */
+.input-row{display:flex;gap:8px;padding:12px 16px;align-items:flex-end;flex-wrap:wrap}
+.inp{height:32px;border:1px solid var(--border2);border-radius:var(--r);padding:0 10px;font-size:12px;background:var(--bg);color:var(--text);font-family:var(--font)}
+.inp:focus{outline:none;border-color:var(--ab-light)}
+.inp-label{font-size:11px;color:var(--text3);margin-bottom:4px}
+.inp-wrap{display:flex;flex-direction:column}
+.btn-blue{background:var(--ab-mid);color:#fff;border:none;border-radius:var(--r);padding:6px 14px;font-size:12px;font-weight:500;cursor:pointer;font-family:var(--font);white-space:nowrap;align-self:flex-end}
+.btn-blue:hover{opacity:.88}
+
+/* INLINE STATS */
+.inline-stat{display:flex;align-items:center;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px}
+.inline-stat:last-child{border-bottom:none}
+.is-k{color:var(--text3)}.is-v{font-weight:500}
+
+/* ALERT BADGE */
+.alert-item{display:flex;align-items:flex-start;gap:9px;padding:9px 0;border-bottom:1px solid var(--border)}
+.alert-item:last-child{border-bottom:none}
+.al-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:3px}
+.al-title{font-size:12px;font-weight:500;margin-bottom:1px}
+.al-meta{font-size:11px;color:var(--text3)}
+.al-time{font-size:10px;color:var(--text3);margin-left:auto;flex-shrink:0;padding-top:2px}
+
+/* INFO PILL */
+.info-pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;background:var(--ab-bg);color:var(--ab);border:1px solid var(--ab-border);padding:4px 10px;border-radius:20px}
+</style>
+</head>
+<body>
+
+<!-- SIDEBAR -->
+<div class="sb">
+  <div class="sb-logo">
+    <div class="sb-ico">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="4" cy="7" r="2" fill="white" opacity=".9"/><circle cx="11" cy="3.5" r="1.4" fill="white" opacity=".6"/><circle cx="11" cy="10.5" r="1.4" fill="white" opacity=".6"/><line x1="5.8" y1="6.2" x2="9.7" y2="4" stroke="white" stroke-width=".9" opacity=".55"/><line x1="5.8" y1="7.8" x2="9.7" y2="10" stroke="white" stroke-width=".9" opacity=".55"/></svg>
+    </div>
+    <div class="sb-wordmark">
+      <div class="sb-brand">Mnemoniqa</div>
+      <div class="sb-admin-badge">SUPERADMIN</div>
+    </div>
+  </div>
+
+  <div class="sb-nav">
+    <div class="sb-section">Overview</div>
+    <a class="sb-a on" onclick="switchPanel('dashboard')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1" y="1" width="5" height="5" rx="1.5" stroke="white" stroke-width="1"/><rect x="8" y="1" width="5" height="5" rx="1.5" stroke="white" stroke-width="1"/><rect x="1" y="8" width="5" height="5" rx="1.5" stroke="white" stroke-width="1"/><rect x="8" y="8" width="5" height="5" rx="1.5" stroke="white" stroke-width="1"/></svg>
+      Dashboard
+    </a>
+    <a class="sb-a" onclick="switchPanel('alerts')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1.5C4.5 1.5 3 3.5 3 5.5c0 3.5-1.5 4.5-1.5 4.5h11S11 9 11 5.5C11 3.5 9.5 1.5 7 1.5Z" stroke="white" stroke-width="1"/><line x1="7" y1="12" x2="7" y2="12" stroke="white" stroke-width="1.5"/></svg>
+      Alerts
+      <span class="sb-badge red">3</span>
+    </a>
+
+    <div class="sb-section">Users</div>
+    <a class="sb-a" onclick="switchPanel('users')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="5" r="2.5" stroke="white" stroke-width="1"/><path d="M2 12c0-2.8 2.2-5 5-5s5 2.2 5 5" stroke="white" stroke-width="1" fill="none"/></svg>
+      Users
+      <span class="sb-badge">1,247</span>
+    </a>
+    <a class="sb-a" onclick="switchPanel('impersonate')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="5" cy="5" r="2" stroke="white" stroke-width="1"/><circle cx="9.5" cy="5" r="1.5" stroke="white" stroke-width="1" opacity=".5"/><path d="M1.5 11c0-2 1.5-3.5 3.5-3.5s3.5 1.5 3.5 3.5" stroke="white" stroke-width="1" fill="none"/></svg>
+      Impersonate
+    </a>
+
+    <div class="sb-section">Billing</div>
+    <a class="sb-a" onclick="switchPanel('revenue')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1" y="3" width="12" height="8" rx="2" stroke="white" stroke-width="1"/><line x1="1" y1="6" x2="13" y2="6" stroke="white" stroke-width="1"/></svg>
+      Revenue & MRR
+    </a>
+    <a class="sb-a" onclick="switchPanel('tokens')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="white" stroke-width="1"/><line x1="7" y1="4" x2="7" y2="10" stroke="white" stroke-width="1"/><line x1="4.5" y1="5.5" x2="9.5" y2="5.5" stroke="white" stroke-width=".8"/></svg>
+      Tokens & usage
+    </a>
+    <a class="sb-a" onclick="switchPanel('plans')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="2.5" width="11" height="9" rx="2" stroke="white" stroke-width="1"/><line x1="4.5" y1="5.5" x2="9.5" y2="5.5" stroke="white" stroke-width="1"/><line x1="4.5" y1="8" x2="7.5" y2="8" stroke="white" stroke-width="1"/></svg>
+      Plans & pricing
+    </a>
+    <a class="sb-a" onclick="switchPanel('promos')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1.5L9 4.5l3.5.5-2.5 2.5.6 3.5L7 9.5 4.4 11l.6-3.5L2.5 5 6 4.5 7 1.5Z" stroke="white" stroke-width="1" fill="none"/></svg>
+      Promo codes
+    </a>
+
+    <div class="sb-section">Platform</div>
+    <a class="sb-a" onclick="switchPanel('instances')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1" y="1" width="5.5" height="5.5" rx="1.5" stroke="white" stroke-width="1"/><rect x="7.5" y="1" width="5.5" height="5.5" rx="1.5" stroke="white" stroke-width="1"/><rect x="1" y="7.5" width="5.5" height="5.5" rx="1.5" stroke="white" stroke-width="1"/><rect x="7.5" y="7.5" width="5.5" height="5.5" rx="1.5" stroke="white" stroke-width="1"/></svg>
+      All instances
+      <span class="sb-badge">4,891</span>
+    </a>
+    <a class="sb-a" onclick="switchPanel('workers')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="2.5" stroke="white" stroke-width="1"/><path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M3 3l1 1M10 10l1 1M3 11l1-1M10 4l1-1" stroke="white" stroke-width="1" stroke-linecap="round"/></svg>
+      Workers
+      <span class="sb-badge yellow">2</span>
+    </a>
+    <a class="sb-a" onclick="switchPanel('llmcosts')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2 10L4 5l2 3 2-4 2 5 2-2" stroke="white" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      LLM costs
+    </a>
+
+    <div class="sb-section">Config</div>
+    <a class="sb-a" onclick="switchPanel('flags')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M3 1.5v11M3 1.5l8 3-8 3" stroke="white" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      Feature flags
+    </a>
+    <a class="sb-a" onclick="switchPanel('prompt')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1.5" y="1.5" width="11" height="11" rx="2" stroke="white" stroke-width="1"/><line x1="4" y1="5" x2="10" y2="5" stroke="white" stroke-width=".9"/><line x1="4" y1="7.5" x2="8" y2="7.5" stroke="white" stroke-width=".9"/></svg>
+      System prompt
+    </a>
+    <a class="sb-a" onclick="switchPanel('health')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M1 7h2.5l1.5-4 2 8 2-6 1.5 2H13" stroke="white" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+      System health
+    </a>
+    <a class="sb-a" onclick="switchPanel('analytics')">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><rect x="1" y="7" width="3" height="5" rx="1" fill="white" opacity=".7"/><rect x="5.5" y="4" width="3" height="8" rx="1" fill="white" opacity=".7"/><rect x="10" y="1.5" width="3" height="10.5" rx="1" fill="white" opacity=".7"/></svg>
+      Analytics
+    </a>
+
+    <div class="sb-divider"></div>
+    <a class="sb-a" style="color:rgba(255,255,255,.4)" href="00-overview.html">
+      <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M8 2L3.5 7 8 12" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>
+      Exit to dashboard
+    </a>
+  </div>
+
+  <div class="sb-foot">
+    <div class="sb-av">AK</div>
+    <div class="sb-user"><strong>Alexey K.</strong>Superadmin</div>
+    <span class="sb-exit">⏻</span>
+  </div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+  <!-- IMPERSONATION BANNER (hidden by default) -->
+  <div class="imp-banner" id="imp-banner" style="display:none">
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><circle cx="7" cy="7" r="5.5" stroke="currentColor" stroke-width="1"/><line x1="7" y1="5" x2="7" y2="9" stroke="currentColor" stroke-width="1.2"/><circle cx="7" cy="3.5" r=".7" fill="currentColor"/></svg>
+    You are impersonating <strong id="imp-name">erman.ai</strong> — all actions are logged
+    <span class="imp-end" onclick="endImpersonate()">End session</span>
+  </div>
+
+  <!-- TOPBAR -->
+  <div class="topbar">
+    <div class="tb-breadcrumb">
+      <span>Admin</span>
+      <span class="tb-sep">›</span>
+      <span class="tb-cur" id="tb-title">Dashboard</span>
+    </div>
+    <div class="tb-right">
+      <div class="tb-search-wrap">
+        <svg class="tb-search-ico" width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="5" cy="5" r="3.5" stroke="currentColor" stroke-width="1.1"/><line x1="7.5" y1="7.5" x2="11" y2="11" stroke="currentColor" stroke-width="1.2"/></svg>
+        <input class="tb-search" placeholder="Search users, instances, invoices…"/>
+      </div>
+      <div class="alert-btn" onclick="switchPanel('alerts')">
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M7 1.5C4.5 1.5 3 3.5 3 5.5c0 3.5-1.5 4.5-1.5 4.5h11S11 9 11 5.5C11 3.5 9.5 1.5 7 1.5Z" stroke="currentColor" stroke-width="1"/></svg>
+        <div class="alert-dot"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="content">
+
+    <!-- ══ DASHBOARD ══ -->
+    <div class="panel active" id="panel-dashboard">
+      <div class="kpi-strip">
+        <div class="kpi kpi-blue">
+          <div class="kpi-label">MRR</div>
+          <div class="kpi-value">$12,840</div>
+          <div class="kpi-delta"><span class="delta-up">↑ 8.4%</span> vs last month</div>
+          <div class="kpi-bar"><div class="kpi-fill" style="width:68%"></div></div>
+        </div>
+        <div class="kpi kpi-green">
+          <div class="kpi-label">Active users</div>
+          <div class="kpi-value">1,247</div>
+          <div class="kpi-delta"><span class="delta-up">↑ 142</span> new this month</div>
+          <div class="kpi-bar"><div class="kpi-fill" style="width:78%;background:#16a34a"></div></div>
+        </div>
+        <div class="kpi kpi-amber">
+          <div class="kpi-label">Churn rate</div>
+          <div class="kpi-value">2.3%</div>
+          <div class="kpi-delta"><span class="delta-down">↑ 0.4%</span> vs last month</div>
+          <div class="kpi-sub">Target: &lt; 3%</div>
+        </div>
+        <div class="kpi kpi-blue">
+          <div class="kpi-label">LLM margin</div>
+          <div class="kpi-value">68%</div>
+          <div class="kpi-delta"><span class="delta-up">↑ 2.1%</span> vs last month</div>
+          <div class="kpi-sub">Cost: $4,109 / Revenue: $12,840</div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <!-- MRR chart -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">MRR — last 12 months</span>
+            <div class="card-actions"><button class="btn-xs">Export CSV</button></div>
+          </div>
+          <div class="chart-area" id="mrr-chart"></div>
+          <div class="chart-labels"><span>Jun</span><span>Aug</span><span>Oct</span><span>Dec</span><span>Feb</span><span>Apr</span><span>May</span></div>
+        </div>
+
+        <!-- Recent alerts -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Active alerts <span style="background:#fee2e2;color:#dc2626;font-size:10px;padding:1px 6px;border-radius:8px;font-weight:500">3</span></span>
+            <div class="card-actions"><button class="btn-xs" onclick="switchPanel('alerts')">View all</button></div>
+          </div>
+          <div class="alert-item" style="padding:9px 16px">
+            <div class="al-dot" style="background:#dc2626"></div>
+            <div style="flex:1"><div class="al-title">User token exhaustion</div><div class="al-meta">user_abc@gmail.com · 0 tokens remaining · plan expires in 3 days</div></div>
+            <span class="al-time">2m ago</span>
+          </div>
+          <div class="alert-item" style="padding:9px 16px">
+            <div class="al-dot" style="background:#d97706"></div>
+            <div style="flex:1"><div class="al-title">Worker backlog growing</div><div class="al-meta">ingest_worker · queue: 847 jobs · avg wait 4.2 min</div></div>
+            <span class="al-time">15m ago</span>
+          </div>
+          <div class="alert-item" style="padding:9px 16px">
+            <div class="al-dot" style="background:#d97706"></div>
+            <div style="flex:1"><div class="al-title">Unusual token spike</div><div class="al-meta">user_xyz@company.com · 2.4M tokens in 1h · normal: 50K/day</div></div>
+            <span class="al-time">1h ago</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <!-- Recent signups -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">Recent signups</span>
+            <div class="card-actions"><button class="btn-xs" onclick="switchPanel('users')">All users →</button></div>
+          </div>
+          <div class="tbl-head" style="grid-template-columns:1fr 70px 80px 80px">
+            <div class="th">User</div><div class="th">Plan</div><div class="th">Instances</div><div class="th">Joined</div>
+          </div>
+          <div id="recent-users"></div>
+        </div>
+
+        <!-- LLM cost breakdown -->
+        <div class="card">
+          <div class="card-head">
+            <span class="card-title">LLM costs — May 2026</span>
+            <div class="card-actions"><button class="btn-xs" onclick="switchPanel('llmcosts')">Details →</button></div>
+          </div>
+          <div style="padding:12px 16px">
+            <div id="llm-breakdown"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ USERS ══ -->
+    <div class="panel" id="panel-users">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:14px">
+        <input class="inp" style="flex:1" placeholder="Search by email, name, user_id…"/>
+        <select class="inp" style="width:120px"><option>All plans</option><option>Free</option><option>Pro</option><option>Business</option></select>
+        <select class="inp" style="width:120px"><option>All status</option><option>Active</option><option>Blocked</option></select>
+        <button class="btn-blue">Export CSV</button>
+      </div>
+      <div class="card">
+        <div class="tbl-head" style="grid-template-columns:1fr 80px 90px 80px 90px 110px">
+          <div class="th">User</div><div class="th">Plan</div><div class="th">Tokens used</div><div class="th">Instances</div><div class="th">Status</div><div class="th">Actions</div>
+        </div>
+        <div id="users-table"></div>
+      </div>
+    </div>
+
+    <!-- ══ REVENUE ══ -->
+    <div class="panel" id="panel-revenue">
+      <div class="three-col">
+        <div class="kpi kpi-blue"><div class="kpi-label">MRR</div><div class="kpi-value">$12,840</div><div class="kpi-delta"><span class="delta-up">↑ 8.4%</span></div></div>
+        <div class="kpi kpi-blue"><div class="kpi-label">ARR</div><div class="kpi-value">$154,080</div><div class="kpi-delta"><span class="delta-up">↑ projected</span></div></div>
+        <div class="kpi kpi-green"><div class="kpi-label">Gross margin</div><div class="kpi-value">68%</div><div class="kpi-delta">after LLM costs</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Revenue by plan</span></div>
+          <div style="padding:12px 16px">
+            <div class="inline-stat"><span class="is-k">Free (100K tokens)</span><span class="is-v" style="color:var(--text3)">$0 · 891 users</span></div>
+            <div class="inline-stat"><span class="is-k">Pro ($49/mo)</span><span class="is-v">$9,016 · 184 users</span></div>
+            <div class="inline-stat"><span class="is-k">Business ($149/mo)</span><span class="is-v">$2,980 · 20 users</span></div>
+            <div class="inline-stat"><span class="is-k">Token packages</span><span class="is-v" style="color:#16a34a">$844</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Payment history</span><div class="card-actions"><button class="btn-xs">Export</button></div></div>
+          <div id="payments-table" style="padding:0"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ TOKENS ══ -->
+    <div class="panel" id="panel-tokens">
+      <div style="margin-bottom:14px" class="info-pill">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-width="1"/><line x1="6" y1="5" x2="6" y2="8.5" stroke="currentColor" stroke-width="1.1"/><circle cx="6" cy="3.5" r=".65" fill="currentColor"/></svg>
+        Manual token grants are logged in action_log with actor: "admin" and reason required
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Grant tokens to user</span></div>
+          <div class="input-row">
+            <div class="inp-wrap"><div class="inp-label">User email or ID</div><input class="inp" style="width:200px" placeholder="user@example.com"/></div>
+            <div class="inp-wrap"><div class="inp-label">Tokens to add</div><input class="inp" style="width:120px" placeholder="1,000,000"/></div>
+            <div class="inp-wrap"><div class="inp-label">Reason</div><input class="inp" style="width:180px" placeholder="compensation / bug / gift"/></div>
+            <button class="btn-blue">Grant tokens</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Platform token consumption — May</span></div>
+          <div style="padding:12px 16px" id="token-breakdown"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ PLANS ══ -->
+    <div class="panel" id="panel-plans">
+      <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+        <button class="btn-blue">+ New plan</button>
+      </div>
+      <div id="plans-list"></div>
+    </div>
+
+    <!-- ══ PROMO CODES ══ -->
+    <div class="panel" id="panel-promos">
+      <div class="card" style="margin-bottom:12px">
+        <div class="card-head"><span class="card-title">Create promo code</span></div>
+        <div class="input-row">
+          <div class="inp-wrap"><div class="inp-label">Code</div><input class="inp" style="width:140px" placeholder="LAUNCH20"/></div>
+          <div class="inp-wrap"><div class="inp-label">Discount</div><select class="inp" style="width:110px"><option>20% off</option><option>30% off</option><option>50% off</option><option>1 month free</option></select></div>
+          <div class="inp-wrap"><div class="inp-label">Max uses</div><input class="inp" style="width:90px" placeholder="100"/></div>
+          <div class="inp-wrap"><div class="inp-label">Expires</div><input class="inp" type="date" style="width:140px"/></div>
+          <div class="inp-wrap"><div class="inp-label">Applies to</div><select class="inp" style="width:120px"><option>All plans</option><option>Pro only</option><option>Business only</option><option>Token packages</option></select></div>
+          <button class="btn-blue">Create code</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Active promo codes</span></div>
+        <div class="tbl-head" style="grid-template-columns:120px 90px 80px 90px 80px 90px 100px">
+          <div class="th">Code</div><div class="th">Discount</div><div class="th">Used</div><div class="th">Limit</div><div class="th">Revenue</div><div class="th">Expires</div><div class="th">Actions</div>
+        </div>
+        <div id="promos-table"></div>
+      </div>
+    </div>
+
+    <!-- ══ ALL INSTANCES ══ -->
+    <div class="panel" id="panel-instances">
+      <div style="display:flex;gap:8px;margin-bottom:14px">
+        <input class="inp" style="flex:1" placeholder="Search by name, user, instance_id…"/>
+        <select class="inp" style="width:120px"><option>All types</option><option>RAG</option><option>Wiki</option><option>Episodic</option><option>Working</option><option>Graph</option><option>Reflective</option></select>
+        <select class="inp" style="width:110px"><option>All status</option><option>Active</option><option>Paused</option></select>
+      </div>
+      <div class="three-col">
+        <div class="metric-tile"><div class="mt-v">4,891</div><div class="mt-k">Total instances</div></div>
+        <div class="metric-tile"><div class="mt-v" style="color:#185fa5">1,240</div><div class="mt-k">RAG (most popular)</div></div>
+        <div class="metric-tile"><div class="mt-v" style="color:#534ab7">980</div><div class="mt-k">Wiki instances</div></div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <div class="tbl-head" style="grid-template-columns:1fr 80px 90px 80px 90px 80px 90px">
+          <div class="th">Instance</div><div class="th">Type</div><div class="th">User</div><div class="th">Plan</div><div class="th">Queries/day</div><div class="th">Status</div><div class="th">Actions</div>
+        </div>
+        <div id="instances-table"></div>
+      </div>
+    </div>
+
+    <!-- ══ WORKERS ══ -->
+    <div class="panel" id="panel-workers">
+      <div class="card" style="margin-bottom:12px">
+        <div class="card-head"><span class="card-title">Worker status</span><div class="card-actions"><button class="btn-xs">Refresh</button><button class="btn-xs blue">Retry all failed</button></div></div>
+        <div id="workers-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Failed jobs — last 24h</span><div class="card-actions"><button class="btn-xs">Export</button></div></div>
+        <div class="tbl-head" style="grid-template-columns:120px 1fr 80px 90px 80px">
+          <div class="th">Worker</div><div class="th">Instance / task</div><div class="th">Attempts</div><div class="th">Error</div><div class="th">Actions</div>
+        </div>
+        <div id="failed-jobs"></div>
+      </div>
+    </div>
+
+    <!-- ══ LLM COSTS ══ -->
+    <div class="panel" id="panel-llmcosts">
+      <div class="three-col">
+        <div class="kpi kpi-blue"><div class="kpi-label">Total LLM spend</div><div class="kpi-value">$4,109</div><div class="kpi-delta">May 2026</div></div>
+        <div class="kpi kpi-blue"><div class="kpi-label">Avg per user</div><div class="kpi-value">$3.30</div><div class="kpi-delta">active users only</div></div>
+        <div class="kpi kpi-green"><div class="kpi-label">Cheapest op</div><div class="kpi-value">Embedding</div><div class="kpi-delta">$0.0001/1K tokens</div></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Cost by model</span></div>
+          <div style="padding:12px 16px" id="cost-by-model"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">Cost by operation</span></div>
+          <div style="padding:12px 16px" id="cost-by-op"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ FEATURE FLAGS ══ -->
+    <div class="panel" id="panel-flags">
+      <div class="info-pill" style="margin-bottom:14px">
+        <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-width="1"/><line x1="6" y1="5" x2="6" y2="8.5" stroke="currentColor" stroke-width="1.1"/><circle cx="6" cy="3.5" r=".65" fill="currentColor"/></svg>
+        Changes apply immediately to all users unless a scope is specified
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Memory types</span></div>
+        <div id="flags-memory"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Platform features</span></div>
+        <div id="flags-platform"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Maintenance</span></div>
+        <div class="flag-row">
+          <div><div class="flag-name" style="color:#dc2626">Maintenance mode</div><div class="flag-desc">Shows maintenance page to all users. Admin panel remains accessible.</div></div>
+          <div class="tgl off" onclick="toggleTgl(this)"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ SYSTEM PROMPT ══ -->
+    <div class="panel" id="panel-prompt">
+      <div class="card">
+        <div class="card-head"><span class="card-title">Default synthesis system prompt</span><div class="card-actions"><button class="btn-xs">Reset to default</button><button class="btn-xs blue">Save changes</button></div></div>
+        <div style="padding:14px 16px">
+          <div style="font-size:11px;color:var(--text3);margin-bottom:8px">Applied to all Agent unified queries as the base system prompt before memory context injection.</div>
+          <textarea style="width:100%;height:180px;border:1px solid var(--border2);border-radius:var(--r);padding:10px;font-size:12px;font-family:var(--mono);background:var(--bg);color:var(--text);resize:vertical;line-height:1.6" id="system-prompt-ta">You are a helpful AI assistant with access to a structured memory system. When answering, always cite the source of each claim using the citation format provided in the context. If information from different memory layers contradicts each other, explicitly flag the contradiction rather than silently picking one.
+
+&lt;memory_context&gt;
+{{MEMORY_CONTEXT}}
+&lt;/memory_context&gt;</textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+            <span style="font-size:11px;color:var(--text3)">Tokens: ~180 · Changes apply to new queries only</span>
+            <div style="display:flex;gap:6px">
+              <button class="btn-xs" onclick="alert('Test prompt in playground')">Test in playground</button>
+              <button class="btn-xs">View version history</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><span class="card-title">Per-plan prompt overrides</span><div class="card-actions"><button class="btn-xs blue">+ Add override</button></div></div>
+        <div style="padding:12px 16px;font-size:12px;color:var(--text3)">No overrides configured. By default all plans use the system prompt above.</div>
+      </div>
+    </div>
+
+    <!-- ══ SYSTEM HEALTH ══ -->
+    <div class="panel" id="panel-health">
+      <div class="card" style="margin-bottom:12px">
+        <div class="card-head"><span class="card-title">Service health</span><div class="card-actions"><button class="btn-xs">Refresh</button></div></div>
+        <div class="health-grid" id="health-grid"></div>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Database</span></div>
+          <div style="padding:12px 16px">
+            <div class="inline-stat"><span class="is-k">PostgreSQL version</span><span class="is-v">16.2</span></div>
+            <div class="inline-stat"><span class="is-k">pgvector</span><span class="is-v" style="color:#16a34a">active</span></div>
+            <div class="inline-stat"><span class="is-k">Apache AGE</span><span class="is-v" style="color:#16a34a">active</span></div>
+            <div class="inline-stat"><span class="is-k">Active connections</span><span class="is-v">47 / 200</span></div>
+            <div class="inline-stat"><span class="is-k">DB size</span><span class="is-v">84.2 GB</span></div>
+            <div class="inline-stat"><span class="is-k">Slowest query (p99)</span><span class="is-v" style="color:#d97706">1,240ms</span></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">OpenRouter</span></div>
+          <div style="padding:12px 16px">
+            <div class="inline-stat"><span class="is-k">Status</span><span class="is-v" style="color:#16a34a">● Operational</span></div>
+            <div class="inline-stat"><span class="is-k">Avg latency</span><span class="is-v">1,240ms</span></div>
+            <div class="inline-stat"><span class="is-k">Error rate (1h)</span><span class="is-v">0.3%</span></div>
+            <div class="inline-stat"><span class="is-k">Spend today</span><span class="is-v">$142.40</span></div>
+            <div class="inline-stat"><span class="is-k">Daily budget</span><span class="is-v">$500</span></div>
+            <div class="inline-stat"><span class="is-k">Budget used</span><span class="is-v">28%</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ ANALYTICS ══ -->
+    <div class="panel" id="panel-analytics">
+      <div class="three-col">
+        <div class="metric-tile"><div class="mt-v">34%</div><div class="mt-k">Signup → first instance</div></div>
+        <div class="metric-tile"><div class="mt-v">18%</div><div class="mt-k">Free → paid conversion</div></div>
+        <div class="metric-tile"><div class="mt-v">4m 12s</div><div class="mt-k">Avg time to first query</div></div>
+      </div>
+      <div class="two-col" style="margin-top:12px">
+        <div class="card">
+          <div class="card-head"><span class="card-title">Memory type popularity</span></div>
+          <div style="padding:12px 16px" id="type-popularity"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="card-title">DAU / MAU</span></div>
+          <div class="chart-area" id="dau-chart" style="height:90px"></div>
+          <div class="chart-labels"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══ ALERTS ══ -->
+    <div class="panel" id="panel-alerts">
+      <div class="card">
+        <div class="card-head"><span class="card-title">Active alerts</span><div class="card-actions"><button class="btn-xs">Dismiss all</button></div></div>
+        <div id="alerts-list"></div>
+      </div>
+    </div>
+
+    <!-- ══ IMPERSONATE ══ -->
+    <div class="panel" id="panel-impersonate">
+      <div class="card" style="max-width:500px">
+        <div class="card-head"><span class="card-title">Impersonate a user</span></div>
+        <div style="padding:16px">
+          <div style="font-size:12px;color:var(--text3);margin-bottom:12px;line-height:1.5">You will be logged in as this user. All actions taken will be logged in the admin audit trail with your superadmin ID.</div>
+          <div class="inp-wrap" style="margin-bottom:10px">
+            <div class="inp-label">User email or ID</div>
+            <input class="inp" id="imp-email" style="width:100%" placeholder="user@example.com or user_abc123"/>
+          </div>
+          <div class="inp-wrap" style="margin-bottom:14px">
+            <div class="inp-label">Reason (required for audit log)</div>
+            <input class="inp" id="imp-reason" style="width:100%" placeholder="Support ticket #1234, debugging issue X"/>
+          </div>
+          <button class="btn-blue" onclick="startImpersonate()">Start impersonation session</button>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /content -->
+</div><!-- /main -->
+
+<script>
+// ── Navigation ──
+function switchPanel(id){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  document.querySelectorAll('.sb-a').forEach(a=>a.classList.remove('on'));
+  document.getElementById('panel-'+id).classList.add('active');
+  // find the nav item
+  document.querySelectorAll('.sb-a').forEach(a=>{if(a.getAttribute('onclick')&&a.getAttribute('onclick').includes("'"+id+"'"))a.classList.add('on');});
+  const titles={dashboard:'Dashboard',alerts:'Alerts',users:'Users',impersonate:'Impersonate',revenue:'Revenue & MRR',tokens:'Tokens & usage',plans:'Plans & pricing',promos:'Promo codes',instances:'All instances',workers:'Workers',llmcosts:'LLM costs',flags:'Feature flags',prompt:'System prompt',health:'System health',analytics:'Analytics'};
+  document.getElementById('tb-title').textContent=titles[id]||id;
+}
+function toggleTgl(el){el.classList.toggle('on');el.classList.toggle('off');}
+
+// ── MRR Chart ──
+const mrrData=[7200,7800,8400,9100,9800,10200,10900,11400,11800,12100,12500,12840];
+const mrrEl=document.getElementById('mrr-chart');
+const mrrMax=Math.max(...mrrData);
+mrrData.forEach(v=>{const b=document.createElement('div');b.className='chart-bar';b.style.cssText=`height:${Math.round(v/mrrMax*100)}px;background:var(--ab-mid);opacity:${0.35+v/mrrMax*.65};border-radius:2px 2px 0 0`;mrrEl.appendChild(b);});
+
+// ── Recent users ──
+const users=[
+  {email:'sarah.k@startup.io',plan:'pro',inst:3,joined:'2h ago'},
+  {email:'dev@techcorp.com',plan:'biz',inst:12,joined:'5h ago'},
+  {email:'john@gmail.com',plan:'free',inst:1,joined:'1d ago'},
+  {email:'alice@agency.io',plan:'pro',inst:5,joined:'2d ago'},
+  {email:'bob.smith@corp.com',plan:'free',inst:0,joined:'3d ago'},
+];
+document.getElementById('recent-users').innerHTML=users.map(u=>`
+<div class="tbl-row" style="grid-template-columns:1fr 70px 80px 80px">
+  <div class="td"><div class="user-av">${u.email[0].toUpperCase()}</div>${u.email}</div>
+  <div class="td"><span class="plan-badge pb-${u.plan}">${u.plan}</span></div>
+  <div class="td">${u.inst}</div>
+  <div class="td" style="color:var(--text3)">${u.joined}</div>
+</div>`).join('');
+
+// ── LLM breakdown ──
+const llmData=[['gemini-2.5-flash','Extraction','#3b6d11',42,1724],['text-emb-3-large','Embedding','#185fa5',31,1274],['claude-sonnet-4','Synthesis','#534ab7',20,822],['openai/whisper-1','Transcription','#854f0b',5,205],['gemini-vision','Vision OCR','#993c1d',2,82]];
+const llmMax=Math.max(...llmData.map(d=>d[4]));
+document.getElementById('llm-breakdown').innerHTML=llmData.map(([m,op,col,pct,cost])=>`
+<div style="display:flex;align-items:center;gap:8px;margin-bottom:7px">
+  <div style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0"></div>
+  <span style="font-size:12px;flex:1;color:var(--text2)">${m}</span>
+  <div style="width:80px;height:3px;background:var(--bg2);border-radius:2px;overflow:hidden"><div style="height:100%;background:${col};border-radius:2px;width:${pct}%"></div></div>
+  <span style="font-size:11px;font-weight:500;min-width:40px;text-align:right">$${cost}</span>
+</div>`).join('');
+
+// ── Users table ──
+const fullUsers=[...users,...[{email:'charlie@fintech.com',plan:'biz',inst:8,joined:'4d ago'},{email:'diana@edu.org',plan:'pro',inst:2,joined:'5d ago'}]];
+document.getElementById('users-table').innerHTML=fullUsers.map(u=>`
+<div class="tbl-row" style="grid-template-columns:1fr 80px 90px 80px 90px 110px" onclick="alert('Open user: '+u.email)">
+  <div class="td"><div class="user-av">${u.email[0].toUpperCase()}</div>${u.email}</div>
+  <div class="td"><span class="plan-badge pb-${u.plan}">${u.plan}</span></div>
+  <div class="td">${Math.floor(Math.random()*5000000).toLocaleString()}</div>
+  <div class="td">${u.inst}</div>
+  <div class="td"><div class="status-dot dot-ok"></div>Active</div>
+  <div class="td" style="gap:4px">
+    <button class="btn-xs" onclick="event.stopPropagation();document.getElementById('imp-email').value='${u.email}';switchPanel('impersonate')">Impersonate</button>
+    <button class="btn-xs danger" onclick="event.stopPropagation();if(confirm('Block user?'))alert('Blocked')">Block</button>
+  </div>
+</div>`).join('');
+
+// ── Workers ──
+const workers=[
+  {name:'ingest_worker',queue:847,status:'busy',pct:85,col:'#d97706'},
+  {name:'extract_worker',queue:312,status:'busy',pct:62,col:'#d97706'},
+  {name:'embed_worker',queue:44,status:'ok',pct:22,col:'#16a34a'},
+  {name:'gardener_worker',queue:0,status:'ok',pct:0,col:'#16a34a'},
+  {name:'decay_worker',queue:0,status:'ok',pct:0,col:'#16a34a'},
+  {name:'sweep_worker',queue:12,status:'ok',pct:8,col:'#16a34a'},
+];
+document.getElementById('workers-list').innerHTML=workers.map(w=>`
+<div class="worker-row">
+  <div class="status-dot ${w.status==='ok'?'dot-ok':'dot-warn'}"></div>
+  <div class="wr-name" style="font-family:var(--mono);font-size:11px">${w.name}</div>
+  <div class="wr-queue" style="color:${w.queue>100?'#d97706':w.queue>0?'var(--text2)':'var(--text3)'}">${w.queue} queued</div>
+  <div class="wr-bar-wrap"><div class="wr-bar" style="width:${w.pct}%;background:${w.col}"></div></div>
+  <span class="wr-status ws-${w.status==='ok'?'ok':'busy'}">${w.status==='ok'?'OK':'Busy'}</span>
+  <button class="btn-xs" onclick="alert('Restart '+w.name)" style="margin-left:6px">Restart</button>
+</div>`).join('');
+
+// ── Failed jobs ──
+document.getElementById('failed-jobs').innerHTML=[
+  ['ingest_worker','inst_abc / task_fgh123','3','Timeout (30s)'],
+  ['embed_worker','inst_xyz / task_abc456','1','OpenRouter 429'],
+].map(([w,task,att,err])=>`
+<div class="tbl-row" style="grid-template-columns:120px 1fr 80px 90px 80px">
+  <div class="td mono">${w}</div>
+  <div class="td mono">${task}</div>
+  <div class="td">${att}</div>
+  <div class="td" style="color:#dc2626">${err}</div>
+  <div class="td"><button class="btn-xs blue" onclick="alert('Retry')">Retry</button></div>
+</div>`).join('');
+
+// ── Plans ──
+const plans=[{name:'Free',price:'$0',tokens:'100K',inst:2,types:'RAG, Wiki',limit:false},{name:'Pro',price:'$49',tokens:'10M',inst:50,types:'All 6',limit:false},{name:'Business',price:'$149',tokens:'50M',inst:'Unlimited',types:'All 6 + priority',limit:false}];
+document.getElementById('plans-list').innerHTML=plans.map(p=>`
+<div class="card" style="margin-bottom:10px">
+  <div class="card-head"><span class="card-title">${p.name} · ${p.price}/mo</span><div class="card-actions"><button class="btn-xs">Edit</button><button class="btn-xs">View users</button></div></div>
+  <div style="padding:10px 16px;display:grid;grid-template-columns:repeat(4,1fr);gap:0">
+    <div class="inline-stat" style="flex-direction:column;border:none;gap:2px"><span class="is-v">${p.tokens}</span><span class="is-k" style="font-size:10px;color:var(--text3)">Tokens/mo</span></div>
+    <div class="inline-stat" style="flex-direction:column;border:none;gap:2px"><span class="is-v">${p.inst}</span><span class="is-k" style="font-size:10px;color:var(--text3)">Instances</span></div>
+    <div class="inline-stat" style="flex-direction:column;border:none;gap:2px"><span class="is-v" style="font-size:11px">${p.types}</span><span class="is-k" style="font-size:10px;color:var(--text3)">Memory types</span></div>
+    <div class="inline-stat" style="flex-direction:column;border:none;gap:2px;align-items:flex-end"><button class="btn-xs blue">Edit pricing</button></div>
+  </div>
+</div>`).join('');
+
+// ── Promos ──
+const promos=[{code:'LAUNCH20',disc:'20% off',used:47,limit:100,rev:'$960',exp:'Jun 1, 2026'},{code:'BETA50',disc:'50% off',used:12,limit:20,rev:'$588',exp:'May 31, 2026'},{code:'FRIEND30',disc:'30% off',used:3,limit:50,rev:'$102',exp:'Dec 31, 2026'}];
+document.getElementById('promos-table').innerHTML=promos.map(p=>`
+<div class="tbl-row" style="grid-template-columns:120px 90px 80px 90px 80px 90px 100px">
+  <div class="td mono">${p.code}</div>
+  <div class="td">${p.disc}</div>
+  <div class="td">${p.used}</div>
+  <div class="td">${p.limit}</div>
+  <div class="td" style="color:#16a34a;font-weight:500">${p.rev}</div>
+  <div class="td" style="color:var(--text3)">${p.exp}</div>
+  <div class="td" style="gap:4px"><button class="btn-xs">Edit</button><button class="btn-xs danger">Revoke</button></div>
+</div>`).join('');
+
+// ── Feature flags ──
+const memFlags=[{name:'RAG memory',desc:'Allow new RAG instances. Existing ones unaffected.',on:true},{name:'Wiki memory',desc:'Allow new Wiki instances.',on:true},{name:'Episodic memory',desc:'Allow new Episodic instances.',on:true},{name:'Working memory',desc:'Allow new Working instances.',on:true},{name:'Graph memory',desc:'Allow new Graph instances.',on:true},{name:'Reflective memory',desc:'Allow new Reflective instances.',on:false}];
+document.getElementById('flags-memory').innerHTML=memFlags.map(f=>`<div class="flag-row"><div><div class="flag-name">${f.name}</div><div class="flag-desc">${f.desc}</div></div><div class="tgl ${f.on?'on':'off'}" onclick="toggleTgl(this)"></div></div>`).join('');
+const platFlags=[{name:'Self-editing mode',desc:'Allow agents to use self-editing tool calls.',on:true},{name:'MCP Server',desc:'Enable MCP server endpoint at /mcp.',on:true},{name:'Webhooks',desc:'Allow users to create webhook endpoints.',on:true},{name:'Welcome screen',desc:'Show onboarding demo to new users.',on:true},{name:'Graph playground',desc:'D3 graph visualisation in instance detail.',on:false}];
+document.getElementById('flags-platform').innerHTML=platFlags.map(f=>`<div class="flag-row"><div><div class="flag-name">${f.name}</div><div class="flag-desc">${f.desc}</div></div><div class="tgl ${f.on?'on':'off'}" onclick="toggleTgl(this)"></div></div>`).join('');
+
+// ── Health ──
+const services=[{name:'PostgreSQL',status:'ok',lat:'4ms'},{name:'pgvector',status:'ok',lat:'—'},{name:'Apache AGE',status:'ok',lat:'—'},{name:'MinIO',status:'ok',lat:'12ms'},{name:'OpenRouter',status:'ok',lat:'1,240ms'},{name:'Docling',status:'ok',lat:'340ms'},{name:'Redis',status:'warn',lat:'180ms'},{name:'Nginx',status:'ok',lat:'<1ms'}];
+document.getElementById('health-grid').innerHTML=services.map(s=>`<div class="hc"><div class="hc-name">${s.name}</div><div class="hc-status"><div class="status-dot ${s.status==='ok'?'dot-ok':'dot-warn'}"></div>${s.status==='ok'?'Healthy':'Degraded'}</div><div class="hc-latency">latency: ${s.lat}</div></div>`).join('');
+
+// ── Cost by model ──
+const costModels=[['gemini-2.5-flash','#3b6d11',1724],['text-emb-3-large','#185fa5',1274],['claude-sonnet-4','#534ab7',822],['whisper-1','#854f0b',205],['gemini-vision','#993c1d',82]];
+const maxCost=Math.max(...costModels.map(d=>d[2]));
+document.getElementById('cost-by-model').innerHTML=costModels.map(([m,col,cost])=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><span style="font-size:11px;flex:1;font-family:var(--mono)">${m}</span><div style="width:80px;height:3px;background:var(--bg2);border-radius:2px;overflow:hidden"><div style="height:100%;background:${col};border-radius:2px;width:${Math.round(cost/maxCost*100)}%"></div></div><span style="font-size:11px;font-weight:500;min-width:40px;text-align:right">$${cost}</span></div>`).join('');
+
+// ── Cost by op ──
+const costOps=[['extraction','#534ab7',38],['embedding','#185fa5',30],['synthesis','#3b6d11',20],['transcription','#854f0b',8],['vision_ocr','#993c1d',4]];
+document.getElementById('cost-by-op').innerHTML=costOps.map(([op,col,pct])=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><span style="font-size:11px;flex:1">${op}</span><div style="width:80px;height:3px;background:var(--bg2);border-radius:2px;overflow:hidden"><div style="height:100%;background:${col};border-radius:2px;width:${pct}%"></div></div><span style="font-size:11px;font-weight:500;min-width:28px;text-align:right">${pct}%</span></div>`).join('');
+
+// ── Token breakdown ──
+document.getElementById('token-breakdown').innerHTML=[['Wiki extraction (Gemini Flash)','#534ab7',2840000],['Embeddings (text-emb-3-large)','#185fa5',2100000],['Agent synthesis (Claude Sonnet)','#3b6d11',1400000],['Audio transcription (Whisper)','#854f0b',350000],['Vision OCR (Gemini Vision)','#993c1d',180000]].map(([op,col,tok])=>`<div class="inline-stat"><span class="is-k">${op}</span><span class="is-v" style="font-family:var(--mono);font-size:11px">${(tok/1000000).toFixed(2)}M</span></div>`).join('');
+
+// ── Analytics type popularity ──
+const typeP=[['RAG','#185fa5',1240,25],['Wiki','#534ab7',980,20],['Episodic','#3b6d11',810,17],['Working','#854f0b',740,15],['Graph','#993c1d',620,13],['Reflective','#993556',501,10]];
+document.getElementById('type-popularity').innerHTML=typeP.map(([t,col,n,pct])=>`<div style="display:flex;align-items:center;gap:8px;margin-bottom:7px"><div style="width:7px;height:7px;border-radius:50%;background:${col};flex-shrink:0"></div><span style="font-size:11px;flex:1">${t}</span><div style="width:80px;height:4px;background:var(--bg2);border-radius:2px;overflow:hidden"><div style="height:100%;background:${col};border-radius:2px;width:${pct*4}%"></div></div><span style="font-size:11px;color:var(--text3)">${n.toLocaleString()}</span></div>`).join('');
+
+// ── DAU chart ──
+const dauData=[340,420,398,510,487,290,195];
+const dauMax=Math.max(...dauData);
+const dauEl=document.getElementById('dau-chart');
+dauData.forEach(v=>{const b=document.createElement('div');b.className='chart-bar';b.style.cssText=`height:${Math.round(v/dauMax*70)}px;background:var(--ab-mid);border-radius:2px 2px 0 0;opacity:${0.4+v/dauMax*.6}`;dauEl.appendChild(b);});
+
+// ── Alerts list ──
+const alertsData=[{sev:'err',title:'Token exhaustion',meta:'user_abc@gmail.com · 0 tokens · expires in 3 days',time:'2m ago'},{sev:'warn',title:'Worker backlog',meta:'ingest_worker · 847 jobs queued · avg wait 4.2 min',time:'15m ago'},{sev:'warn',title:'Unusual token spike',meta:'user_xyz@company.com · 2.4M tokens in 1h · normal 50K/day',time:'1h ago'}];
+document.getElementById('alerts-list').innerHTML=alertsData.map(a=>`<div class="alert-item" style="padding:9px 16px"><div class="al-dot" style="background:${a.sev==='err'?'#dc2626':'#d97706'}"></div><div style="flex:1"><div class="al-title">${a.title}</div><div class="al-meta">${a.meta}</div></div><button class="btn-xs" style="margin-left:8px;flex-shrink:0">Dismiss</button><span class="al-time" style="margin-left:8px">${a.time}</span></div>`).join('');
+
+// ── Instances table ──
+const typeColors={RAG:'#185fa5',Wiki:'#534ab7',Episodic:'#3b6d11',Working:'#854f0b',Graph:'#993c1d',Reflective:'#993556'};
+const typeBgs={RAG:'#e6f1fb',Wiki:'#eeedfe',Episodic:'#eaf3de',Working:'#faeeda',Graph:'#faece7',Reflective:'#fbeaf0'};
+const instData=[{name:'Product KB',type:'Wiki',user:'sarah.k@startup.io',plan:'pro',q:89,status:'active'},{name:'FAQ Base',type:'RAG',user:'dev@techcorp.com',plan:'biz',q:312,status:'active'},{name:'Entity Graph',type:'Graph',user:'dev@techcorp.com',plan:'biz',q:41,status:'paused'},{name:'Sessions',type:'Working',user:'alice@agency.io',plan:'pro',q:0,status:'active'},{name:'User Patterns',type:'Reflective',user:'john@gmail.com',plan:'free',q:7,status:'active'}];
+document.getElementById('instances-table').innerHTML=instData.map(i=>`<div class="tbl-row" style="grid-template-columns:1fr 80px 90px 80px 90px 80px 90px"><div class="td" style="font-weight:500">${i.name}</div><div class="td"><span style="font-size:10px;font-weight:500;padding:1px 6px;border-radius:3px;background:${typeBgs[i.type]};color:${typeColors[i.type]}">${i.type}</span></div><div class="td" style="font-size:11px;color:var(--text3)">${i.user}</div><div class="td"><span class="plan-badge pb-${i.plan}">${i.plan}</span></div><div class="td">${i.q}/day</div><div class="td"><div class="status-dot ${i.status==='active'?'dot-ok':'dot-off'}"></div>${i.status}</div><div class="td" style="gap:4px"><button class="btn-xs" onclick="alert('View instance')">View</button><button class="btn-xs danger" onclick="alert('Force pause')">Pause</button></div></div>`).join('');
+
+// ── Payments ──
+document.getElementById('payments-table').innerHTML=[{date:'May 1',desc:'Pro plan × 184',amt:'$9,016',st:'ok'},{date:'Apr 28',desc:'Token packages × 31',amt:'$844',st:'ok'},{date:'Apr 15',desc:'Business plan × 20',amt:'$2,980',st:'ok'},{date:'Apr 1',desc:'Pro plan × 178',amt:'$8,722',st:'ok'},{date:'Mar 18',desc:'Refund: user_xyz',amt:'-$49',st:'ref'}].map(p=>`<div class="inline-stat" style="padding:7px 16px"><span class="is-k">${p.date} · ${p.desc}</span><span class="is-v" style="color:${p.st==='ref'?'#dc2626':'inherit'};font-family:var(--mono);font-size:11px">${p.amt}</span></div>`).join('');
+
+// ── Impersonate ──
+function startImpersonate(){
+  const email=document.getElementById('imp-email').value.trim();
+  const reason=document.getElementById('imp-reason').value.trim();
+  if(!email||!reason){alert('Email and reason are required');return;}
+  document.getElementById('imp-name').textContent=email;
+  document.getElementById('imp-banner').style.display='flex';
+  switchPanel('dashboard');
+  alert('Impersonating '+email+'\n\nIn production this opens the user\'s dashboard in the current tab with full access.');
+}
+function endImpersonate(){
+  document.getElementById('imp-banner').style.display='none';
+  alert('Impersonation session ended. Returned to admin view.');
+}
+</script>
+</body>
+</html>
