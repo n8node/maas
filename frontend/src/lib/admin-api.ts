@@ -1,0 +1,425 @@
+import type { PaymentDTO, UsageBreakdownRowDTO } from "./api";
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
+
+async function parseJson(res: Response): Promise<unknown> {
+  try {
+    return await res.json();
+  } catch {
+    return {};
+  }
+}
+
+type ApiErr = { error?: { message?: string } };
+
+function authHdr(token: string) {
+  return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+}
+
+export type AdminOverviewDTO = {
+  users_total: number;
+  paying_subscribers: number;
+  mrr_rub: number;
+  instances_total: number;
+  agents_total: number;
+  usage_tokens_30d: number;
+  usage_events_30d: number;
+  usage_by_memory_type: Record<string, number>;
+};
+
+export async function adminOverview(token: string): Promise<AdminOverviewDTO> {
+  const res = await fetch(`${API_BASE}/admin/overview`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminOverviewDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "overview failed");
+  return data.data as AdminOverviewDTO;
+}
+
+export type AdminUserRowDTO = {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  created_at: string;
+  plan_slug?: string;
+  plan_name?: string;
+  instance_count: number;
+  agent_count: number;
+};
+
+export type AdminUserDetailDTO = {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  created_at: string;
+  billing?: {
+    tokens_remaining: number;
+    plan?: unknown;
+    buckets?: unknown;
+  };
+  payments: PaymentDTO[];
+  usage_breakdown: UsageBreakdownRowDTO[];
+};
+
+export async function adminUserGet(token: string, id: string): Promise<AdminUserDetailDTO> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: AdminUserDetailDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "user get failed");
+  return data.data as AdminUserDetailDTO;
+}
+
+export async function adminUsersList(
+  token: string,
+  params: { q?: string; plan?: string; status?: string; limit?: number; offset?: number },
+): Promise<AdminUserRowDTO[]> {
+  const u = new URLSearchParams();
+  if (params.q) u.set("q", params.q);
+  if (params.plan) u.set("plan", params.plan);
+  if (params.status) u.set("status", params.status);
+  if (params.limit != null) u.set("limit", String(params.limit));
+  if (params.offset != null) u.set("offset", String(params.offset));
+  const res = await fetch(`${API_BASE}/admin/users?${u}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminUserRowDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "users list failed");
+  return data.data ?? [];
+}
+
+export async function adminUserPatchStatus(token: string, id: string, status: "active" | "blocked"): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "patch failed");
+  }
+}
+
+export async function adminUserSetPlan(token: string, id: string, planSlug: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}/plan`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify({ plan_slug: planSlug }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "plan change failed");
+  }
+}
+
+export async function adminUserGrantTokens(token: string, id: string, tokens: number, reason: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}/grant-tokens`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify({ tokens, reason }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "grant failed");
+  }
+}
+
+export async function adminUserSetPassword(token: string, id: string, password: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}/password`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify({ password }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "password reset failed");
+  }
+}
+
+export async function adminUserDelete(token: string, id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "delete failed");
+  }
+}
+
+export type ImpersonateDTO = { access_token: string; expires_in: number; user_email: string };
+
+export async function adminImpersonate(token: string, id: string): Promise<ImpersonateDTO> {
+  const res = await fetch(`${API_BASE}/admin/users/${encodeURIComponent(id)}/impersonate`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: ImpersonateDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "impersonate failed");
+  const d = data.data;
+  if (!d?.access_token) throw new Error("invalid impersonate response");
+  return d;
+}
+
+export type AdminInstanceRowDTO = {
+  id: string;
+  name: string;
+  memory_type: string;
+  status: string;
+  user_id: string;
+  user_email: string;
+  created_at: string;
+};
+
+export async function adminInstancesList(
+  token: string,
+  params: { q?: string; memory_type?: string; status?: string; limit?: number; offset?: number },
+): Promise<AdminInstanceRowDTO[]> {
+  const u = new URLSearchParams();
+  if (params.q) u.set("q", params.q);
+  if (params.memory_type) u.set("memory_type", params.memory_type);
+  if (params.status) u.set("status", params.status);
+  if (params.limit != null) u.set("limit", String(params.limit));
+  if (params.offset != null) u.set("offset", String(params.offset));
+  const res = await fetch(`${API_BASE}/admin/instances?${u}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminInstanceRowDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "instances failed");
+  return data.data ?? [];
+}
+
+export async function adminInstancePatchStatus(token: string, id: string, status: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/instances/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "instance patch failed");
+  }
+}
+
+export type AdminAgentRowDTO = {
+  id: string;
+  name: string;
+  status: string;
+  user_id: string;
+  user_email: string;
+  created_at: string;
+  layer_count: number;
+};
+
+export async function adminAgentsList(
+  token: string,
+  params: { q?: string; limit?: number; offset?: number },
+): Promise<AdminAgentRowDTO[]> {
+  const u = new URLSearchParams();
+  if (params.q) u.set("q", params.q);
+  if (params.limit != null) u.set("limit", String(params.limit));
+  if (params.offset != null) u.set("offset", String(params.offset));
+  const res = await fetch(`${API_BASE}/admin/agents?${u}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminAgentRowDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "agents failed");
+  return data.data ?? [];
+}
+
+export type AdminFunnelDTO = {
+  registered_users: number;
+  users_with_instance: number;
+  users_with_usage: number;
+};
+
+export async function adminAnalyticsFunnel(token: string): Promise<AdminFunnelDTO> {
+  const res = await fetch(`${API_BASE}/admin/analytics/funnel`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminFunnelDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "funnel failed");
+  return data.data as AdminFunnelDTO;
+}
+
+export type AdminAlertDTO = {
+  type: string;
+  severity?: string;
+  message?: string;
+  user_id?: string;
+  user_email?: string;
+  period_end?: string;
+};
+
+export async function adminAlerts(token: string): Promise<AdminAlertDTO[]> {
+  const res = await fetch(`${API_BASE}/admin/alerts`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminAlertDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "alerts failed");
+  return data.data ?? [];
+}
+
+export type AdminPlatformDTO = {
+  registration_blocklist: unknown;
+  feature_flags: unknown;
+  maintenance_message: string;
+};
+
+export async function adminPlatformGet(token: string): Promise<AdminPlatformDTO> {
+  const res = await fetch(`${API_BASE}/admin/platform/settings`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminPlatformDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "platform get failed");
+  return data.data as AdminPlatformDTO;
+}
+
+export async function adminPlatformPatch(
+  token: string,
+  body: { registration_blocklist?: unknown; feature_flags?: unknown; maintenance_message?: string },
+): Promise<AdminPlatformDTO> {
+  const payload: Record<string, unknown> = {};
+  if (body.registration_blocklist !== undefined) payload.registration_blocklist = body.registration_blocklist;
+  if (body.feature_flags !== undefined) payload.feature_flags = body.feature_flags;
+  if (body.maintenance_message !== undefined) payload.maintenance_message = body.maintenance_message;
+  const res = await fetch(`${API_BASE}/admin/platform/settings`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify(payload),
+  });
+  const data = (await parseJson(res)) as { data?: AdminPlatformDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "platform patch failed");
+  return data.data as AdminPlatformDTO;
+}
+
+export type AdminPromoDTO = {
+  id: string;
+  code: string;
+  discount_type: string;
+  discount_value: number;
+  max_uses?: number;
+  current_uses: number;
+  applies_to: string;
+  is_active: boolean;
+  valid_from: string;
+  valid_until?: string;
+};
+
+export async function adminPromocodesList(token: string): Promise<AdminPromoDTO[]> {
+  const res = await fetch(`${API_BASE}/admin/promocodes`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminPromoDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "promos failed");
+  return data.data ?? [];
+}
+
+export async function adminPromocodeCreate(
+  token: string,
+  body: {
+    code: string;
+    discount_type: string;
+    discount_value: number;
+    max_uses?: number | null;
+    valid_until?: string | null;
+    applies_to?: string;
+  },
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/admin/promocodes`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { id?: string } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "promo create failed");
+  return String(data.data?.id ?? "");
+}
+
+export async function adminPromocodeSetActive(token: string, id: string, isActive: boolean): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/promocodes/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify({ is_active: isActive }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "promo patch failed");
+  }
+}
+
+export async function adminListPayments(token: string, limit = 100): Promise<
+  (PaymentDTO & { user_id: string })[]
+> {
+  const res = await fetch(`${API_BASE}/admin/payments?limit=${limit}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: { payments?: (PaymentDTO & { user_id: string })[] } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "payments failed");
+  return data.data?.payments ?? [];
+}
+
+export type SelfEditLogRow = {
+  id: string;
+  instance_id: string;
+  actor: string;
+  action: string;
+  target_kind: string;
+  rationale: string;
+  created_at: string;
+};
+
+export async function adminSelfEditLog(token: string, limit = 100): Promise<SelfEditLogRow[]> {
+  const res = await fetch(`${API_BASE}/admin/self-edit-log?limit=${limit}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: SelfEditLogRow[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "log failed");
+  return data.data ?? [];
+}
+
+export async function adminWorkersStatus(token: string): Promise<unknown> {
+  const res = await fetch(`${API_BASE}/admin/workers/status`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: unknown } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "workers failed");
+  return data.data;
+}
+
+export async function fetchPublicHealth(): Promise<{ status?: string; postgres?: string; version?: string }> {
+  const res = await fetch("/health");
+  const data = (await parseJson(res)) as Record<string, unknown>;
+  return {
+    status: typeof data.status === "string" ? data.status : undefined,
+    postgres: typeof data.postgres === "string" ? data.postgres : undefined,
+    version: typeof data.version === "string" ? data.version : undefined,
+  };
+}
+
+export type AdminAuditRowDTO = {
+  id: number;
+  action: string;
+  created_at: string;
+  admin_user_id?: string;
+  target_user_id?: string;
+  details?: unknown;
+};
+
+export async function adminAuditList(token: string, limit = 200): Promise<AdminAuditRowDTO[]> {
+  const u = new URLSearchParams();
+  if (limit) u.set("limit", String(limit));
+  const res = await fetch(`${API_BASE}/admin/audit-log?${u}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminAuditRowDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "audit failed");
+  return data.data ?? [];
+}
+
+export async function adminDownloadUsageCsv(token: string): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/admin/usage/export.csv`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "export failed");
+  }
+  return res.blob();
+}
+
+export async function adminRecordManualPayment(
+  token: string,
+  body: {
+    user_id: string;
+    amount_kopecks: number;
+    notes: string;
+    package_id?: string | null;
+    plan_id?: string | null;
+  },
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/admin/payments`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { payment_id?: string } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "payment record failed");
+  return String(data.data?.payment_id ?? "");
+}

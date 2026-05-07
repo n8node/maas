@@ -730,6 +730,18 @@ type paymentRow struct {
 	Notes         *string    `json:"notes,omitempty"`
 }
 
+type paymentAdminRow struct {
+	ID            uuid.UUID  `json:"id"`
+	UserID        uuid.UUID  `json:"user_id"`
+	Type          string     `json:"type"`
+	AmountKopecks int        `json:"amount_kopecks"`
+	Currency      string     `json:"currency"`
+	Status        string     `json:"status"`
+	CreatedAt     time.Time  `json:"created_at"`
+	CompletedAt   *time.Time `json:"completed_at,omitempty"`
+	Notes         *string    `json:"notes,omitempty"`
+}
+
 func (s *Service) ListPaymentsAdmin(ctx context.Context, limit int) ([]paymentAdminRow, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
@@ -752,16 +764,85 @@ func (s *Service) ListPaymentsAdmin(ctx context.Context, limit int) ([]paymentAd
 	return out, rows.Err()
 }
 
-type paymentAdminRow struct {
-	ID            uuid.UUID  `json:"id"`
-	UserID        uuid.UUID  `json:"user_id"`
-	Type          string     `json:"type"`
-	AmountKopecks int        `json:"amount_kopecks"`
-	Currency      string     `json:"currency"`
-	Status        string     `json:"status"`
-	CreatedAt     time.Time  `json:"created_at"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"`
-	Notes         *string    `json:"notes,omitempty"`
+// AdminGrantTokens adds a purchase bucket funded by a completed manual payment (no package catalog row).
+func (s *Service) AdminGrantTokens(ctx context.Context, userID uuid.UUID, tokens int64, notes string) (uuid.UUID, error) {
+	if tokens <= 0 {
+		return uuid.Nil, fmt.Errorf("tokens must be positive")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer tx.Rollback(ctx)
+	var payID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		INSERT INTO payments (user_id, type, amount_kopecks, status, notes, completed_at)
+		VALUES ($1, 'manual', 0, 'completed', $2, now())
+		RETURNING id`,
+		userID, nullIfEmpty(notes),
+	).Scan(&payID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO token_balances (user_id, bucket_type, subscription_id, payment_id, tokens_total, tokens_used, expires_at)
+		VALUES ($1, 'purchase', NULL, $2, $3, 0, NULL)`,
+		userID, payID, tokens,
+	)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return payID, tx.Commit(ctx)
+}
+
+// UsageTotalsSince returns aggregate token usage for admin dashboards.
+func (s *Service) UsageTotalsSince(ctx context.Context, since time.Time) (totalTokens int64, eventCount int64, err error) {
+	err = s.pool.QueryRow(ctx, `
+		       SELECT COALESCE(SUM(tokens), 0)::bigint, COUNT(*)::bigint
+		       FROM usage_events WHERE created_at >= $1`, since.UTC()).Scan(&totalTokens, &eventCount)
+	return totalTokens, eventCount, err
+}
+
+// UsageByMemoryTypeSince aggregates billed tokens by memory_type.
+func (s *Service) UsageByMemoryTypeSince(ctx context.Context, since time.Time) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT COALESCE(NULLIF(trim(memory_type), ''), '_unknown'), SUM(tokens)::bigint
+		FROM usage_events WHERE created_at >= $1
+		GROUP BY 1`, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]int64)
+	for rows.Next() {
+		var k string
+		var v int64
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+// AdminMRRRub monthly recurring revenue estimate: sum of active subscribers' monthly plan prices (RUB).
+func (s *Service) AdminMRRRub(ctx context.Context) (int64, error) {
+	var mrr int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(p.price_monthly_rub), 0)::bigint
+		FROM subscriptions s
+		JOIN plans p ON p.id = s.plan_id
+		WHERE s.status = 'active'`).Scan(&mrr)
+	return mrr, err
+}
+
+func (s *Service) AdminCountPayingSubs(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*)::bigint FROM subscriptions s
+		JOIN plans p ON p.id = s.plan_id
+		WHERE s.status = 'active' AND p.price_monthly_rub > 0`).Scan(&n)
+	return n, err
 }
 
 // PlanToJSON maps plan to API shape

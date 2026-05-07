@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
+import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
 import { billingMeRequest, listAgents, listInstances, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
@@ -53,6 +54,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         onLogout={onLogout}
       />
       <div className="flex min-h-screen flex-col">
+        <ImpersonationBar />
         {!omitHeader ? (
           <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
             <div className="text-[15px] font-medium text-ink">{title}</div>

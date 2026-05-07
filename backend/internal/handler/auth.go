@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -20,15 +21,17 @@ type Auth struct {
 	cfg       *config.Config
 	users     *repository.UserRepo
 	billing   *billing.Service
+	platform  *repository.PlatformSettingsRepo
 	jwtTTL    time.Duration
 	jwtSecret []byte
 }
 
-func NewAuth(cfg *config.Config, users *repository.UserRepo, billing *billing.Service) *Auth {
+func NewAuth(cfg *config.Config, users *repository.UserRepo, billing *billing.Service, platform *repository.PlatformSettingsRepo) *Auth {
 	return &Auth{
 		cfg:       cfg,
 		users:     users,
 		billing:   billing,
+		platform:  platform,
 		jwtTTL:    7 * 24 * time.Hour,
 		jwtSecret: []byte(cfg.JWTSecret),
 	}
@@ -65,6 +68,10 @@ func (h *Auth) Register(w http.ResponseWriter, r *http.Request) {
 	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
 	if err := validateEmail(req.Email); err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if blocked, err := registrationBlocked(r.Context(), h.platform, req.Email); err == nil && blocked {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "registration not allowed for this email or domain")
 		return
 	}
 	if len(req.Password) < 8 {
@@ -125,6 +132,10 @@ func (h *Auth) Login(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "INVALID_CREDENTIALS", "invalid email or password")
 		return
 	}
+	if u.Status == "blocked" {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "account is blocked")
+		return
+	}
 	token, err := auth.SignJWT(h.jwtSecret, u.ID, u.Email, u.Role, h.jwtTTL)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not issue token")
@@ -172,3 +183,42 @@ func validateEmail(s string) error {
 type validationErr string
 
 func (e validationErr) Error() string { return string(e) }
+
+func registrationBlocked(ctx context.Context, pl *repository.PlatformSettingsRepo, email string) (bool, error) {
+	if pl == nil {
+		return false, nil
+	}
+	raw, ok, err := pl.Get(ctx, "registration_blocklist")
+	if err != nil || !ok || strings.TrimSpace(raw) == "" {
+		return false, err
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return false, err
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	at := strings.LastIndex(email, "@")
+	domain := ""
+	if at > 0 {
+		domain = email[at+1:]
+	}
+	for _, entry := range list {
+		e := strings.ToLower(strings.TrimSpace(entry))
+		if e == "" {
+			continue
+		}
+		if e == email {
+			return true, nil
+		}
+		if strings.HasPrefix(e, "@") && domain == strings.TrimPrefix(e, "@") {
+			return true, nil
+		}
+		if strings.HasPrefix(e, "*.") && domain != "" && (domain == strings.TrimPrefix(e, "*.") || strings.HasSuffix(domain, "."+strings.TrimPrefix(e, "*."))) {
+			return true, nil
+		}
+		if domain == e {
+			return true, nil
+		}
+	}
+	return false, nil
+}

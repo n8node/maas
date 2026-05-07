@@ -11,9 +11,10 @@ type ctxKey int
 const principalKey ctxKey = 1
 
 type Principal struct {
-	UserID uuid.UUID
-	Email  string
-	Role   string
+	UserID             uuid.UUID
+	Email              string
+	Role               string
+	ImpersonatorUserID *uuid.UUID // set when JWT was issued via admin impersonation
 }
 
 func WithPrincipal(ctx context.Context, p *Principal) context.Context {

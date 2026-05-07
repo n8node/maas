@@ -12,8 +12,9 @@ import (
 const issuer = "mnemoniqa"
 
 type Claims struct {
-	Email string `json:"email"`
-	Role  string `json:"role"`
+	Email          string `json:"email"`
+	Role           string `json:"role"`
+	Impersonator   string `json:"imp,omitempty"` // admin user id who started impersonation
 	jwt.RegisteredClaims
 }
 
@@ -34,6 +35,31 @@ func SignJWT(secret []byte, userID uuid.UUID, email, role string, ttl time.Durat
 	}
 	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return t.SignedString(secret)
+}
+
+// SignImpersonationJWT issues a token for the target user; impersonator admin id is stored in the imp claim when non-nil.
+func SignImpersonationJWT(secret []byte, userID uuid.UUID, email, role string, impersonatorAdminID *uuid.UUID, ttl time.Duration) (string, error) {
+	if len(secret) < 16 {
+		return "", errors.New("jwt secret too short")
+	}
+	now := time.Now()
+	imp := ""
+	if impersonatorAdminID != nil {
+		imp = impersonatorAdminID.String()
+	}
+	claims := Claims{
+		Email:        email,
+		Role:         role,
+		Impersonator: imp,
+		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    issuer,
+			Subject:   userID.String(),
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
+		},
+	}
+	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	return tok.SignedString(secret)
 }
 
 func ParseJWT(secret []byte, tokenString string) (*Claims, error) {

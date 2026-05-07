@@ -10,6 +10,7 @@ type User struct {
 	ID           uuid.UUID
 	Email        string
 	Role         string
+	Status       string
 	PasswordHash string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time

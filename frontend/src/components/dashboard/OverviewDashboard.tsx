@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
+import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
 import { billingMeRequest, listAgents, listInstances, type BillingMeData, type MeUser } from "@/lib/api";
 import { formatRub, formatStorageGb, formatTokens } from "@/lib/format";
 import { getToken } from "@/lib/token";
@@ -99,6 +100,7 @@ export function OverviewDashboard({ user, onLogout }: Props) {
       />
 
       <div className="flex min-h-screen flex-col">
+        <ImpersonationBar />
         <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
           <span className="text-[15px] font-medium text-ink">Overview</span>
           <div className="flex items-center gap-2">

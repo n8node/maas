@@ -54,7 +54,7 @@ func main() {
 
 	h := server.New(server.Options{
 		Logger:        logger,
-		HealthHandler: handler.NewHealth(cfg.Version),
+		HealthHandler: handler.NewHealth(cfg.Version, pool),
 		CORSOrigins:   []string{"*"},
 		Config:        cfg,
 		Pool:          pool,

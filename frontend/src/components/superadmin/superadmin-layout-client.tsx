@@ -10,8 +10,7 @@ import { superadminTitle } from "@/components/superadmin/superadmin-breadcrumbs"
 import { clearToken, getToken } from "@/lib/token";
 import { meRequest, type MeUser } from "@/lib/api";
 import { clsx } from "clsx";
-
-const IMPERSONATE_KEY = "mnq_impersonate_email";
+import { endImpersonationSession, getImpersonateEmail } from "@/lib/impersonation";
 
 function initials(email: string): string {
   const local = email.split("@")[0] ?? "";
@@ -29,11 +28,7 @@ export function SuperadminLayoutClient({ children }: { children: React.ReactNode
   const [impersonateEmail, setImpersonateEmail] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      setImpersonateEmail(sessionStorage.getItem(IMPERSONATE_KEY));
-    } catch {
-      setImpersonateEmail(null);
-    }
+    setImpersonateEmail(getImpersonateEmail());
   }, []);
 
   useEffect(() => {
@@ -58,12 +53,20 @@ export function SuperadminLayoutClient({ children }: { children: React.ReactNode
   }, [loading, user, router]);
 
   const endImpersonate = useCallback(() => {
-    try {
-      sessionStorage.removeItem(IMPERSONATE_KEY);
-    } catch {
-      /* ignore */
+    if (!endImpersonationSession()) {
+      setImpersonateEmail(null);
+      return;
     }
     setImpersonateEmail(null);
+    const t = getToken();
+    if (t) {
+      meRequest(t)
+        .then(setUser)
+        .catch(() => {
+          clearToken();
+          setUser(null);
+        });
+    }
   }, []);
 
   if (loading) {

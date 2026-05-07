@@ -76,7 +76,16 @@ func tryBearer(r *http.Request, secret []byte, users *repository.UserRepo) (*aut
 	if err != nil {
 		return nil, false
 	}
-	return &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role}, true
+	if u.Status == "blocked" {
+		return nil, false
+	}
+	pr := &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role}
+	if claims.Impersonator != "" {
+		if impID, err := uuid.Parse(claims.Impersonator); err == nil {
+			pr.ImpersonatorUserID = &impID
+		}
+	}
+	return pr, true
 }
 
 func tryAPIKey(r *http.Request, d AuthDeps) (*auth.Principal, bool) {
@@ -96,6 +105,9 @@ func tryAPIKey(r *http.Request, d AuthDeps) (*auth.Principal, bool) {
 	_ = d.Keys.Touch(r.Context(), row.ID)
 	u, err := d.Users.GetByID(r.Context(), row.UserID)
 	if err != nil {
+		return nil, false
+	}
+	if u.Status == "blocked" {
 		return nil, false
 	}
 	return &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role}, true
