@@ -40,7 +40,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   useEffect(() => {
     if (!token) return;
     storedFilesOverviewRequest(token)
-      .then((o) => setStoredFilesCount(o.total_files))
+      .then((o) => setStoredFilesCount(typeof o.total_files === "number" ? o.total_files : null))
       .catch(() => setStoredFilesCount(null));
   }, [token, pathname]);
 

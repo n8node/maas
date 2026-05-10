@@ -1704,11 +1704,15 @@ export async function storedFilesOverviewRequest(token: string): Promise<StoredF
   const res = await fetch(`${API_BASE}/files/overview`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = (await parseJson(res)) as { data: StoredFilesOverviewDTO } & Partial<ApiErrBody>;
+  const data = (await parseJson(res)) as { data?: StoredFilesOverviewDTO } & Partial<ApiErrBody>;
   if (!res.ok) {
     throw new Error(data.error?.message ?? "Could not load files overview");
   }
-  return data.data;
+  const payload = data.data;
+  if (!payload || typeof payload !== "object") {
+    throw new Error("Invalid files overview response");
+  }
+  return payload;
 }
 
 export type StoredFilesListMeta = { total: number; page: number; per_page: number };
@@ -1744,7 +1748,14 @@ export async function listStoredFilesRequest(
   if (!data.data?.files || !data.data.meta) {
     throw new Error("Invalid files response");
   }
-  return data.data;
+  const meta = data.data.meta;
+  const total = typeof meta.total === "number" ? meta.total : Number(meta.total) || 0;
+  const page = typeof meta.page === "number" ? meta.page : Number(meta.page) || 1;
+  const per_page = typeof meta.per_page === "number" ? meta.per_page : Number(meta.per_page) || 20;
+  return {
+    files: data.data.files,
+    meta: { total, page, per_page },
+  };
 }
 
 export async function deleteStoredFileRequest(token: string, fileId: string): Promise<void> {

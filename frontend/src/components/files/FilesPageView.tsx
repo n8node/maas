@@ -54,41 +54,52 @@ function badgeClass(memoryType: string): string {
   }
 }
 
-function instanceLabel(name: string, memoryType: string): string {
-  const t = memoryType.charAt(0).toUpperCase() + memoryType.slice(1);
-  return `${t} — ${name}`;
+function instanceLabel(name: string, memoryType: string | null | undefined): string {
+  const nm = name ?? "—";
+  const mt = (memoryType ?? "").trim();
+  const t = mt ? mt.charAt(0).toUpperCase() + mt.slice(1) : "Instance";
+  return `${t} — ${nm}`;
 }
 
 function fileIcon(f: StoredFileDTO): string {
-  const fmt = f.format.toLowerCase();
+  const fmt = (f.format ?? "").toLowerCase();
   if (fmt.includes("pdf")) return "📄";
   if (["docx", "doc", "rtf", "odt"].some((x) => fmt.includes(x))) return "📘";
   if (["xlsx", "xls", "csv"].some((x) => fmt.includes(x))) return "📊";
   if (["pptx", "ppt"].some((x) => fmt.includes(x))) return "📊";
-  if (f.mime_type.startsWith("audio/")) return "🎵";
-  if (f.mime_type.startsWith("video/")) return "🎬";
-  if (f.mime_type.startsWith("image/")) return "🖼️";
+  const mime = f.mime_type ?? "";
+  if (mime.startsWith("audio/")) return "🎵";
+  if (mime.startsWith("video/")) return "🎬";
+  if (mime.startsWith("image/")) return "🖼️";
   if (fmt === "md" || fmt.includes("markdown")) return "📝";
   return "📄";
 }
 
 function iconBoxClass(f: StoredFileDTO): string {
-  const m = f.mime_type.toLowerCase();
-  if (m.includes("pdf") || f.filename.toLowerCase().endsWith(".pdf")) return "fi-pdf";
+  const m = (f.mime_type ?? "").toLowerCase();
+  const fn = (f.filename ?? "").toLowerCase();
+  if (m.includes("pdf") || fn.endsWith(".pdf")) return "fi-pdf";
   if (m.startsWith("audio/")) return "fi-audio";
   if (m.startsWith("video/")) return "fi-video";
   if (m.startsWith("image/")) return "fi-img";
-  if (f.filename.toLowerCase().match(/\.(md|txt)$/)) return "fi-text";
-  if (f.filename.toLowerCase().match(/\.(xlsx?|csv)$/)) return "fi-sheet";
-  if (f.filename.toLowerCase().match(/\.pptx?$/)) return "fi-pptx";
-  if (f.filename.toLowerCase().match(/\.(docx?)$/)) return "fi-doc";
+  if (fn.match(/\.(md|txt)$/)) return "fi-text";
+  if (fn.match(/\.(xlsx?|csv)$/)) return "fi-sheet";
+  if (fn.match(/\.pptx?$/)) return "fi-pptx";
+  if (fn.match(/\.(docx?)$/)) return "fi-doc";
   return "fi-doc";
 }
 
-function shortenId(id: string): string {
+function shortenId(id: string | null | undefined): string {
+  if (id == null || id === "") return "—";
   const s = id.replace(/-/g, "");
   if (s.length <= 12) return id.slice(0, 8);
   return `${s.slice(0, 4)}…${s.slice(-4)}`;
+}
+
+function objectKeyTail(key: string | null | undefined): string {
+  if (key == null || key === "") return "—";
+  const parts = key.split("/").filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1]! : key;
 }
 
 function formatUploaded(iso: string): string {
@@ -355,7 +366,8 @@ export function FilesPageView() {
 
   const storageCapPct = planMaxBytes && planMaxBytes > 0 ? pct(totalBytes, planMaxBytes) : null;
 
-  const totalPages = Math.max(1, Math.ceil(listMeta.total / PER_PAGE));
+  const listTotal = Number.isFinite(Number(listMeta.total)) ? Number(listMeta.total) : 0;
+  const totalPages = Math.max(1, Math.ceil(listTotal / PER_PAGE));
 
   return (
     <div className="mnq-files-page font-sans">
@@ -658,7 +670,7 @@ export function FilesPageView() {
                       <div className="file-info">
                         <div className="file-name">{row.filename}</div>
                         <div className="file-src">
-                          {shortenId(row.primary_source_id)} · {row.object_key.split("/").pop() ?? row.object_key}
+                          {shortenId(row.primary_source_id)} · {objectKeyTail(row.object_key)}
                         </div>
                       </div>
                     </div>
@@ -709,8 +721,8 @@ export function FilesPageView() {
           {!listLoading && files.length > 0 ? (
             <div className="pagination">
               <span>
-                Showing {Math.min((page - 1) * PER_PAGE + 1, listMeta.total)}–
-                {Math.min(page * PER_PAGE, listMeta.total)} of {listMeta.total} files
+                Showing {Math.min((page - 1) * PER_PAGE + 1, listTotal)}–
+                {Math.min(page * PER_PAGE, listTotal)} of {listTotal} files
               </span>
               <div className="pg-btns">
                 <button
