@@ -429,12 +429,11 @@ export function FilesPageView() {
   }, []);
 
   const runUploadQueue = useCallback(
-    async (fileList: FileList | null) => {
-      if (!token || !fileList?.length || !uploadInstanceId) {
+    async (files: File[]) => {
+      if (!token || !files.length || !uploadInstanceId) {
         setUploadErr("Choose an instance and files.");
         return;
       }
-      const files = Array.from(fileList);
       const rows: UploadRow[] = files.map((file, i) => {
         const id = newLocalId(file, i);
         const gate = ingestFileClientGate(file.name);
@@ -567,9 +566,9 @@ export function FilesPageView() {
 
   const onUploadInputChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
-      const fl = e.target.files;
+      const picked = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = "";
-      if (fl?.length) void runUploadQueue(fl);
+      if (picked.length) void runUploadQueue(picked);
     },
     [runUploadQueue],
   );
