@@ -65,6 +65,113 @@ const DEFAULT_INSTANCE_MODEL_REFS = {
   embedding_model: "openai/text-embedding-3-small",
 } as const;
 const WIKI_CONCEPTS = ["fact", "entity", "event", "goal", "belief", "tension", "project", "pattern"] as const;
+
+/** Built-in concept types (extraction + UI). Keys must stay in sync with the backend wiki extractor. */
+const WIKI_SYSTEM_TYPE_DETAILS: Record<
+  (typeof WIKI_CONCEPTS)[number],
+  { label: string; hint: string; example: string }
+> = {
+  fact: {
+    label: "Fact",
+    hint: "A checkable statement about how things are or were.",
+    example: "“Billing exports run every night at 02:00 UTC.”",
+  },
+  entity: {
+    label: "Entity",
+    hint: "A named thing: person, organisation, product, team, or place.",
+    example: "“Acme Corp is the parent company.”",
+  },
+  event: {
+    label: "Event",
+    hint: "Something that happened at a time — release, meeting, incident.",
+    example: "“We migrated the cluster on March 4.”",
+  },
+  goal: {
+    label: "Goal",
+    hint: "An intended outcome or measurable target.",
+    example: "“Cut p95 latency below 200ms this quarter.”",
+  },
+  belief: {
+    label: "Belief",
+    hint: "A held assumption, principle, or working hypothesis (may change).",
+    example: "“We assume enterprise buyers care most about audit logs.”",
+  },
+  tension: {
+    label: "Tension",
+    hint: "A conflict, risk, open disagreement, or unresolved trade-off.",
+    example: "“Speed vs. correctness splits the team on rollouts.”",
+  },
+  project: {
+    label: "Project",
+    hint: "Ongoing initiative or body of work with a scope and outcome.",
+    example: "“Project Helix — unify auth across regions.”",
+  },
+  pattern: {
+    label: "Pattern",
+    hint: "A recurring theme, habit, or repeated observation across stories.",
+    example: "“Customers always ask about CSV export first.”",
+  },
+};
+
+const WIKI_CUSTOM_KEY_RE = /^[a-z][a-z0-9_]{0,31}$/;
+const MAX_WIKI_CUSTOM_TYPES = 16;
+
+type WikiCustomConceptRow = {
+  id: string;
+  key: string;
+  label: string;
+  description: string;
+  enabled: boolean;
+};
+
+function newWikiCustomRow(): WikiCustomConceptRow {
+  const id =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `wcc-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  return { id, key: "", label: "", description: "", enabled: true };
+}
+
+function wikiReservedKeysLower(): Set<string> {
+  return new Set(WIKI_CONCEPTS.map((c) => c));
+}
+
+function wikiEnabledTypeKeys(
+  pick: Record<(typeof WIKI_CONCEPTS)[number], boolean>,
+  customRows: WikiCustomConceptRow[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const c of WIKI_CONCEPTS) {
+    if (pick[c]) {
+      seen.add(c);
+      out.push(c);
+    }
+  }
+  for (const row of customRows) {
+    if (!row.enabled) continue;
+    const k = row.key.trim().toLowerCase();
+    if (!WIKI_CUSTOM_KEY_RE.test(k)) continue;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(k);
+  }
+  return out;
+}
+
+function wikiCustomKeyError(keyRaw: string, rows: WikiCustomConceptRow[], selfId: string): string | null {
+  const k = keyRaw.trim().toLowerCase();
+  if (k === "") return null;
+  if (!WIKI_CUSTOM_KEY_RE.test(k)) {
+    return "Use lowercase a–z, digits, underscore; start with a letter; max 32 chars.";
+  }
+  if (wikiReservedKeysLower().has(k)) {
+    return "This key is reserved for a system type.";
+  }
+  const dup = rows.some((r) => r.id !== selfId && r.key.trim().toLowerCase() === k);
+  if (dup) return "Duplicate key — pick another slug.";
+  return null;
+}
 const GARDENER_SCHEDULES = ["Every 24 hours", "Every 12 hours", "Manual only"] as const;
 const EPISODIC_DECAY_SCHEDULES = ["Every 24 hours (recommended)", "Every 12 hours", "Every 6 hours", "Manual only"] as const;
 const EPISODIC_INVALIDATION_OPTIONS = [
@@ -299,6 +406,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     "never",
   );
   const [conceptPick, setConceptPick] = useState(defaultConcepts);
+  const [wikiCustomTypes, setWikiCustomTypes] = useState<WikiCustomConceptRow[]>([]);
   const [gardenerEnabled, setGardenerEnabled] = useState(true);
   const [gardenerSchedule, setGardenerSchedule] = useState<string>(GARDENER_SCHEDULES[0]);
   const [userScoping, setUserScoping] = useState(true);
@@ -403,9 +511,19 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
       };
     }
     if (memoryType === "wiki") {
+      const enabledKeys = wikiEnabledTypeKeys(conceptPick, wikiCustomTypes);
+      const customPayload = wikiCustomTypes
+        .filter((r) => r.enabled && WIKI_CUSTOM_KEY_RE.test(r.key.trim().toLowerCase()))
+        .filter((r) => !wikiReservedKeysLower().has(r.key.trim().toLowerCase()))
+        .map((r) => ({
+          key: r.key.trim().toLowerCase(),
+          label: r.label.trim(),
+          description: r.description.trim(),
+        }));
       return {
         ...base,
-        concept_types: WIKI_CONCEPTS.filter((c) => conceptPick[c]),
+        concept_types: enabledKeys,
+        custom_concept_types: customPayload.length > 0 ? customPayload : undefined,
         gardener: { enabled: gardenerEnabled, schedule: gardenerSchedule },
         auto_extract: true,
       };
@@ -429,6 +547,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     episodicRetention,
     gardenerEnabled,
     gardenerSchedule,
+    wikiCustomTypes,
     gdprDeletionEnabled,
     hierarchicalClustering,
     invalidationMode,
@@ -471,7 +590,13 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     if (isWorkingWizard && step === 1) return name.trim().length > 0;
     if (isGraphWizard && step === 1) return name.trim().length > 0;
     if (isGraphWizard && step === 2) return graphForm.hasValidOntology();
-    if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 2) return name.trim().length > 0;
+    if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 2) {
+      if (memoryType === "wiki") {
+        const n = wikiEnabledTypeKeys(conceptPick, wikiCustomTypes).length;
+        return name.trim().length > 0 && n > 0;
+      }
+      return name.trim().length > 0;
+    }
     return true;
   }
 
@@ -1435,30 +1560,180 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
                   {memoryType === "wiki" ? (
                     <section>
-                      <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                      <h2 className="mb-1 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
                         Concept types
                       </h2>
-                      <div className="flex flex-wrap gap-2">
-                        {WIKI_CONCEPTS.map((c) => (
-                          <label
-                            key={c}
-                            className="flex cursor-pointer items-center gap-1.5 text-[12px] text-muted"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={conceptPick[c]}
-                              onChange={() =>
-                                setConceptPick((p) => ({
-                                  ...p,
-                                  [c]: !p[c],
-                                }))
-                              }
-                              className="h-3 w-3 rounded border-border2"
-                            />
-                            {c}
-                          </label>
-                        ))}
+                      <p className="mb-4 text-[12px] leading-relaxed text-muted">
+                        Types help the extractor classify ideas from your text. Turn on only what you expect in this wiki.{" "}
+                        <span className="font-medium text-ink">System</span> types are built in; you can add{" "}
+                        <span className="font-medium text-ink">custom</span> slugs for your domain (e.g.{" "}
+                        <span className="font-mono text-[11px]">risk</span>, <span className="font-mono text-[11px]">okr</span>
+                        ).
+                      </p>
+
+                      <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">
+                        System (built-in)
                       </div>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        {WIKI_CONCEPTS.map((slug) => {
+                          const d = WIKI_SYSTEM_TYPE_DETAILS[slug];
+                          const on = conceptPick[slug];
+                          return (
+                            <div
+                              key={slug}
+                              className={clsx(
+                                "flex gap-3 rounded-[12px] border px-3 py-3 sm:px-4",
+                                on ? "border-[#b5d4f4] bg-[#eeedfe]" : "border-border bg-bg2",
+                              )}
+                            >
+                              <label className="mt-0.5 flex cursor-pointer select-none items-start gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={on}
+                                  onChange={() =>
+                                    setConceptPick((p) => ({
+                                      ...p,
+                                      [slug]: !p[slug],
+                                    }))
+                                  }
+                                  className="mt-1 h-3.5 w-3.5 shrink-0 rounded border-border2"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex flex-wrap items-center gap-2">
+                                    <span className="text-[13px] font-medium text-ink">{d.label}</span>
+                                    <span className="rounded bg-bg px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                                      {slug}
+                                    </span>
+                                    <span className="rounded border border-border bg-bg px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-subtle">
+                                      System
+                                    </span>
+                                  </span>
+                                  <span className="mt-1 block text-[12px] text-muted">{d.hint}</span>
+                                  <span className="mt-1 block text-[11px] italic text-subtle">Example: {d.example}</span>
+                                </span>
+                              </label>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-8 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">
+                        Your types (optional)
+                      </div>
+                      <p className="mt-2 text-[12px] text-muted">
+                        Add up to {MAX_WIKI_CUSTOM_TYPES} custom keys. They are included in extraction when enabled and appear
+                        in <span className="font-mono text-[11px]">concept_types</span> alongside system types. Use short
+                        descriptions — the model sees them as guidance.
+                      </p>
+
+                      <div className="mt-4 space-y-3">
+                        {wikiCustomTypes.map((row) => {
+                          const keyErr = wikiCustomKeyError(row.key, wikiCustomTypes, row.id);
+                          return (
+                            <div
+                              key={row.id}
+                              className={clsx(
+                                "rounded-[12px] border px-3 py-3 sm:px-4",
+                                row.enabled ? "border-border bg-bg" : "border-border bg-bg2 opacity-90",
+                              )}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <label className="flex cursor-pointer items-center gap-2 text-[12px] text-muted">
+                                  <input
+                                    type="checkbox"
+                                    checked={row.enabled}
+                                    onChange={() =>
+                                      setWikiCustomTypes((prev) =>
+                                        prev.map((r) => (r.id === row.id ? { ...r, enabled: !r.enabled } : r)),
+                                      )
+                                    }
+                                    className="h-3.5 w-3.5 rounded border-border2"
+                                  />
+                                  <span className="font-medium text-ink">Include in extraction</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  className="text-[11px] font-medium text-[#a32d2d] hover:underline"
+                                  onClick={() => setWikiCustomTypes((prev) => prev.filter((r) => r.id !== row.id))}
+                                >
+                                  Remove
+                                </button>
+                              </div>
+                              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                <div>
+                                  <label className="mb-1 block text-[11px] text-subtle" htmlFor={`wcc-key-${row.id}`}>
+                                    Key (slug)
+                                  </label>
+                                  <input
+                                    id={`wcc-key-${row.id}`}
+                                    className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 font-mono text-[12px] text-ink outline-none focus:border-[#534ab7]"
+                                    value={row.key}
+                                    onChange={(e) =>
+                                      setWikiCustomTypes((prev) =>
+                                        prev.map((r) =>
+                                          r.id === row.id ? { ...r, key: e.target.value.toLowerCase() } : r,
+                                        ),
+                                      )
+                                    }
+                                    placeholder="risk"
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                  />
+                                  {keyErr ? <p className="mt-1 text-[11px] text-[#a32d2d]">{keyErr}</p> : null}
+                                </div>
+                                <div>
+                                  <label className="mb-1 block text-[11px] text-subtle" htmlFor={`wcc-lab-${row.id}`}>
+                                    Display name
+                                  </label>
+                                  <input
+                                    id={`wcc-lab-${row.id}`}
+                                    className="h-[34px] w-full rounded-lg border border-border2 bg-bg px-2.5 text-[12px] text-ink outline-none focus:border-[#534ab7]"
+                                    value={row.label}
+                                    onChange={(e) =>
+                                      setWikiCustomTypes((prev) =>
+                                        prev.map((r) => (r.id === row.id ? { ...r, label: e.target.value } : r)),
+                                      )
+                                    }
+                                    placeholder="Risk"
+                                    autoComplete="off"
+                                  />
+                                </div>
+                                <div className="sm:col-span-3">
+                                  <label className="mb-1 block text-[11px] text-subtle" htmlFor={`wcc-desc-${row.id}`}>
+                                    Description (for you &amp; the model)
+                                  </label>
+                                  <textarea
+                                    id={`wcc-desc-${row.id}`}
+                                    className="min-h-[56px] w-full resize-y rounded-lg border border-border2 bg-bg px-2.5 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-[#534ab7]"
+                                    value={row.description}
+                                    onChange={(e) =>
+                                      setWikiCustomTypes((prev) =>
+                                        prev.map((r) => (r.id === row.id ? { ...r, description: e.target.value } : r)),
+                                      )
+                                    }
+                                    placeholder="A threat or downside we track with mitigation owners."
+                                    rows={2}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          disabled={wikiCustomTypes.length >= MAX_WIKI_CUSTOM_TYPES}
+                          onClick={() => setWikiCustomTypes((prev) => [...prev, newWikiCustomRow()])}
+                          className="rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          + Add custom type
+                        </button>
+                      </div>
+
+                      {wikiEnabledTypeKeys(conceptPick, wikiCustomTypes).length === 0 ? (
+                        <p className="mt-4 text-[12px] font-medium text-[#ba7517]">
+                          Enable at least one system or custom type to continue.
+                        </p>
+                      ) : null}
                     </section>
                   ) : (
                     <section>

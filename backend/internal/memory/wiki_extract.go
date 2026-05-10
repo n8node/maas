@@ -64,14 +64,105 @@ func cfgTruthyAutoExtract(v any) bool {
 	}
 }
 
-func normConceptType(t string) string {
-	t = strings.ToLower(strings.TrimSpace(t))
-	allowed := map[string]bool{
-		"fact": true, "entity": true, "event": true, "goal": true, "belief": true,
-		"tension": true, "project": true, "pattern": true,
+// wikiSystemConceptTypes are built-in slugs (UI labels differ). Custom types extend the allowlist via instance config.
+var wikiSystemConceptTypes = []string{
+	"fact", "entity", "event", "goal", "belief", "tension", "project", "pattern",
+}
+
+func wikiConceptTypeAllowlist(cfg map[string]any) []string {
+	if cfg == nil {
+		return append([]string(nil), wikiSystemConceptTypes...)
 	}
-	if allowed[t] {
+	raw, ok := cfg["concept_types"]
+	if !ok || raw == nil {
+		return append([]string(nil), wikiSystemConceptTypes...)
+	}
+	arr, ok := raw.([]any)
+	if !ok || len(arr) == 0 {
+		return append([]string(nil), wikiSystemConceptTypes...)
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(arr))
+	for _, v := range arr {
+		s, _ := v.(string)
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" || seen[s] {
+			continue
+		}
+		seen[s] = true
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return append([]string(nil), wikiSystemConceptTypes...)
+	}
+	return out
+}
+
+// wikiConceptTypeHints returns optional descriptions from config.custom_concept_types for the extraction prompt.
+func wikiConceptTypeHints(cfg map[string]any) map[string]string {
+	hints := map[string]string{}
+	if cfg == nil {
+		return hints
+	}
+	raw, ok := cfg["custom_concept_types"]
+	if !ok || raw == nil {
+		return hints
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return hints
+	}
+	for _, v := range arr {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		key, _ := m["key"].(string)
+		key = strings.ToLower(strings.TrimSpace(key))
+		if key == "" {
+			continue
+		}
+		desc := strings.TrimSpace(asStringAny(m["description"]))
+		lab := strings.TrimSpace(asStringAny(m["label"]))
+		var b strings.Builder
+		if lab != "" {
+			b.WriteString(lab)
+			if desc != "" {
+				b.WriteString(" — ")
+			}
+		}
+		b.WriteString(desc)
+		if b.Len() > 0 {
+			hints[key] = b.String()
+		}
+	}
+	return hints
+}
+
+func asStringAny(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	default:
+		return ""
+	}
+}
+
+func wikiNormConceptType(cfg map[string]any, t string) string {
+	t = strings.ToLower(strings.TrimSpace(t))
+	allow := wikiConceptTypeAllowlist(cfg)
+	set := map[string]bool{}
+	for _, a := range allow {
+		set[a] = true
+	}
+	if set[t] {
 		return t
+	}
+	if set["fact"] {
+		return "fact"
+	}
+	if len(allow) > 0 {
+		return allow[0]
 	}
 	return "fact"
 }
@@ -125,9 +216,24 @@ func (s *Service) wikiLLMExtractCandidates(ctx context.Context, inst *models.Mem
 	if s.chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return nil, 0, fmt.Errorf("chat not configured")
 	}
-	system := `You extract candidate knowledge concepts from the user's text for a wiki memory system.
-Return ONLY a JSON array (no markdown fences), each item: {"title":"short name","description":"1-3 sentences","concept_type":"one of: fact,entity,event,goal,belief,tension,project,pattern"}.
-Use UTF-8. At most 12 items. Use clear, non-overlapping titles. If nothing useful, return [].`
+	allow := wikiConceptTypeAllowlist(inst.Config)
+	allowedCSV := strings.Join(allow, ",")
+	system := fmt.Sprintf(`You extract candidate knowledge concepts from the user's text for a wiki memory system.
+Return ONLY a JSON array (no markdown fences), each item: {"title":"short name","description":"1-3 sentences","concept_type":"<key>"}.
+The concept_type field must be exactly one of these lowercase keys (no synonyms): %s.
+Use UTF-8. At most 12 items. Use clear, non-overlapping titles. If nothing useful, return [].`, allowedCSV)
+	if hints := wikiConceptTypeHints(inst.Config); len(hints) > 0 {
+		var b strings.Builder
+		b.WriteString("\nAdditional guidance for selected types:\n")
+		for _, k := range allow {
+			if h, ok := hints[k]; ok && strings.TrimSpace(h) != "" {
+				fmt.Fprintf(&b, "- %s: %s\n", k, strings.TrimSpace(h))
+			}
+		}
+		if b.Len() > len("\nAdditional guidance for selected types:\n") {
+			system += b.String()
+		}
+	}
 	user := "Text:\n" + plainText
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
@@ -150,7 +256,7 @@ Use UTF-8. At most 12 items. Use clear, non-overlapping titles. If nothing usefu
 }
 
 // wikiApplyCandidates inserts extracted concepts (dedupe by title); returns rows inserted.
-func (s *Service) wikiApplyCandidates(ctx context.Context, instanceID, sourceID uuid.UUID, items []extractedConceptLite) int {
+func (s *Service) wikiApplyCandidates(ctx context.Context, cfg map[string]any, instanceID, sourceID uuid.UUID, items []extractedConceptLite) int {
 	inserted := 0
 	for _, it := range items {
 		title := strings.TrimSpace(it.Title)
@@ -158,7 +264,7 @@ func (s *Service) wikiApplyCandidates(ctx context.Context, instanceID, sourceID 
 			continue
 		}
 		desc := strings.TrimSpace(it.Description)
-		ct := normConceptType(it.ConceptType)
+		ct := wikiNormConceptType(cfg, it.ConceptType)
 		var existing uuid.UUID
 		err := s.pool.QueryRow(ctx, fmt.Sprintf(`
 			SELECT id FROM wiki_concepts

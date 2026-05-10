@@ -197,7 +197,7 @@ func (s *Service) ingestWiki(ctx context.Context, userID uuid.UUID, inst *models
 	}
 
 	if len(candidates) > 0 {
-		conceptsAdded = s.wikiApplyCandidates(ctx, instanceID, srcID, candidates)
+		conceptsAdded = s.wikiApplyCandidates(ctx, inst.Config, instanceID, srcID, candidates)
 		_ = s.wikiLog(ctx, instanceID, "extraction", "extract.complete", "source", &srcID, map[string]any{
 			"candidates": len(candidates), "inserted": conceptsAdded, "tokens": llmTok,
 		}, "")
