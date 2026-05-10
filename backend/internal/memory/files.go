@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/objectstore"
 )
 
 const embedBatchSize = 32
@@ -29,10 +31,38 @@ type FileIngestResult struct {
 }
 
 type FileIngestInput struct {
-	Filename  string
-	MimeType  string
-	Body      []byte
-	UserScope *string
+	Filename            string
+	MimeType            string
+	Body                []byte
+	UserScope           *string
+	ExistingObjectKey   *string // optional: object already in bucket (browser-direct upload)
+}
+
+func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) {
+	if s.obj == nil || !s.obj.IsActive(ctx) {
+		return
+	}
+	var key string
+	if existingKey != nil && strings.TrimSpace(*existingKey) != "" {
+		key = strings.TrimSpace(*existingKey)
+		if !objectstore.ObjectKeyBelongsTo(userID, instanceID, key) {
+			slog.Error("memory: object key not owned by instance", "key", key)
+			return
+		}
+	} else {
+		key = objectstore.BuildObjectKey(userID, instanceID, filename)
+		if err := s.obj.Put(ctx, key, mime, body); err != nil {
+			slog.Error("memory: object store put failed", "err", err)
+			return
+		}
+	}
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO memory_stored_files (user_id, instance_id, object_key, filename, mime_type, byte_size, rag_source_id, wiki_source_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		userID, instanceID, key, filepath.Base(filename), mime, len(body), ragID, wikiID)
+	if err != nil {
+		slog.Error("memory: memory_stored_files insert failed", "err", err)
+	}
 }
 
 func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, in FileIngestInput) (*FileIngestResult, error) {
@@ -61,6 +91,11 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		return nil, fmt.Errorf("no extractable text from file")
 	}
 
+	mimeType := strings.TrimSpace(in.MimeType)
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
 	switch inst.MemoryType {
 	case "wiki":
 		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
@@ -71,14 +106,17 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if err != nil {
 			return nil, err
 		}
-		return &FileIngestResult{
+		out := &FileIngestResult{
 			SourceID:             res.SourceID,
 			ChunksAdded:          res.ChunksAdded,
 			TokensConsumed:       res.TokensConsumed,
 			EmbeddingModel:       "",
 			WikiConceptsAdded:    res.WikiConceptsAdded,
 			WikiExtractionNote:   res.WikiExtractionNote,
-		}, nil
+		}
+		wsid := res.SourceID
+		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, &wsid)
+		return out, nil
 	case "rag":
 		if s.embed == nil {
 			return nil, ErrEmbeddingsDisabled
@@ -98,10 +136,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if s.embed != nil {
 			model = s.embed.Model
 		}
-		mime := strings.TrimSpace(in.MimeType)
-		if mime == "" {
-			mime = "application/octet-stream"
-		}
+		mime := mimeType
 
 		tx, err := s.pool.Begin(ctx)
 		if err != nil {
@@ -168,12 +203,14 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 
-		return &FileIngestResult{
+		fr := &FileIngestResult{
 			SourceID:       srcID,
 			ChunksAdded:    len(inserted),
 			TokensConsumed: totalTok,
 			EmbeddingModel: model,
-		}, nil
+		}
+		s.recordMemoryOriginal(ctx, userID, instanceID, name, mime, in.Body, in.ExistingObjectKey, &srcID, nil)
+		return fr, nil
 	case "graph":
 		label := strings.TrimSuffix(name, filepath.Ext(name))
 		if strings.TrimSpace(label) == "" {
@@ -187,9 +224,11 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if err != nil {
 			return nil, err
 		}
-		return &FileIngestResult{
+		out := &FileIngestResult{
 			TokensConsumed: res.TokensConsumed,
-		}, nil
+		}
+		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		return out, nil
 	case "episodic":
 		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
 			Text:        text,
@@ -199,9 +238,11 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if err != nil {
 			return nil, err
 		}
-		return &FileIngestResult{
+		out := &FileIngestResult{
 			TokensConsumed: res.TokensConsumed,
-		}, nil
+		}
+		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		return out, nil
 	case "reflective":
 		if reflectiveConsentRequired(inst) {
 			return nil, fmt.Errorf("reflective instance requires consent on text ingest; use POST /ingest with consent, or disable consent in settings")
@@ -218,9 +259,11 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if err != nil {
 			return nil, err
 		}
-		return &FileIngestResult{
+		out := &FileIngestResult{
 			TokensConsumed: res.TokensConsumed,
-		}, nil
+		}
+		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		return out, nil
 	case "working":
 		payload, err := json.Marshal(map[string]string{
 			"source": name,
@@ -236,9 +279,11 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}); err != nil {
 			return nil, err
 		}
-		return &FileIngestResult{
+		out := &FileIngestResult{
 			TokensConsumed: estimateTokens(text),
-		}, nil
+		}
+		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		return out, nil
 	default:
 		return nil, fmt.Errorf("file ingest is not available for this memory type")
 	}
@@ -302,6 +347,34 @@ func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID
 	if inst.MemoryType != "rag" {
 		return ErrInvalidType
 	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT f.object_key FROM memory_stored_files f
+		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $2
+		WHERE f.instance_id = $1 AND f.rag_source_id = $3`,
+		instanceID, userID, sourceID)
+	if err != nil {
+		return err
+	}
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			rows.Close()
+			return err
+		}
+		if strings.TrimSpace(k) != "" {
+			keys = append(keys, k)
+		}
+	}
+	rows.Close()
+	if s.obj != nil {
+		_ = s.obj.DeleteKeys(ctx, keys)
+	}
+	_, _ = s.pool.Exec(ctx, `
+		DELETE FROM memory_stored_files f USING memory_instances m
+		WHERE f.instance_id = $1 AND f.rag_source_id = $2 AND m.id = f.instance_id AND m.user_id = $3`,
+		instanceID, sourceID, userID)
+
 	ct, err := s.pool.Exec(ctx, `
 		DELETE FROM rag_sources s
 		USING memory_instances m
@@ -416,6 +489,62 @@ func (s *Service) DeleteChunk(ctx context.Context, userID, instanceID, chunkID u
 	}
 
 	return tx.Commit(ctx)
+}
+
+// IngestFilePresign issues a temporary PUT URL for browser-direct uploads when object storage is enabled.
+func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
+	if s.obj == nil || !s.obj.IsActive(ctx) {
+		return "", "", nil, ErrObjectStorageUnavailable
+	}
+	if _, err := s.Get(ctx, userID, instanceID); err != nil {
+		return "", "", nil, err
+	}
+	if declaredSize < 1 || declaredSize > int64(objectstore.MaxIngestFileBytes) {
+		return "", "", nil, fmt.Errorf("invalid file size")
+	}
+	name := filepath.Base(strings.TrimSpace(filename))
+	if name == "" || name == "." {
+		return "", "", nil, fmt.Errorf("filename required")
+	}
+	key := objectstore.BuildObjectKey(userID, instanceID, name)
+	ct := strings.TrimSpace(contentType)
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	u, h, err := s.obj.PresignPut(ctx, key, ct, 15*time.Minute)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return key, u, h, nil
+}
+
+// IngestFileComplete finishes a presigned upload: loads the object from storage and runs the same ingest path as multipart uploads.
+func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (*FileIngestResult, error) {
+	if s.obj == nil || !s.obj.IsActive(ctx) {
+		return nil, ErrObjectStorageUnavailable
+	}
+	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) {
+		return nil, fmt.Errorf("invalid object key")
+	}
+	sz, _, err := s.obj.HeadObject(ctx, objectKey)
+	if err != nil {
+		return nil, err
+	}
+	if sz <= 0 || sz > int64(objectstore.MaxIngestFileBytes) {
+		return nil, fmt.Errorf("file too large or empty")
+	}
+	body, err := s.obj.GetObject(ctx, objectKey)
+	if err != nil {
+		return nil, err
+	}
+	k := objectKey
+	return s.IngestFile(ctx, userID, instanceID, FileIngestInput{
+		Filename:          filename,
+		MimeType:          mime,
+		Body:              body,
+		UserScope:         userScope,
+		ExistingObjectKey: &k,
+	})
 }
 
 func (s *Service) instanceHasVectorChunks(ctx context.Context, instanceID uuid.UUID) (bool, error) {

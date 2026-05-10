@@ -10,6 +10,7 @@ import {
   CreditCard,
   FileText,
   Flag,
+  Cloud,
   LayoutDashboard,
   LineChart,
   ScrollText,
@@ -102,6 +103,7 @@ export function getSuperadminNav(): SuperadminNavSection[] {
       title: "Config",
       items: [
         { href: "/superadmin/flags", label: "Feature flags", icon: ico(Flag) },
+        { href: "/superadmin/storage", label: "Object storage (S3)", icon: ico(Cloud) },
         { href: "/superadmin/system-prompt", label: "System prompt", icon: ico(FileText) },
         { href: "/superadmin/security", label: "Content & safety", icon: ico(ShieldAlert) },
         { href: "/superadmin/audit-log", label: "Audit log", icon: ico(ScrollText) },

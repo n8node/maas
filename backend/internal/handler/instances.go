@@ -606,6 +606,115 @@ func (h *Instances) IngestFile(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
+type ingestFilePresignBody struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	ByteSize    int64  `json:"byte_size"`
+}
+
+func (h *Instances) IngestFilePresign(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	var body ingestFilePresignBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	key, rawURL, hdr, err := h.svc.IngestFilePresign(r.Context(), p.UserID, id, body.Filename, body.ContentType, body.ByteSize)
+	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
+		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")
+		return
+	}
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"object_key":  key,
+		"upload_url":  rawURL,
+		"headers":     hdr,
+		"expires_sec": 900,
+	}})
+}
+
+type ingestFileCompleteBody struct {
+	ObjectKey string  `json:"object_key"`
+	Filename  string  `json:"filename"`
+	MimeType  string  `json:"mime_type"`
+	UserID    *string `json:"user_id"`
+}
+
+func (h *Instances) IngestFileComplete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	var body ingestFileCompleteBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	res, err := h.svc.IngestFileComplete(r.Context(), p.UserID, id, strings.TrimSpace(body.ObjectKey), strings.TrimSpace(body.Filename), strings.TrimSpace(body.MimeType), body.UserID)
+	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
+		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")
+		return
+	}
+	if errors.Is(err, memory.ErrEmbeddingsDisabled) {
+		WriteError(w, http.StatusServiceUnavailable, "EMBEDDINGS_DISABLED", "configure embeddings and LLM API access on the server to ingest files with vectors")
+		return
+	}
+	if errors.Is(err, billing.ErrTokensExhausted) {
+		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
+		return
+	}
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrEmptyContent) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"source_id":            res.SourceID.String(),
+		"chunks_added":         res.ChunksAdded,
+		"tokens_consumed":      res.TokensConsumed,
+		"embedding_model":      res.EmbeddingModel,
+		"wiki_concepts_added":  res.WikiConceptsAdded,
+		"wiki_extraction_note": res.WikiExtractionNote,
+	}})
+}
+
 func (h *Instances) ListSources(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))

@@ -17,6 +17,7 @@ export function superadminTitle(pathname: string): string {
     "/superadmin/workers": "Workers",
     "/superadmin/llm-costs": "LLM costs",
     "/superadmin/flags": "Feature flags",
+    "/superadmin/storage": "Object storage",
     "/superadmin/system-prompt": "System prompt",
     "/superadmin/security": "Content & safety",
     "/superadmin/health": "System health",

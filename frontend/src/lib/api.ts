@@ -1611,6 +1611,50 @@ export async function ingestInstanceFile(
   file: File,
   userId?: string,
 ): Promise<FileIngestResultDTO> {
+  const mime = file.type && file.type.length > 0 ? file.type : "application/octet-stream";
+  const presRes = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/presign`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, content_type: mime, byte_size: file.size }),
+  });
+  const presData = (await parseJson(presRes)) as {
+    data?: { object_key: string; upload_url: string; headers: Record<string, string> };
+  } & Partial<ApiErrBody>;
+
+  if (presRes.ok && presData.data?.upload_url && presData.data.object_key) {
+    const { object_key, upload_url, headers: signedHeaders } = presData.data;
+    const putHeaders = new Headers();
+    for (const [k, v] of Object.entries(signedHeaders ?? {})) {
+      if (v) putHeaders.set(k, v);
+    }
+    if (!putHeaders.has("Content-Type")) {
+      putHeaders.set("Content-Type", mime);
+    }
+    const putRes = await fetch(upload_url, { method: "PUT", headers: putHeaders, body: file });
+    if (!putRes.ok) {
+      throw new Error("Upload to object storage failed");
+    }
+    const completeRes = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/complete`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        object_key,
+        filename: file.name,
+        mime_type: mime,
+        ...(userId ? { user_id: userId } : {}),
+      }),
+    });
+    const completeData = (await parseJson(completeRes)) as { data: FileIngestResultDTO } & Partial<ApiErrBody>;
+    if (!completeRes.ok) {
+      throw new Error(completeData.error?.message ?? "File ingest failed after upload");
+    }
+    return completeData.data;
+  }
+
+  if (!presRes.ok && presData.error?.code !== "STORAGE_NOT_CONFIGURED") {
+    throw new Error(presData.error?.message ?? "Could not prepare upload");
+  }
+
   const fd = new FormData();
   fd.append("file", file);
   if (userId) {

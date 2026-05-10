@@ -15,6 +15,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
 )
 
@@ -26,6 +27,7 @@ var (
 	ErrEmptyQuery         = errors.New("query must not be empty")
 	ErrEmbeddingsDisabled = errors.New("file ingestion requires embeddings and LLM API configuration on the server")
 	ErrGardenerNotAllowed = errors.New("gardener is not enabled on your plan")
+	ErrObjectStorageUnavailable = errors.New("object storage is not configured for this deployment")
 )
 
 const maxChunkRunes = 8000
@@ -38,6 +40,7 @@ type Service struct {
 	// Optional; from config. Empty means fall back to chat client model in helpers.
 	gardenerTriageModel   string
 	gardenerRefactorModel string
+	obj                   *objectstore.Client
 }
 
 func NewService(pool *pgxpool.Pool, bill *billing.Service, opts ...ServiceOption) *Service {
@@ -285,6 +288,10 @@ func (s *Service) Patch(ctx context.Context, userID, id uuid.UUID, in PatchInput
 }
 
 func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
+	keys, _ := s.listStoredObjectKeysForInstance(ctx, userID, id)
+	if len(keys) > 0 && s.obj != nil {
+		_ = s.obj.DeleteKeys(ctx, keys)
+	}
 	ct, err := s.pool.Exec(ctx, `
 		DELETE FROM memory_instances WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
@@ -294,6 +301,28 @@ func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *Service) listStoredObjectKeysForInstance(ctx context.Context, userID, instanceID uuid.UUID) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT f.object_key FROM memory_stored_files f
+		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $2
+		WHERE f.instance_id = $1`, instanceID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(k) != "" {
+			keys = append(keys, k)
+		}
+	}
+	return keys, rows.Err()
 }
 
 type IngestInput struct {

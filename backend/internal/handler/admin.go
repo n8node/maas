@@ -14,6 +14,7 @@ import (
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/config"
+	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/repository"
 )
 
@@ -26,10 +27,11 @@ type Admin struct {
 	audit    *repository.AdminAuditRepo
 	promos   *repository.PromocodeRepo
 	platform *repository.PlatformSettingsRepo
+	s3store  *objectstore.Client
 	jwtTTL   time.Duration
 }
 
-func NewAdmin(cfg *config.Config, pool *pgxpool.Pool, users *repository.UserRepo, bill *billing.Service, audit *repository.AdminAuditRepo, promos *repository.PromocodeRepo, platform *repository.PlatformSettingsRepo) *Admin {
+func NewAdmin(cfg *config.Config, pool *pgxpool.Pool, users *repository.UserRepo, bill *billing.Service, audit *repository.AdminAuditRepo, promos *repository.PromocodeRepo, platform *repository.PlatformSettingsRepo, s3store *objectstore.Client) *Admin {
 	return &Admin{
 		cfg:      cfg,
 		pool:     pool,
@@ -38,6 +40,7 @@ func NewAdmin(cfg *config.Config, pool *pgxpool.Pool, users *repository.UserRepo
 		audit:    audit,
 		promos:   promos,
 		platform: platform,
+		s3store:  s3store,
 		jwtTTL:   7 * 24 * time.Hour,
 	}
 }

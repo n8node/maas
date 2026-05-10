@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.23-bookworm AS dev
+FROM golang:1.24-bookworm AS dev
 WORKDIR /src
 RUN go install github.com/air-verse/air@v1.61.7
 COPY go.mod go.sum* ./

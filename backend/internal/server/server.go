@@ -14,6 +14,7 @@ import (
 	"github.com/n8node/maas/backend/internal/handler"
 	"github.com/n8node/maas/backend/internal/memory"
 	"github.com/n8node/maas/backend/internal/agent"
+	"github.com/n8node/maas/backend/internal/objectstore"
 	appmw "github.com/n8node/maas/backend/internal/middleware"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
@@ -50,12 +51,14 @@ func New(opts Options) http.Handler {
 	auditRepo := repository.NewAdminAuditRepo(opts.Pool)
 	promoRepo := repository.NewPromocodeRepo(opts.Pool)
 	authH := handler.NewAuth(opts.Config, userRepo, bill, platformRepo)
-	adm := handler.NewAdmin(opts.Config, opts.Pool, userRepo, bill, auditRepo, promoRepo, platformRepo)
+	objStore := objectstore.NewClient(opts.Pool, opts.Config.JWTSecret)
+	adm := handler.NewAdmin(opts.Config, opts.Pool, userRepo, bill, auditRepo, promoRepo, platformRepo, objStore)
 	keysH := handler.NewAPIKeys(opts.Config, keyRepo)
 	billH := handler.NewBilling(bill)
 	billAdm := handler.NewBillingAdmin(bill)
 	llmPromptsAdm := handler.NewAdminLLMPrompts(opts.Pool)
 	var memOpts []memory.ServiceOption
+	memOpts = append(memOpts, memory.WithObjectStore(objStore))
 	if strings.TrimSpace(opts.Config.OpenRouterAPIKey) != "" {
 		memOpts = append(memOpts, memory.WithEmbedder(openrouter.NewEmbeddingClient(opts.Config)))
 		memOpts = append(memOpts, memory.WithChat(openrouter.NewChatClient(opts.Config)))
@@ -114,6 +117,8 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Route("/instances", func(r chi.Router) {
 			r.Get("/", instH.List)
 			r.Post("/", instH.Create)
+			r.Post("/{id}/ingest-file/presign", instH.IngestFilePresign)
+			r.Post("/{id}/ingest-file/complete", instH.IngestFileComplete)
 			r.Post("/{id}/ingest-file", instH.IngestFile)
 			r.Get("/{id}/sources/{sourceId}/chunks", instH.ListSourceChunks)
 			r.Get("/{id}/sources", instH.ListSources)
@@ -160,6 +165,10 @@ func New(opts Options) http.Handler {
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(authRoute, appmw.RequireSuperAdmin)
+			r.Get("/storage/s3", adm.StorageS3Get)
+			r.Patch("/storage/s3", adm.StorageS3Patch)
+			r.Post("/storage/s3/test", adm.StorageS3Test)
+			r.Get("/storage/s3/cors-hints", adm.StorageS3CorsHints)
 			r.Get("/plans", billAdm.ListPlans)
 			r.Post("/plans", billAdm.CreatePlan)
 			r.Patch("/plans/{id}", billAdm.UpdatePlan)

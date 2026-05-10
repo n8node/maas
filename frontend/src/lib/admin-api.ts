@@ -281,6 +281,63 @@ export async function adminPlatformPatch(
   return data.data as AdminPlatformDTO;
 }
 
+export type AdminS3SettingsDTO = {
+  enabled: boolean;
+  endpoint: string;
+  bucket: string;
+  region: string;
+  access_key_id: string;
+  has_secret: boolean;
+  use_path_style: boolean;
+};
+
+export async function adminStorageS3Get(token: string): Promise<AdminS3SettingsDTO> {
+  const res = await fetch(`${API_BASE}/admin/storage/s3`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminS3SettingsDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "storage get failed");
+  return data.data as AdminS3SettingsDTO;
+}
+
+export async function adminStorageS3Patch(
+  token: string,
+  body: Partial<{
+    enabled: boolean;
+    endpoint: string;
+    bucket: string;
+    region: string;
+    access_key_id: string;
+    secret_access_key: string;
+    use_path_style: boolean;
+  }>,
+): Promise<AdminS3SettingsDTO> {
+  const res = await fetch(`${API_BASE}/admin/storage/s3`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: AdminS3SettingsDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "storage save failed");
+  return data.data as AdminS3SettingsDTO;
+}
+
+export async function adminStorageS3Test(token: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/storage/s3/test`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "storage test failed");
+}
+
+export type AdminS3CorsHintsDTO = { allowed_origins: string[]; cors_xml: string };
+
+export async function adminStorageS3CorsHints(token: string): Promise<AdminS3CorsHintsDTO> {
+  const res = await fetch(`${API_BASE}/admin/storage/s3/cors-hints`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminS3CorsHintsDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "cors hints failed");
+  return data.data as AdminS3CorsHintsDTO;
+}
+
 export type AdminPromoDTO = {
   id: string;
   code: string;
