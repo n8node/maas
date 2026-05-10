@@ -680,6 +680,27 @@ func (h *Instances) IngestFileComplete(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
+	async := strings.TrimSpace(r.URL.Query().Get("async")) == "1" || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("async")), "true")
+	if async {
+		taskID, err := h.svc.EnqueueFileIngestAfterUpload(r.Context(), p.UserID, id, strings.TrimSpace(body.ObjectKey), strings.TrimSpace(body.Filename), strings.TrimSpace(body.MimeType), body.UserID)
+		if errors.Is(err, memory.ErrObjectStorageUnavailable) {
+			WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")
+			return
+		}
+		if errors.Is(err, memory.ErrNotFound) {
+			WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+			return
+		}
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+			return
+		}
+		WriteJSON(w, http.StatusAccepted, map[string]any{"data": map[string]any{
+			"task_id": taskID.String(),
+			"status":  "queued",
+		}})
+		return
+	}
 	res, err := h.svc.IngestFileComplete(r.Context(), p.UserID, id, strings.TrimSpace(body.ObjectKey), strings.TrimSpace(body.Filename), strings.TrimSpace(body.MimeType), body.UserID)
 	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
 		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")

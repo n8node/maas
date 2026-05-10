@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -73,6 +74,13 @@ func New(opts Options) http.Handler {
 		memOpts = append(memOpts, memory.WithGardenerModels(gt, gr))
 	}
 	memSvc := memory.NewService(opts.Pool, bill, memOpts...)
+	if opts.Logger != nil {
+		go func() {
+			if err := memSvc.RecoverFileIngestTasks(context.Background()); err != nil {
+				opts.Logger.Error("file ingest task recovery failed", slog.Any("err", err))
+			}
+		}()
+	}
 	agentSvc := agent.NewService(opts.Pool, memSvc)
 		instH := handler.NewInstances(memSvc)
 		storedFilesH := handler.NewStoredFiles(memSvc)
@@ -164,6 +172,8 @@ func New(opts Options) http.Handler {
 
 		r.With(authRoute).Route("/files", func(r chi.Router) {
 			r.Get("/overview", storedFilesH.Overview)
+			r.Get("/ingest-tasks", storedFilesH.IngestTasksList)
+			r.Get("/ingest-tasks/{taskId}", storedFilesH.IngestTaskGet)
 			r.Get("/", storedFilesH.List)
 			r.Post("/bulk-delete", storedFilesH.BulkDelete)
 			r.Get("/{id}/download-url", storedFilesH.DownloadURL)

@@ -1605,12 +1605,109 @@ export type FileIngestResultDTO = {
   wiki_extraction_note?: string;
 };
 
+/** Background file ingest task (server-side after S3 upload). */
+export type FileIngestTaskDTO = {
+  id: string;
+  instance_id: string;
+  instance_name: string;
+  memory_type: string;
+  object_key: string;
+  filename: string;
+  mime_type: string;
+  byte_size: number;
+  status: string;
+  progress: number;
+  stage: string;
+  error_message?: string;
+  user_id?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  result?: Record<string, unknown> | null;
+};
+
+export type FileIngestAsyncSubmitted = { async: true; task_id: string };
+
 export type IngestInstanceFileOptions = {
   userId?: string;
   signal?: AbortSignal;
   /** Called during PUT to object storage (presigned path only). */
   onUploadProgress?: (loaded: number, total: number) => void;
+  /** If true, return after server accepts async job (no polling). Presigned path only. */
+  detach?: boolean;
+  /** While polling ingest task (presigned + async). */
+  onIngestProgress?: (task: FileIngestTaskDTO) => void;
 };
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function mapTaskResultToFileIngest(r: Record<string, unknown>): FileIngestResultDTO {
+  return {
+    source_id: typeof r.source_id === "string" ? r.source_id : "",
+    chunks_added: typeof r.chunks_added === "number" ? r.chunks_added : Number(r.chunks_added ?? 0),
+    tokens_consumed: typeof r.tokens_consumed === "number" ? r.tokens_consumed : Number(r.tokens_consumed ?? 0),
+    embedding_model: typeof r.embedding_model === "string" ? r.embedding_model : String(r.embedding_model ?? ""),
+    wiki_concepts_added:
+      typeof r.wiki_concepts_added === "number" ? r.wiki_concepts_added : undefined,
+    wiki_extraction_note:
+      typeof r.wiki_extraction_note === "string" ? r.wiki_extraction_note : undefined,
+  };
+}
+
+async function pollFileIngestTaskUntilDone(
+  token: string,
+  taskId: string,
+  opts?: { signal?: AbortSignal; onIngestProgress?: (task: FileIngestTaskDTO) => void },
+): Promise<FileIngestResultDTO> {
+  const interval = 900;
+  while (true) {
+    if (opts?.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const task = await getFileIngestTaskRequest(token, taskId);
+    opts?.onIngestProgress?.(task);
+    if (task.status === "completed") {
+      const raw = task.result;
+      if (raw && typeof raw === "object") {
+        return mapTaskResultToFileIngest(raw as Record<string, unknown>);
+      }
+      throw new Error("Ingest completed without result payload");
+    }
+    if (task.status === "failed") {
+      throw new Error(task.error_message?.trim() || "File ingest failed");
+    }
+    await sleepMs(interval);
+  }
+}
+
+export async function getFileIngestTaskRequest(token: string, taskId: string): Promise<FileIngestTaskDTO> {
+  const res = await fetch(`${API_BASE}/files/ingest-tasks/${encodeURIComponent(taskId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: FileIngestTaskDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load ingest task");
+  }
+  const row = data.data;
+  if (!row || typeof row !== "object") {
+    throw new Error("Invalid ingest task response");
+  }
+  return row;
+}
+
+export async function listActiveFileIngestTasksRequest(token: string): Promise<FileIngestTaskDTO[]> {
+  const res = await fetch(`${API_BASE}/files/ingest-tasks?active=1`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { tasks?: FileIngestTaskDTO[] } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list ingest tasks");
+  }
+  const tasks = data.data?.tasks;
+  return Array.isArray(tasks) ? tasks : [];
+}
 
 function putFileXHR(
   url: string,
@@ -1654,11 +1751,25 @@ export async function ingestInstanceFile(
   token: string,
   instanceId: string,
   file: File,
-  options?: IngestInstanceFileOptions,
-): Promise<FileIngestResultDTO> {
+  options: IngestInstanceFileOptions & { detach: true },
+): Promise<FileIngestAsyncSubmitted>;
+export async function ingestInstanceFile(
+  token: string,
+  instanceId: string,
+  file: File,
+  options?: IngestInstanceFileOptions & { detach?: false },
+): Promise<FileIngestResultDTO>;
+export async function ingestInstanceFile(
+  token: string,
+  instanceId: string,
+  file: File,
+  options?: IngestInstanceFileOptions & { detach?: boolean },
+): Promise<FileIngestResultDTO | FileIngestAsyncSubmitted> {
   const userId = options?.userId;
   const signal = options?.signal;
   const onUploadProgress = options?.onUploadProgress;
+  const detach = options?.detach === true;
+  const onIngestProgress = options?.onIngestProgress;
   const mime = file.type && file.type.length > 0 ? file.type : "application/octet-stream";
   const presRes = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/presign`, {
     method: "POST",
@@ -1695,22 +1806,42 @@ export async function ingestInstanceFile(
       onUploadProgress(file.size, file.size);
     }
 
-    const completeRes = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/complete`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        object_key,
-        filename: file.name,
-        mime_type: mime,
-        ...(userId ? { user_id: userId } : {}),
-      }),
-      signal,
-    });
-    const completeData = (await parseJson(completeRes)) as { data: FileIngestResultDTO } & Partial<ApiErrBody>;
+    const completeRes = await fetch(
+      `${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/complete?async=1`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          object_key,
+          filename: file.name,
+          mime_type: mime,
+          ...(userId ? { user_id: userId } : {}),
+        }),
+        signal,
+      },
+    );
+    const completeData = (await parseJson(completeRes)) as {
+      data?: FileIngestResultDTO & { task_id?: string; status?: string };
+    } & Partial<ApiErrBody>;
+
+    if (completeRes.status === 202 && completeData.data?.task_id) {
+      if (detach) {
+        return { async: true, task_id: completeData.data.task_id };
+      }
+      return await pollFileIngestTaskUntilDone(token, completeData.data.task_id, {
+        signal,
+        onIngestProgress,
+      });
+    }
+
     if (!completeRes.ok) {
       throw new Error(completeData.error?.message ?? "File ingest failed after upload");
     }
-    return completeData.data;
+    const d = completeData.data;
+    if (d && typeof d.chunks_added === "number") {
+      return d as FileIngestResultDTO;
+    }
+    throw new Error(completeData.error?.message ?? "File ingest failed after upload");
   }
 
   if (!presRes.ok && presData.error?.code !== "STORAGE_NOT_CONFIGURED") {
@@ -1721,6 +1852,9 @@ export async function ingestInstanceFile(
   fd.append("file", file);
   if (userId) {
     fd.append("user_id", userId);
+  }
+  if (detach) {
+    throw new Error("Detach mode requires object storage (presigned upload).");
   }
   if (onUploadProgress && file.size > 0) {
     onUploadProgress(0, file.size);

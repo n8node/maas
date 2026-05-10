@@ -31,11 +31,12 @@ type FileIngestResult struct {
 }
 
 type FileIngestInput struct {
-	Filename            string
-	MimeType            string
-	Body                []byte
-	UserScope           *string
-	ExistingObjectKey   *string // optional: object already in bucket (browser-direct upload)
+	Filename          string
+	MimeType          string
+	Body              []byte
+	UserScope         *string
+	ExistingObjectKey *string // optional: object already in bucket (browser-direct upload)
+	IngestTaskID      *uuid.UUID
 }
 
 func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) {
@@ -90,6 +91,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 	if text == "" {
 		return nil, fmt.Errorf("no extractable text from file")
 	}
+	s.updateIngestTaskProgress(ctx, in.IngestTaskID, "extract", 0.06)
 
 	mimeType := strings.TrimSpace(in.MimeType)
 	if mimeType == "" {
@@ -98,6 +100,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 
 	switch inst.MemoryType {
 	case "wiki":
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.12)
 		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
 			Text:        text,
 			SourceTitle: name,
@@ -125,6 +128,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if len(chunks) == 0 {
 			return nil, ErrEmptyContent
 		}
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "chunk", 0.1)
 
 		var totalTok int64
 		for _, c := range chunks {
@@ -153,12 +157,20 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 
+		nBatches := (len(chunks) + embedBatchSize - 1) / embedBatchSize
+		if nBatches < 1 {
+			nBatches = 1
+		}
 		var inserted []uuid.UUID
+		batchIdx := 0
 		for i := 0; i < len(chunks); i += embedBatchSize {
 			j := i + embedBatchSize
 			if j > len(chunks) {
 				j = len(chunks)
 			}
+			prog := float32(0.12 + 0.85*float32(batchIdx)/float32(nBatches))
+			s.updateIngestTaskProgress(ctx, in.IngestTaskID, "embedding", prog)
+			batchIdx++
 			batch := chunks[i:j]
 			vecs, err := s.embed.Embed(ctx, batch)
 			if err != nil {
@@ -212,6 +224,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mime, in.Body, in.ExistingObjectKey, &srcID, nil)
 		return fr, nil
 	case "graph":
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
 		label := strings.TrimSuffix(name, filepath.Ext(name))
 		if strings.TrimSpace(label) == "" {
 			label = "upload"
@@ -230,6 +243,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil
 	case "episodic":
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
 		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
 			Text:        text,
 			SourceLabel: name,
@@ -244,6 +258,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil
 	case "reflective":
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
 		if reflectiveConsentRequired(inst) {
 			return nil, fmt.Errorf("reflective instance requires consent on text ingest; use POST /ingest with consent, or disable consent in settings")
 		}
@@ -265,6 +280,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil
 	case "working":
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
 		payload, err := json.Marshal(map[string]string{
 			"source": name,
 			"text":   text,

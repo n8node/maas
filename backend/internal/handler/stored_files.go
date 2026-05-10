@@ -242,3 +242,98 @@ func (h *StoredFiles) BulkDelete(w http.ResponseWriter, r *http.Request) {
 		"error":   firstErr,
 	}})
 }
+
+func fileIngestTaskToJSON(t memory.FileIngestTask) map[string]any {
+	m := map[string]any{
+		"id":             t.ID.String(),
+		"instance_id":    t.InstanceID.String(),
+		"instance_name":  t.InstanceName,
+		"memory_type":    t.MemoryType,
+		"object_key":     t.ObjectKey,
+		"filename":       t.Filename,
+		"mime_type":      t.MimeType,
+		"byte_size":      t.ByteSize,
+		"status":         t.Status,
+		"progress":       t.Progress,
+		"stage":          t.Stage,
+		"error_message":  t.ErrorMessage,
+		"created_at":     t.CreatedAt.UTC().Format(timeRFC3339Milli),
+		"started_at":     nil,
+		"completed_at":   nil,
+		"result":         nil,
+		"user_id":        nil,
+	}
+	if t.ScopeUserID != nil {
+		m["user_id"] = *t.ScopeUserID
+	}
+	if t.StartedAt != nil {
+		m["started_at"] = t.StartedAt.UTC().Format(timeRFC3339Milli)
+	}
+	if t.CompletedAt != nil {
+		m["completed_at"] = t.CompletedAt.UTC().Format(timeRFC3339Milli)
+	}
+	if len(t.Result) > 0 {
+		var raw any
+		if err := json.Unmarshal(t.Result, &raw); err == nil {
+			m["result"] = raw
+		}
+	}
+	return m
+}
+
+// IngestTasksList is GET /files/ingest-tasks?active=1 — for dashboard polling.
+func (h *StoredFiles) IngestTasksList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	activeOnly := strings.TrimSpace(r.URL.Query().Get("active")) == "1" || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("active")), "true")
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	if !activeOnly {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "use active=1")
+		return
+	}
+	list, err := h.svc.ListActiveFileIngestTasks(r.Context(), p.UserID, limit)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, t := range list {
+		out = append(out, fileIngestTaskToJSON(t))
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"tasks": out}})
+}
+
+// IngestTaskGet is GET /files/ingest-tasks/{taskId}.
+func (h *StoredFiles) IngestTaskGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "taskId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid task id")
+		return
+	}
+	t, err := h.svc.GetFileIngestTask(r.Context(), p.UserID, id)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "task not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": fileIngestTaskToJSON(t)})
+}

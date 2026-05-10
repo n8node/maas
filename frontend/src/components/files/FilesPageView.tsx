@@ -2,14 +2,17 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import {
   billingMeRequest,
   ingestInstanceFile,
   listInstances,
   listStoredFilesRequest,
+  listActiveFileIngestTasksRequest,
+  getFileIngestTaskRequest,
   storedFileDownloadUrlRequest,
+  type FileIngestTaskDTO,
   type MemoryInstanceDTO,
   type StoredFileDTO,
   type StoredFilesOverviewDTO,
@@ -116,6 +119,36 @@ function formatUploaded(iso: string): string {
   }
 }
 
+function embedLinkCell(row: StoredFileDTO): ReactNode {
+  if (row.memory_type === "rag" && row.rag_source_id) {
+    return (
+      <Link
+        href={`/instances/${row.instance_id}/files/${row.rag_source_id}`}
+        className="text-[12px] font-medium text-[#185fa5] hover:underline"
+        onClick={(e) => e.stopPropagation()}
+      >
+        View vectors
+      </Link>
+    );
+  }
+  if (row.memory_type === "wiki" && row.wiki_source_id) {
+    return (
+      <Link
+        href={`/instances/${row.instance_id}`}
+        className="text-[12px] font-medium text-[#185fa5] hover:underline"
+        onClick={(e) => e.stopPropagation()}
+      >
+        Open wiki
+      </Link>
+    );
+  }
+  return (
+    <span className="text-[var(--text3)]" title="No vector index for this file type">
+      —
+    </span>
+  );
+}
+
 function segClassForCategory(cat: string): string {
   switch (cat) {
     case "pdf":
@@ -167,7 +200,7 @@ function ingestFileClientGate(filename: string): { ok: true } | { ok: false; rea
   return { ok: false, reason: `Unsupported type .${ext} for file ingest.` };
 }
 
-type UploadRowStatus = "queued" | "uploading" | "done" | "error" | "skipped";
+type UploadRowStatus = "queued" | "uploading" | "processing" | "done" | "error" | "skipped";
 
 type UploadRow = {
   id: string;
@@ -177,6 +210,7 @@ type UploadRow = {
   status: UploadRowStatus;
   progress: number;
   detail?: string;
+  taskId?: string;
 };
 
 type UploadSession = {
@@ -220,6 +254,10 @@ export function FilesPageView() {
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelFile, setPanelFile] = useState<StoredFileDTO | null>(null);
+
+  /** Server-side ingest jobs (queued/processing); survives page reload. */
+  const [bgIngestTasks, setBgIngestTasks] = useState<FileIngestTaskDTO[]>([]);
+  const resolvingTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [masterChecked, setMasterChecked] = useState(false);
@@ -323,6 +361,28 @@ export function FilesPageView() {
     void loadFiles();
   }, [loadFiles]);
 
+  useEffect(() => {
+    if (!token) {
+      setBgIngestTasks([]);
+      return;
+    }
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const tasks = await listActiveFileIngestTasksRequest(token);
+        if (!cancelled) setBgIngestTasks(tasks);
+      } catch {
+        if (!cancelled) setBgIngestTasks([]);
+      }
+    };
+    void tick();
+    const id = setInterval(tick, 2000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [token]);
+
   const selectedCount = useMemo(() => Object.values(selected).filter(Boolean).length, [selected]);
 
   const toggleRow = (id: string, checked: boolean) => {
@@ -362,6 +422,55 @@ export function FilesPageView() {
     await loadFiles();
   }, [loadOverview, loadFiles]);
 
+  useEffect(() => {
+    if (!uploadSession || !token) return;
+    for (const r of uploadSession.rows) {
+      if (r.status !== "processing" || !r.taskId) continue;
+      if (bgIngestTasks.some((t) => t.id === r.taskId)) continue;
+      const tid = r.taskId;
+      if (resolvingTaskIdsRef.current.has(tid)) continue;
+      resolvingTaskIdsRef.current.add(tid);
+      void getFileIngestTaskRequest(token, tid)
+        .then((t) => {
+          resolvingTaskIdsRef.current.delete(tid);
+          if (t.status === "completed") {
+            setUploadSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    rows: prev.rows.map((row) =>
+                      row.taskId === tid ? { ...row, status: "done" as const, progress: 100, detail: undefined } : row,
+                    ),
+                  }
+                : prev,
+            );
+            void refreshAll();
+          } else if (t.status === "failed") {
+            setUploadSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    rows: prev.rows.map((row) =>
+                      row.taskId === tid
+                        ? {
+                            ...row,
+                            status: "error" as const,
+                            progress: 100,
+                            detail: t.error_message?.trim() || "Ingest failed",
+                          }
+                        : row,
+                    ),
+                  }
+                : prev,
+            );
+          }
+        })
+        .catch(() => {
+          resolvingTaskIdsRef.current.delete(tid);
+        });
+    }
+  }, [uploadSession, bgIngestTasks, token, refreshAll]);
+
   const onBulkDelete = async () => {
     if (!token || selectedCount === 0) return;
     const ids = Object.entries(selected)
@@ -393,7 +502,10 @@ export function FilesPageView() {
   };
 
   const uploadPipelineActive = useMemo(
-    () => uploadSession?.rows.some((r) => r.status === "queued" || r.status === "uploading") ?? false,
+    () =>
+      uploadSession?.rows.some(
+        (r) => r.status === "queued" || r.status === "uploading" || r.status === "processing",
+      ) ?? false,
     [uploadSession],
   );
 
@@ -407,6 +519,10 @@ export function FilesPageView() {
         loaded += r.size;
       } else if (r.status === "uploading") {
         loaded += r.size * (r.progress / 100);
+      } else if (r.status === "processing") {
+        const t = r.taskId ? bgIngestTasks.find((x) => x.id === r.taskId) : undefined;
+        const p = t != null ? Math.round(Number(t.progress ?? 0) * 100) : r.progress;
+        loaded += r.size * (Math.min(100, Math.max(0, p)) / 100);
       }
     }
     const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
@@ -417,7 +533,7 @@ export function FilesPageView() {
     const failed = uploadSession.rows.filter((r) => r.status === "error").length;
     const skipped = uploadSession.rows.filter((r) => r.status === "skipped").length;
     return { loaded, total, pct, resolved, succeeded, failed, skipped, totalCount: uploadSession.rows.length };
-  }, [uploadSession]);
+  }, [uploadSession, bgIngestTasks]);
 
   const cancelUploadBatch = useCallback(() => {
     uploadCancelRequested.current = true;
@@ -501,8 +617,9 @@ export function FilesPageView() {
         );
 
         try {
-          await ingestInstanceFile(token, instanceId, row.file, {
+          const out = await ingestInstanceFile(token, instanceId, row.file, {
             signal: ac.signal,
+            detach: true,
             onUploadProgress: (loaded, tot) => {
               const p = tot > 0 ? Math.min(100, Math.round((loaded / tot) * 100)) : 0;
               setUploadSession((prev) =>
@@ -515,16 +632,20 @@ export function FilesPageView() {
               );
             },
           });
-          setUploadSession((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  rows: prev.rows.map((r) =>
-                    r.id === row.id ? { ...r, status: "done" as const, progress: 100 } : r,
-                  ),
-                }
-              : null,
-          );
+          if ("async" in out && out.async) {
+            setUploadSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    rows: prev.rows.map((r) =>
+                      r.id === row.id
+                        ? { ...r, status: "processing" as const, progress: 0, taskId: out.task_id }
+                        : r,
+                    ),
+                  }
+                : null,
+            );
+          }
         } catch (e) {
           const isAbort =
             (e instanceof DOMException && e.name === "AbortError") ||
@@ -646,6 +767,7 @@ export function FilesPageView() {
                   <span className="upload-queue-status" aria-hidden>
                     {r.status === "done" ? "✓" : null}
                     {r.status === "uploading" ? "◐" : null}
+                    {r.status === "processing" ? "◑" : null}
                     {r.status === "queued" ? "○" : null}
                     {r.status === "error" ? "!" : null}
                     {r.status === "skipped" ? "—" : null}
@@ -659,7 +781,16 @@ export function FilesPageView() {
                     ) : null}
                   </div>
                   <span className="upload-queue-meta">
-                    {r.status === "uploading" ? `${r.progress}%` : formatBytes(r.size)}
+                    {r.status === "uploading" ? `${r.progress}%` : null}
+                    {r.status === "processing"
+                      ? (() => {
+                          const t = r.taskId ? bgIngestTasks.find((x) => x.id === r.taskId) : undefined;
+                          const pp = t != null ? Math.round(Number(t.progress ?? 0) * 100) : r.progress;
+                          const st = t?.stage ? String(t.stage) : "processing";
+                          return `${st} · ${pp}%`;
+                        })()
+                      : null}
+                    {r.status !== "uploading" && r.status !== "processing" ? formatBytes(r.size) : null}
                   </span>
                 </li>
               ))}
@@ -888,9 +1019,9 @@ export function FilesPageView() {
           </div>
 
           <div className="tbl">
-            {listLoading ? (
+            {listLoading && files.length === 0 && bgIngestTasks.length === 0 ? (
               <div className="files-tbl-loading">Loading…</div>
-            ) : files.length === 0 ? (
+            ) : files.length === 0 && bgIngestTasks.length === 0 ? (
               <div className="files-empty">
                 <div className="files-empty-inner">
                   <div className="files-empty-ico" aria-hidden>
@@ -940,9 +1071,62 @@ export function FilesPageView() {
                   <div className="th">Status</div>
                   <div className="th">Converter</div>
                   <div className="th r">Tokens</div>
+                  <div className="th">Embeddings</div>
                   <div className="th">Uploaded</div>
                   <div className="th" />
                 </div>
+                {bgIngestTasks.map((t) => {
+                  const progPct = Math.round(Number(t.progress ?? 0) * 100);
+                  const mt = (t.mime_type ?? "").includes("/")
+                    ? (t.mime_type.split("/")[1] ?? "").slice(0, 8)
+                    : "file";
+                  return (
+                    <div key={`ingest-${t.id}`} className="tbl-row tbl-row-bg-task" role="status" aria-live="polite">
+                      <div className="td" />
+                      <div className="td">
+                        <div className="file-cell">
+                          <div className="file-ico fi-doc" aria-hidden>
+                            ⏳
+                          </div>
+                          <div className="file-info">
+                            <div className="file-name">{t.filename}</div>
+                            <div className="file-src">
+                              {shortenId(t.id)} · {objectKeyTail(t.object_key)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="td">
+                        <span className={clsx("badge", badgeClass(t.memory_type))}>
+                          {instanceLabel(t.instance_name, t.memory_type)}
+                        </span>
+                      </div>
+                      <div className="td">
+                        <span className="fmt-tag">{mt || "—"}</span>
+                      </div>
+                      <div className="td r mono">{formatBytes(t.byte_size)}</div>
+                      <div className="td">
+                        <span className="st-pill st-processing">
+                          <span className="st-dot" />
+                          {t.status === "queued" ? "Queued" : `${t.stage || "Processing"} · ${progPct}%`}
+                        </span>
+                      </div>
+                      <div className="td">
+                        <span className="conv-cell">—</span>
+                      </div>
+                      <div className="td r">
+                        <span className="mono" style={{ color: "var(--text3)" }}>
+                          —
+                        </span>
+                      </div>
+                      <div className="td">
+                        <span style={{ color: "var(--text3)" }}>—</span>
+                      </div>
+                      <div className="td mono">{formatUploaded(t.created_at)}</div>
+                      <div className="td" />
+                    </div>
+                  );
+                })}
                 {files.map((row) => (
                   <div
                     key={row.id}
@@ -1002,6 +1186,7 @@ export function FilesPageView() {
                         </span>
                       )}
                     </div>
+                    <div className="td">{embedLinkCell(row)}</div>
                     <div className="td mono">{formatUploaded(row.created_at)}</div>
                     <div className="td">
                       <button
@@ -1156,7 +1341,16 @@ export function FilesPageView() {
                     <div className="lc-step">
                       <div className="lc-dot" style={{ background: "#185fa5" }} />
                       <span className="lc-label">RAG source</span>
-                      <span className="lc-val">{panelFile.rag_source_id}</span>
+                      <span className="lc-val">
+                        <Link
+                          href={`/instances/${panelFile.instance_id}/files/${panelFile.rag_source_id}`}
+                          className="text-accent underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          View embeddings
+                        </Link>
+                        <span className="text-[var(--text3)]"> · {panelFile.rag_source_id}</span>
+                      </span>
                     </div>
                   ) : null}
                   {panelFile.wiki_source_id ? (
