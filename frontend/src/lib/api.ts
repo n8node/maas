@@ -1672,6 +1672,122 @@ export async function ingestInstanceFile(
   return data.data;
 }
 
+export type StoredFilesOverviewDTO = {
+  total_files: number;
+  total_bytes: number;
+  instance_count: number;
+  object_storage_enabled: boolean;
+  by_type: { category: string; bytes: number }[];
+  by_instance: { instance_id: string; instance_name: string; memory_type: string; bytes: number }[];
+};
+
+export type StoredFileDTO = {
+  id: string;
+  instance_id: string;
+  instance_name: string;
+  memory_type: string;
+  filename: string;
+  mime_type: string;
+  format: string;
+  byte_size: number;
+  object_key: string;
+  rag_source_id: string | null;
+  wiki_source_id: string | null;
+  primary_source_id: string;
+  tokens_rag_total: number | null;
+  status: string;
+  converter: string;
+  created_at: string;
+};
+
+export async function storedFilesOverviewRequest(token: string): Promise<StoredFilesOverviewDTO> {
+  const res = await fetch(`${API_BASE}/files/overview`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data: StoredFilesOverviewDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load files overview");
+  }
+  return data.data;
+}
+
+export type StoredFilesListMeta = { total: number; page: number; per_page: number };
+
+export async function listStoredFilesRequest(
+  token: string,
+  params: {
+    page?: number;
+    per_page?: number;
+    q?: string;
+    sort?: string;
+    instance_id?: string;
+    category?: string;
+  },
+): Promise<{ files: StoredFileDTO[]; meta: StoredFilesListMeta }> {
+  const sp = new URLSearchParams();
+  if (params.page != null) sp.set("page", String(params.page));
+  if (params.per_page != null) sp.set("per_page", String(params.per_page));
+  if (params.q) sp.set("q", params.q);
+  if (params.sort) sp.set("sort", params.sort);
+  if (params.instance_id) sp.set("instance_id", params.instance_id);
+  if (params.category) sp.set("category", params.category);
+  const qs = sp.toString();
+  const res = await fetch(`${API_BASE}/files${qs ? `?${qs}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as {
+    data?: { files: StoredFileDTO[]; meta: StoredFilesListMeta };
+  } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load files");
+  }
+  if (!data.data?.files || !data.data.meta) {
+    throw new Error("Invalid files response");
+  }
+  return data.data;
+}
+
+export async function deleteStoredFileRequest(token: string, fileId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok && res.status !== 204) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not delete file");
+  }
+}
+
+export async function bulkDeleteStoredFilesRequest(token: string, ids: string[]): Promise<{ deleted: number }> {
+  const res = await fetch(`${API_BASE}/files/bulk-delete`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ids }),
+  });
+  const data = (await parseJson(res)) as { data?: { deleted: number } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not delete files");
+  }
+  return { deleted: data.data?.deleted ?? 0 };
+}
+
+export async function storedFileDownloadUrlRequest(token: string, fileId: string): Promise<string> {
+  const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}/download-url`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { url: string } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not get download URL");
+  }
+  if (!data.data?.url) {
+    throw new Error("Missing download URL");
+  }
+  return data.data.url;
+}
+
 export type SourceChunkDTO = {
   id: string;
   content: string;

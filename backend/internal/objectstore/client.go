@@ -267,6 +267,23 @@ func (c *Client) PresignPut(ctx context.Context, objectKey, contentType string, 
 	return out.URL, h, nil
 }
 
+// PresignGet returns a time-limited URL to download an object (GET).
+func (c *Client) PresignGet(ctx context.Context, objectKey string, exp time.Duration) (url string, err error) {
+	cli, r, err := c.s3Client(ctx)
+	if err != nil {
+		return "", err
+	}
+	pc := s3.NewPresignClient(cli)
+	out, err := pc.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(r.Bucket),
+		Key:    aws.String(strings.TrimSpace(objectKey)),
+	}, s3.WithPresignExpires(exp))
+	if err != nil {
+		return "", err
+	}
+	return out.URL, nil
+}
+
 // BuildObjectKey returns a unique object key scoped to user and instance.
 func BuildObjectKey(userID, instanceID uuid.UUID, filename string) string {
 	return fmt.Sprintf("memory-uploads/%s/%s/%s/%s", userID.String(), instanceID.String(), uuid.New().String(), sanitizeFilename(filename))

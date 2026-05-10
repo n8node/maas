@@ -74,8 +74,9 @@ func New(opts Options) http.Handler {
 	}
 	memSvc := memory.NewService(opts.Pool, bill, memOpts...)
 	agentSvc := agent.NewService(opts.Pool, memSvc)
-	instH := handler.NewInstances(memSvc)
-	wikiH := handler.NewWiki(memSvc)
+		instH := handler.NewInstances(memSvc)
+		storedFilesH := handler.NewStoredFiles(memSvc)
+		wikiH := handler.NewWiki(memSvc)
 	ragH := handler.NewRag(memSvc)
 	agentsH := handler.NewAgents(agentSvc)
 	authDeps := appmw.AuthDeps{Cfg: opts.Config, Users: userRepo, Keys: keyRepo}
@@ -159,6 +160,14 @@ func New(opts Options) http.Handler {
 			r.Delete("/{id}", instH.Delete)
 			r.Post("/{id}/ingest", instH.Ingest)
 			r.Post("/{id}/query", instH.Query)
+		})
+
+		r.With(authRoute).Route("/files", func(r chi.Router) {
+			r.Get("/overview", storedFilesH.Overview)
+			r.Get("/", storedFilesH.List)
+			r.Post("/bulk-delete", storedFilesH.BulkDelete)
+			r.Get("/{id}/download-url", storedFilesH.DownloadURL)
+			r.Delete("/{id}", storedFilesH.Delete)
 		})
 
 		r.With(authRoute, appmw.RequireSuperAdmin).Get("/admin/ping", handler.AdminPing)

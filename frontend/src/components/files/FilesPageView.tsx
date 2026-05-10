@@ -1,278 +1,265 @@
 "use client";
 
 import clsx from "clsx";
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import {
+  billingMeRequest,
+  ingestInstanceFile,
+  listInstances,
+  listStoredFilesRequest,
+  storedFileDownloadUrlRequest,
+  type MemoryInstanceDTO,
+  type StoredFileDTO,
+  type StoredFilesOverviewDTO,
+  bulkDeleteStoredFilesRequest,
+  deleteStoredFileRequest,
+  storedFilesOverviewRequest,
+} from "@/lib/api";
+import { getToken } from "@/lib/token";
 
 import "./files-page.css";
 
-type FileRowData = {
-  id: string;
-  icon: string;
-  iconCls: string;
-  name: string;
-  subline: string;
-  instanceLabel: string;
-  instanceBadge: "b-wiki" | "b-rag" | "b-episodic" | "b-graph" | "b-reflective" | "b-working";
-  fmt: string;
-  size: string;
-  status: "indexed" | "processing" | "queued" | "failed";
-  conv: string;
-  convFree: boolean;
-  tokens: React.ReactNode;
-  uploaded: string;
-  panelSrc: string;
-  /** Tab filters */
-  isProcessing: boolean;
-  isFailed: boolean;
-  isDocsPdf: boolean;
-  isAv: boolean;
-  isImage: boolean;
-};
+type TabId = "all" | "docs" | "av" | "images";
 
-const ROWS: FileRowData[] = [
-  {
-    id: "r0",
-    icon: "📄",
-    iconCls: "fi-pdf",
-    name: "Q3 Product Roadmap.pdf",
-    subline: "src_4a2f · label: roadmap",
-    instanceLabel: "Wiki — Docs",
-    instanceBadge: "b-wiki",
-    fmt: "pdf_text",
-    size: "2.4 MB",
-    status: "indexed",
-    conv: "Docling",
-    convFree: true,
-    tokens: <span style={{ color: "#3b6d11", fontSize: 10, fontWeight: 500 }}>free</span>,
-    uploaded: "12 May 09:14",
-    panelSrc: "source_id: src_4a2f · Wiki — Docs",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: true,
-    isAv: false,
-    isImage: false,
-  },
-  {
-    id: "r1",
-    icon: "🎵",
-    iconCls: "fi-audio",
-    name: "customer-interview-alex.mp3",
-    subline: "task_7d93 · label: interview · 47 min 20 sec",
-    instanceLabel: "Episodic — CRM",
-    instanceBadge: "b-episodic",
-    fmt: "mp3",
-    size: "43.1 MB",
-    status: "processing",
-    conv: "whisper-1",
-    convFree: false,
-    tokens: <span className="mono">~9 400</span>,
-    uploaded: "12 May 08:51",
-    panelSrc: "task_id: task_7d93 · Episodic — CRM",
-    isProcessing: true,
-    isFailed: false,
-    isDocsPdf: false,
-    isAv: true,
-    isImage: false,
-  },
-  {
-    id: "r2",
-    icon: "📘",
-    iconCls: "fi-doc",
-    name: "Architecture Decision Record v2.docx",
-    subline: "src_7c19 · label: adr",
-    instanceLabel: "RAG — Codebase",
-    instanceBadge: "b-rag",
-    fmt: "docx",
-    size: "890 KB",
-    status: "indexed",
-    conv: "Docling",
-    convFree: true,
-    tokens: <span style={{ color: "#3b6d11", fontSize: 10, fontWeight: 500 }}>free</span>,
-    uploaded: "11 May 17:33",
-    panelSrc: "source_id: src_7c19 · RAG — Codebase",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: true,
-    isAv: false,
-    isImage: false,
-  },
-  {
-    id: "r3",
-    icon: "🖼️",
-    iconCls: "fi-img",
-    name: "whiteboard-sprint-planning.jpg",
-    subline: "src_2b77 · label: sprint-23 · 4032×3024 px",
-    instanceLabel: "Wiki — Ops",
-    instanceBadge: "b-wiki",
-    fmt: "jpg/ocr",
-    size: "6.1 MB",
-    status: "indexed",
-    conv: "vision OCR",
-    convFree: false,
-    tokens: <span className="mono">720</span>,
-    uploaded: "11 May 14:07",
-    panelSrc: "source_id: src_2b77 · Wiki — Ops",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: false,
-    isAv: false,
-    isImage: true,
-  },
-  {
-    id: "r4",
-    icon: "🎬",
-    iconCls: "fi-video",
-    name: "demo-recording-2025-05-10.mp4",
-    subline: "task_e551 · label: demo · 12 min 48 sec · audio via ffmpeg",
-    instanceLabel: "Reflective — Coach",
-    instanceBadge: "b-reflective",
-    fmt: "mp4",
-    size: "187 MB",
-    status: "queued",
-    conv: "whisper-1",
-    convFree: false,
-    tokens: <span className="mono">~2 560</span>,
-    uploaded: "11 May 11:22",
-    panelSrc: "task_id: task_e551 · Reflective — Coach",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: false,
-    isAv: true,
-    isImage: false,
-  },
-  {
-    id: "r5",
-    icon: "📊",
-    iconCls: "fi-sheet",
-    name: "revenue-by-region-2024.xlsx",
-    subline: "src_9f04 · label: finance · 3 sheets → markdown",
-    instanceLabel: "Graph — Analytics",
-    instanceBadge: "b-graph",
-    fmt: "xlsx",
-    size: "412 KB",
-    status: "indexed",
-    conv: "Docling",
-    convFree: true,
-    tokens: <span style={{ color: "#3b6d11", fontSize: 10, fontWeight: 500 }}>free</span>,
-    uploaded: "10 May 18:44",
-    panelSrc: "source_id: src_9f04 · Graph — Analytics",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: true,
-    isAv: false,
-    isImage: false,
-  },
-  {
-    id: "r6",
-    icon: "📄",
-    iconCls: "fi-pdf",
-    name: "scanned-contract-nda-2024.pdf",
-    subline: "task_3c18 · label: legal · 8 pages · no text layer",
-    instanceLabel: "RAG — Legal",
-    instanceBadge: "b-rag",
-    fmt: "pdf/ocr",
-    size: "5.7 MB",
-    status: "failed",
-    conv: "vision OCR",
-    convFree: false,
-    tokens: (
-      <span className="mono" style={{ color: "var(--text3)" }}>
-        —
-      </span>
-    ),
-    uploaded: "10 May 15:03",
-    panelSrc: "task_id: task_3c18 · RAG — Legal",
-    isProcessing: false,
-    isFailed: true,
-    isDocsPdf: true,
-    isAv: false,
-    isImage: false,
-  },
-  {
-    id: "r7",
-    icon: "📝",
-    iconCls: "fi-text",
-    name: "system-prompt-v7.md",
-    subline: "src_1e88 · label: prompts",
-    instanceLabel: "Working — Agent",
-    instanceBadge: "b-working",
-    fmt: "md",
-    size: "18 KB",
-    status: "indexed",
-    conv: "Direct",
-    convFree: true,
-    tokens: <span style={{ color: "#3b6d11", fontSize: 10, fontWeight: 500 }}>free</span>,
-    uploaded: "9 May 10:11",
-    panelSrc: "source_id: src_1e88 · Working — Agent",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: true,
-    isAv: false,
-    isImage: false,
-  },
-  {
-    id: "r8",
-    icon: "📊",
-    iconCls: "fi-pptx",
-    name: "investor-deck-seed-round.pptx",
-    subline: "src_c3a1 · label: pitch · 24 slides",
-    instanceLabel: "RAG — Codebase",
-    instanceBadge: "b-rag",
-    fmt: "pptx",
-    size: "3.2 MB",
-    status: "indexed",
-    conv: "Docling",
-    convFree: true,
-    tokens: <span style={{ color: "#3b6d11", fontSize: 10, fontWeight: 500 }}>free</span>,
-    uploaded: "8 May 22:07",
-    panelSrc: "source_id: src_c3a1 · RAG — Codebase",
-    isProcessing: false,
-    isFailed: false,
-    isDocsPdf: true,
-    isAv: false,
-    isImage: false,
-  },
-];
-
-const PANEL_ICONS: { icon: string; iconCls: string; name: string; panelSrc: string }[] = ROWS.map((r) => ({
-  icon: r.icon,
-  iconCls: r.iconCls,
-  name: r.name,
-  panelSrc: r.panelSrc,
-}));
-
-type TabId = "all" | "processing" | "failed" | "docs" | "av" | "images";
-
-/** Like `filterRows()` in files-page.html: only search filters; tabs are visual. */
-function rowMatchesSearch(row: FileRowData, q: string): boolean {
-  if (!q) return true;
-  const hay = `${row.name} ${row.subline} ${row.instanceLabel} ${row.fmt} ${row.conv}`.toLowerCase();
-  return hay.includes(q);
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
 
+function pct(part: number, whole: number): string {
+  if (whole <= 0) return "0";
+  return Math.min(100, Math.round((part / whole) * 100)).toString();
+}
+
+function badgeClass(memoryType: string): string {
+  switch (memoryType) {
+    case "rag":
+      return "b-rag";
+    case "wiki":
+      return "b-wiki";
+    case "episodic":
+      return "b-episodic";
+    case "graph":
+      return "b-graph";
+    case "reflective":
+      return "b-reflective";
+    case "working":
+      return "b-working";
+    default:
+      return "b-working";
+  }
+}
+
+function instanceLabel(name: string, memoryType: string): string {
+  const t = memoryType.charAt(0).toUpperCase() + memoryType.slice(1);
+  return `${t} — ${name}`;
+}
+
+function fileIcon(f: StoredFileDTO): string {
+  const fmt = f.format.toLowerCase();
+  if (fmt.includes("pdf")) return "📄";
+  if (["docx", "doc", "rtf", "odt"].some((x) => fmt.includes(x))) return "📘";
+  if (["xlsx", "xls", "csv"].some((x) => fmt.includes(x))) return "📊";
+  if (["pptx", "ppt"].some((x) => fmt.includes(x))) return "📊";
+  if (f.mime_type.startsWith("audio/")) return "🎵";
+  if (f.mime_type.startsWith("video/")) return "🎬";
+  if (f.mime_type.startsWith("image/")) return "🖼️";
+  if (fmt === "md" || fmt.includes("markdown")) return "📝";
+  return "📄";
+}
+
+function iconBoxClass(f: StoredFileDTO): string {
+  const m = f.mime_type.toLowerCase();
+  if (m.includes("pdf") || f.filename.toLowerCase().endsWith(".pdf")) return "fi-pdf";
+  if (m.startsWith("audio/")) return "fi-audio";
+  if (m.startsWith("video/")) return "fi-video";
+  if (m.startsWith("image/")) return "fi-img";
+  if (f.filename.toLowerCase().match(/\.(md|txt)$/)) return "fi-text";
+  if (f.filename.toLowerCase().match(/\.(xlsx?|csv)$/)) return "fi-sheet";
+  if (f.filename.toLowerCase().match(/\.pptx?$/)) return "fi-pptx";
+  if (f.filename.toLowerCase().match(/\.(docx?)$/)) return "fi-doc";
+  return "fi-doc";
+}
+
+function shortenId(id: string): string {
+  const s = id.replace(/-/g, "");
+  if (s.length <= 12) return id.slice(0, 8);
+  return `${s.slice(0, 4)}…${s.slice(-4)}`;
+}
+
+function formatUploaded(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString(undefined, {
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function segClassForCategory(cat: string): string {
+  switch (cat) {
+    case "pdf":
+      return "seg-pdf";
+    case "documents":
+      return "seg-doc";
+    case "audio":
+      return "seg-audio";
+    case "video":
+      return "seg-video";
+    case "images":
+      return "seg-img";
+    default:
+      return "seg-other";
+  }
+}
+
+const PER_PAGE = 20;
+
 export function FilesPageView() {
+  const token = getToken() ?? "";
+
+  const [overview, setOverview] = useState<StoredFilesOverviewDTO | null>(null);
+  const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
+  const [planMaxBytes, setPlanMaxBytes] = useState<number | null>(null);
+
+  const [files, setFiles] = useState<StoredFileDTO[]>([]);
+  const [listMeta, setListMeta] = useState({ total: 0, page: 1, per_page: PER_PAGE });
+  const [listLoading, setListLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
   const [tab, setTab] = useState<TabId>("all");
   const [search, setSearch] = useState("");
+  const [searchDebounced, setSearchDebounced] = useState("");
+  const [instanceFilter, setInstanceFilter] = useState("");
+  const [sort, setSort] = useState("newest");
+  const [page, setPage] = useState(1);
+
   const [dropOpen, setDropOpen] = useState(false);
+  const [uploadInstanceId, setUploadInstanceId] = useState("");
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelIdx, setPanelIdx] = useState(0);
+  const [panelFile, setPanelFile] = useState<StoredFileDTO | null>(null);
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
-  /** Header checkbox: only header click or Clear updates it (matches html mock). */
   const [masterChecked, setMasterChecked] = useState(false);
 
-  const searchNorm = useMemo(() => search.trim().toLowerCase(), [search]);
+  useEffect(() => {
+    const t = setTimeout(() => setSearchDebounced(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  const visibleCount = useMemo(
-    () => ROWS.filter((r) => rowMatchesSearch(r, searchNorm)).length,
-    [searchNorm],
-  );
+  useEffect(() => {
+    setPage(1);
+  }, [searchDebounced, instanceFilter, sort, tab]);
+
+  const loadOverview = useCallback(async () => {
+    if (!token) return;
+    try {
+      const o = await storedFilesOverviewRequest(token);
+      setOverview(o);
+    } catch {
+      setOverview(null);
+    }
+  }, [token]);
+
+  const loadBilling = useCallback(async () => {
+    if (!token) return;
+    try {
+      const b = await billingMeRequest(token);
+      const mb = b.plan?.max_storage_mb;
+      if (mb != null && mb > 0) {
+        setPlanMaxBytes(mb * 1024 * 1024);
+      } else {
+        setPlanMaxBytes(null);
+      }
+    } catch {
+      setPlanMaxBytes(null);
+    }
+  }, [token]);
+
+  const loadInstances = useCallback(async () => {
+    if (!token) return;
+    try {
+      const list = await listInstances(token);
+      setInstances(list);
+    } catch {
+      setInstances([]);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (instances.length === 0) return;
+    setUploadInstanceId((prev) => prev || instances[0]!.id);
+  }, [instances]);
+
+  const categoryParam = useMemo(() => {
+    switch (tab) {
+      case "docs":
+        return "docs";
+      case "av":
+        return "av";
+      case "images":
+        return "images";
+      default:
+        return "";
+    }
+  }, [tab]);
+
+  const loadFiles = useCallback(async () => {
+    if (!token) {
+      setFiles([]);
+      setListLoading(false);
+      return;
+    }
+    setListLoading(true);
+    setError(null);
+    try {
+      const { files: rows, meta } = await listStoredFilesRequest(token, {
+        page,
+        per_page: PER_PAGE,
+        q: searchDebounced || undefined,
+        sort,
+        instance_id: instanceFilter || undefined,
+        category: categoryParam || undefined,
+      });
+      setFiles(rows);
+      setListMeta(meta);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load files");
+      setFiles([]);
+    } finally {
+      setListLoading(false);
+    }
+  }, [token, page, searchDebounced, sort, instanceFilter, categoryParam]);
+
+  useEffect(() => {
+    void loadOverview();
+    void loadBilling();
+    void loadInstances();
+  }, [loadOverview, loadBilling, loadInstances]);
+
+  useEffect(() => {
+    void loadFiles();
+  }, [loadFiles]);
 
   const selectedCount = useMemo(() => Object.values(selected).filter(Boolean).length, [selected]);
 
   const toggleRow = (id: string, checked: boolean) => {
     setSelected((prev) => ({ ...prev, [id]: checked }));
   };
+
+  const idsOnPage = files.map((f) => f.id);
 
   const toggleAll = (checked: boolean) => {
     setMasterChecked(checked);
@@ -281,8 +268,8 @@ export function FilesPageView() {
       return;
     }
     const next: Record<string, boolean> = {};
-    for (const r of ROWS) next[r.id] = true;
-    setSelected(next);
+    for (const id of idsOnPage) next[id] = true;
+    setSelected((prev) => ({ ...prev, ...next }));
   };
 
   const clearSel = () => {
@@ -290,14 +277,85 @@ export function FilesPageView() {
     setMasterChecked(false);
   };
 
-  const openPanel = (idx: number) => {
-    setPanelIdx(idx);
+  const openPanel = (f: StoredFileDTO) => {
+    setPanelFile(f);
     setPanelOpen(true);
   };
 
-  const closePanel = () => setPanelOpen(false);
+  const closePanel = () => {
+    setPanelOpen(false);
+    setPanelFile(null);
+  };
 
-  const panel = PANEL_ICONS[panelIdx] ?? PANEL_ICONS[0];
+  const refreshAll = async () => {
+    await loadOverview();
+    await loadFiles();
+  };
+
+  const onBulkDelete = async () => {
+    if (!token || selectedCount === 0) return;
+    const ids = Object.entries(selected)
+      .filter(([, v]) => v)
+      .map(([k]) => k);
+    try {
+      await bulkDeleteStoredFilesRequest(token, ids);
+      clearSel();
+      await refreshAll();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+    }
+  };
+
+  const onDownloadSelected = async () => {
+    if (!token || selectedCount === 0) return;
+    const ids = Object.entries(selected)
+      .filter(([, v]) => v)
+      .map(([k]) => k);
+    for (const id of ids) {
+      try {
+        const url = await storedFileDownloadUrlRequest(token, id);
+        window.open(url, "_blank", "noopener,noreferrer");
+      } catch {
+        setError("Download requires object storage or failed for some files.");
+        break;
+      }
+    }
+  };
+
+  const onUpload = async (fileList: FileList | null) => {
+    if (!token || !fileList?.length || !uploadInstanceId) {
+      setUploadErr("Choose an instance and files.");
+      return;
+    }
+    setUploadBusy(true);
+    setUploadErr(null);
+    try {
+      for (let i = 0; i < fileList.length; i++) {
+        const file = fileList[i];
+        await ingestInstanceFile(token, uploadInstanceId, file);
+      }
+      setDropOpen(false);
+      await refreshAll();
+    } catch (e) {
+      setUploadErr(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setUploadBusy(false);
+    }
+  };
+
+  const totalBytes = overview?.total_bytes ?? 0;
+  const typeTotal = useMemo(
+    () => overview?.by_type.reduce((s, x) => s + x.bytes, 0) ?? 0,
+    [overview],
+  );
+  const maxInst = useMemo(
+    () => overview?.by_instance.reduce((m, x) => Math.max(m, x.bytes), 0) ?? 0,
+    [overview],
+  );
+
+  const storageCapPct = planMaxBytes && planMaxBytes > 0 ? pct(totalBytes, planMaxBytes) : null;
+
+  const totalPages = Math.max(1, Math.ceil(listMeta.total / PER_PAGE));
 
   return (
     <div className="mnq-files-page font-sans">
@@ -320,257 +378,218 @@ export function FilesPageView() {
 
         <div className="stat-strip">
           <div className="stat-cell">
-            <div className="sv">247</div>
+            <div className="sv">{overview?.total_files ?? "—"}</div>
             <div className="sk">Total files</div>
-            <div className="ss">across 8 instances</div>
+            <div className="ss">
+              {overview != null
+                ? `across ${overview.instance_count} instance${overview.instance_count === 1 ? "" : "s"}`
+                : "—"}
+            </div>
           </div>
           <div className="stat-cell">
-            <div className="sv sv-warn">3.8 GB</div>
+            <div className="sv sv-warn">{formatBytes(totalBytes)}</div>
             <div className="sk">Storage used</div>
-            <div className="ss">of 10 GB · 38%</div>
+            <div className="ss">
+              {planMaxBytes != null
+                ? `of ${formatBytes(planMaxBytes)} · ${storageCapPct}%`
+                : "originals tracked in your plan storage pool"}
+            </div>
           </div>
           <div className="stat-cell">
-            <div className="sv">128K</div>
-            <div className="sk">Conversion tokens</div>
-            <div className="ss">audio + vision this month</div>
+            <div className="sv">{overview?.object_storage_enabled ? "Yes" : "No"}</div>
+            <div className="sk">Direct upload</div>
+            <div className="ss">
+              {overview?.object_storage_enabled
+                ? "Browser → object storage → ingest"
+                : "Multipart ingest only"}
+            </div>
           </div>
           <div className="stat-cell">
-            <div className="sv sv-warn">2</div>
-            <div className="sk">Processing</div>
-            <div className="ss">files in queue now</div>
-          </div>
-          <div className="stat-cell">
-            <div className="sv sv-red">1</div>
-            <div className="sk">Failed</div>
-            <div className="ss">requires attention</div>
+            <div className="sv">{instances.length}</div>
+            <div className="sk">Instances</div>
+            <div className="ss">available for ingest</div>
           </div>
         </div>
 
         <div className="tab-bar" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "all"}
-            className={clsx("tab", tab === "all" && "active")}
-            onClick={() => setTab("all")}
-          >
-            All files <span className="tb">247</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "processing"}
-            className={clsx("tab", tab === "processing" && "active")}
-            onClick={() => setTab("processing")}
-          >
-            Processing <span className="tb">2</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "failed"}
-            className={clsx("tab", tab === "failed" && "active")}
-            onClick={() => setTab("failed")}
-          >
-            Failed <span className="tb tb-red">1</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={clsx("tab", tab === "docs" && "active")}
-            onClick={() => setTab("docs")}
-          >
-            Docs &amp; PDF
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={clsx("tab", tab === "av" && "active")}
-            onClick={() => setTab("av")}
-          >
-            Audio / Video
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className={clsx("tab", tab === "images" && "active")}
-            onClick={() => setTab("images")}
-          >
-            Images
-          </button>
+          {(
+            [
+              ["all", "All files"],
+              ["docs", "Docs & PDF"],
+              ["av", "Audio / Video"],
+              ["images", "Images"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={clsx("tab", tab === id && "active")}
+              onClick={() => setTab(id)}
+            >
+              {label}
+              {id === "all" && overview != null ? <span className="tb">{overview.total_files}</span> : null}
+            </button>
+          ))}
         </div>
 
         <div className="content">
-          {dropOpen ? (
+          {error ? (
             <div
-              className="drop-zone"
-              role="button"
-              tabIndex={0}
-              onClick={() => setDropOpen(false)}
-              onKeyDown={(e) => e.key === "Enter" && setDropOpen(false)}
+              className="mb-3 rounded-lg border border-[#f09595] bg-[#fcebeb] px-3 py-2 text-[12px] text-[#a32d2d]"
+              role="alert"
             >
+              {error}
+            </div>
+          ) : null}
+
+          {dropOpen ? (
+            <div className="drop-zone">
               <div style={{ fontSize: 22, marginBottom: 6 }}>📂</div>
-              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 3 }}>Drop files here or click to browse</div>
-              <div style={{ fontSize: 11, color: "var(--text3)", marginBottom: 12 }}>
-                Max 500 MB · Originals stored for lineage
+              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 3 }}>
+                Upload and ingest into a memory instance
               </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 4, justifyContent: "center" }}>
-                {[
-                  ["PDF", "#e6f1fb", "#185fa5"],
-                  ["DOCX", "#e6f1fb", "#185fa5"],
-                  ["XLSX", "#e6f1fb", "#185fa5"],
-                  ["PPTX", "#e6f1fb", "#185fa5"],
-                  ["MP3", "#eaf3de", "#3b6d11"],
-                  ["WAV", "#eaf3de", "#3b6d11"],
-                  ["M4A", "#eaf3de", "#3b6d11"],
-                  ["MP4", "#eeedfe", "#534ab7"],
-                  ["MOV", "#eeedfe", "#534ab7"],
-                  ["JPG", "#faeeda", "#854f0b"],
-                  ["PNG", "#faeeda", "#854f0b"],
-                  ["WEBP", "#faeeda", "#854f0b"],
-                ].map(([t, bg, fg]) => (
-                  <span key={t} className="drop-tag" style={{ background: bg, color: fg }}>
-                    {t}
-                  </span>
+              <div style={{ fontSize: 11, color: "var(--text3)", marginBottom: 10 }}>
+                Max {formatBytes(32 * 1024 * 1024)} per file (server limit). originals stored when object storage is enabled.
+              </div>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <label className="text-[11px] text-[var(--text2)]" htmlFor="files-upload-inst">
+                  Instance
+                </label>
+                <select
+                  id="files-upload-inst"
+                  className="filter min-w-[180px]"
+                  value={uploadInstanceId}
+                  onChange={(e) => setUploadInstanceId(e.target.value)}
+                >
+                  {instances.length === 0 ? <option value="">No instances</option> : null}
+                  {instances.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {instanceLabel(i.name, i.memory_type)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                type="file"
+                multiple
+                className="text-[12px]"
+                disabled={uploadBusy || !uploadInstanceId}
+                onChange={(e) => void onUpload(e.target.files)}
+              />
+              {uploadErr ? (
+                <div className="mt-2 text-[11px] text-[#a32d2d]">{uploadErr}</div>
+              ) : null}
+              {uploadBusy ? <div className="mt-2 text-[11px] text-[var(--text3)]">Uploading…</div> : null}
+              <button type="button" className="btn-xs mt-3" onClick={() => setDropOpen(false)}>
+                Close
+              </button>
+            </div>
+          ) : null}
+
+          {overview && overview.total_files > 0 ? (
+            <div className="storage-card">
+              <div className="storage-section">
+                <div className="storage-label">Storage by type</div>
+                <div className="seg-bar">
+                  {(overview.by_type ?? []).map((t) => (
+                    <div
+                      key={t.category}
+                      className={clsx("seg-piece", segClassForCategory(t.category))}
+                      style={{ width: typeTotal > 0 ? `${pct(t.bytes, typeTotal)}%` : "0%" }}
+                      title={`${t.category}: ${formatBytes(t.bytes)}`}
+                    />
+                  ))}
+                </div>
+                <div className="storage-legend">
+                  {(overview.by_type ?? []).map((t) => (
+                    <div key={t.category} className="leg-item">
+                      <div
+                        className="leg-dot"
+                        style={{
+                          background:
+                            t.category === "pdf"
+                              ? "#fb923c"
+                              : t.category === "documents"
+                                ? "#60a5fa"
+                                : t.category === "audio"
+                                  ? "#facc15"
+                                  : t.category === "video"
+                                    ? "#f87171"
+                                    : t.category === "images"
+                                      ? "#e879f9"
+                                      : "#d1d5db",
+                        }}
+                      />
+                      {t.category} · {formatBytes(t.bytes)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="storage-vsep" />
+              <div className="storage-section">
+                <div className="storage-label">By instance</div>
+                {(overview.by_instance ?? []).map((row) => (
+                  <div key={row.instance_id} className="inst-row">
+                    <span className="inst-name" title={row.instance_name}>
+                      {instanceLabel(row.instance_name, row.memory_type)}
+                    </span>
+                    <div className="inst-track">
+                      <div
+                        className="inst-fill"
+                        style={{ width: maxInst > 0 ? `${pct(row.bytes, maxInst)}%` : "0%" }}
+                      />
+                    </div>
+                    <span className="inst-size">{formatBytes(row.bytes)}</span>
+                  </div>
                 ))}
               </div>
             </div>
           ) : null}
 
-          <div className="storage-card">
-            <div className="storage-section">
-              <div className="storage-label">Storage by type</div>
-              <div className="seg-bar">
-                <div className="seg-piece seg-pdf" style={{ width: "24%" }} />
-                <div className="seg-piece seg-audio" style={{ width: "18%" }} />
-                <div className="seg-piece seg-video" style={{ width: "32%" }} />
-                <div className="seg-piece seg-img" style={{ width: "9%" }} />
-                <div className="seg-piece seg-doc" style={{ width: "13%" }} />
-                <div className="seg-piece seg-other" style={{ width: "4%" }} />
-              </div>
-              <div className="storage-legend">
-                <div className="leg-item">
-                  <div className="leg-dot" style={{ background: "#fb923c" }} />
-                  PDF · 0.9 GB
-                </div>
-                <div className="leg-item">
-                  <div className="leg-dot" style={{ background: "#facc15" }} />
-                  Audio · 0.7 GB
-                </div>
-                <div className="leg-item">
-                  <div className="leg-dot" style={{ background: "#f87171" }} />
-                  Video · 1.2 GB
-                </div>
-                <div className="leg-item">
-                  <div className="leg-dot" style={{ background: "#e879f9" }} />
-                  Images · 0.3 GB
-                </div>
-                <div className="leg-item">
-                  <div className="leg-dot" style={{ background: "#60a5fa" }} />
-                  Docs · 0.5 GB
-                </div>
-                <div className="leg-item">
-                  <div className="leg-dot" style={{ background: "#d1d5db" }} />
-                  Other · 0.2 GB
-                </div>
-              </div>
-            </div>
-            <div className="storage-vsep" />
-            <div className="storage-section">
-              <div className="storage-label">By instance</div>
-              <div className="inst-row">
-                <span className="inst-name">Wiki — Docs</span>
-                <div className="inst-track">
-                  <div className="inst-fill" style={{ width: "72%" }} />
-                </div>
-                <span className="inst-size">1.4 GB</span>
-              </div>
-              <div className="inst-row">
-                <span className="inst-name">RAG — Codebase</span>
-                <div className="inst-track">
-                  <div className="inst-fill" style={{ width: "46%" }} />
-                </div>
-                <span className="inst-size">890 MB</span>
-              </div>
-              <div className="inst-row">
-                <span className="inst-name">Episodic — CRM</span>
-                <div className="inst-track">
-                  <div className="inst-fill" style={{ width: "35%" }} />
-                </div>
-                <span className="inst-size">680 MB</span>
-              </div>
-              <div className="inst-row">
-                <span className="inst-name">Graph — Analytics</span>
-                <div className="inst-track">
-                  <div className="inst-fill" style={{ width: "21%" }} />
-                </div>
-                <span className="inst-size">412 MB</span>
-              </div>
-              <div className="inst-row">
-                <span className="inst-name">Others</span>
-                <div className="inst-track">
-                  <div className="inst-fill" style={{ width: "22%" }} />
-                </div>
-                <span className="inst-size">418 MB</span>
-              </div>
-            </div>
-          </div>
-
           <div className="toolbar">
             <input
               className="search"
               type="search"
-              placeholder="Search by name, label, source_id…"
+              placeholder="Search by name, object key…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
-            <select className="filter" defaultValue="">
+            <select
+              className="filter"
+              value={instanceFilter}
+              onChange={(e) => setInstanceFilter(e.target.value)}
+            >
               <option value="">All instances</option>
-              <option>Wiki — Docs</option>
-              <option>RAG — Codebase</option>
-              <option>Episodic — CRM</option>
-              <option>Reflective — Coach</option>
-              <option>Graph — Analytics</option>
-              <option>Working — Agent</option>
-              <option>RAG — Legal</option>
+              {instances.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {instanceLabel(i.name, i.memory_type)}
+                </option>
+              ))}
             </select>
-            <select className="filter" defaultValue="">
-              <option value="">All statuses</option>
-              <option>Indexed</option>
-              <option>Processing</option>
-              <option>Queued</option>
-              <option>Failed</option>
+            <select className="filter" value="" disabled>
+              <option value="">Status: indexed</option>
             </select>
-            <select className="filter" defaultValue="">
-              <option value="">All converters</option>
-              <option>Direct</option>
-              <option>Docling</option>
-              <option>whisper-1</option>
-              <option>vision OCR</option>
+            <select className="filter" value="" disabled>
+              <option value="">Converter: all</option>
             </select>
             <div className="toolbar-sep" />
-            <select className="filter" defaultValue="newest">
+            <select className="filter" value={sort} onChange={(e) => setSort(e.target.value)}>
               <option value="newest">Newest first</option>
-              <option>Oldest first</option>
-              <option>Largest first</option>
-              <option>Tokens used ↓</option>
-              <option>Name A–Z</option>
+              <option value="oldest">Oldest first</option>
+              <option value="largest">Largest first</option>
+              <option value="name">Name A–Z</option>
             </select>
           </div>
 
           <div className={clsx("bulk-bar", selectedCount > 0 && "visible")}>
             <span className="bulk-count">{selectedCount}</span>
             &nbsp;files selected
-            <button type="button" className="btn-xs" style={{ marginLeft: 8 }}>
+            <button type="button" className="btn-xs" style={{ marginLeft: 8 }} onClick={() => void onDownloadSelected()}>
               Download
             </button>
-            <button type="button" className="btn-xs">
-              Move to instance
-            </button>
-            <button type="button" className="btn-xs">
-              Re-ingest
-            </button>
-            <button type="button" className="btn-xs danger">
+            <button type="button" className="btn-xs danger" onClick={() => void onBulkDelete()}>
               Delete
             </button>
             <div style={{ flex: 1 }} />
@@ -600,16 +619,26 @@ export function FilesPageView() {
               <div className="th" />
             </div>
 
-            {ROWS.map((row, origIdx) => {
-              const visible = rowMatchesSearch(row, searchNorm);
-              return (
+            {listLoading ? (
+              <div className="px-4 py-8 text-center text-[12px] text-[var(--text3)]">Loading…</div>
+            ) : files.length === 0 ? (
+              <div className="empty-state">
+                <div className="empty-ico">📁</div>
+                <div className="empty-title">No stored files yet</div>
+                <div className="empty-desc">
+                  Ingest files from an instance (upload above) or from the instance playground. Files appear here when
+                  originals are saved to object storage or tracked after ingest.
+                </div>
+              </div>
+            ) : (
+              files.map((row) => (
                 <div
                   key={row.id}
-                  className={clsx("tbl-row", selected[row.id] && "selected", !visible && "hidden-row")}
-                  onClick={() => openPanel(origIdx)}
+                  className={clsx("tbl-row", selected[row.id] && "selected")}
+                  onClick={() => openPanel(row)}
                   role="button"
                   tabIndex={0}
-                  onKeyDown={(e) => e.key === "Enter" && openPanel(origIdx)}
+                  onKeyDown={(e) => e.key === "Enter" && openPanel(row)}
                 >
                   <div className="td">
                     <input
@@ -625,56 +654,43 @@ export function FilesPageView() {
                   </div>
                   <div className="td">
                     <div className="file-cell">
-                      <div className={clsx("file-ico", row.iconCls)}>{row.icon}</div>
+                      <div className={clsx("file-ico", iconBoxClass(row))}>{fileIcon(row)}</div>
                       <div className="file-info">
-                        <div className="file-name">{row.name}</div>
-                        <div className="file-src">{row.subline}</div>
+                        <div className="file-name">{row.filename}</div>
+                        <div className="file-src">
+                          {shortenId(row.primary_source_id)} · {row.object_key.split("/").pop() ?? row.object_key}
+                        </div>
                       </div>
                     </div>
                   </div>
                   <div className="td">
-                    <span className={clsx("badge", row.instanceBadge)}>{row.instanceLabel}</span>
+                    <span className={clsx("badge", badgeClass(row.memory_type))}>
+                      {instanceLabel(row.instance_name, row.memory_type)}
+                    </span>
                   </div>
                   <div className="td">
-                    <span className="fmt-tag">{row.fmt}</span>
+                    <span className="fmt-tag">{row.format}</span>
                   </div>
-                  <div className="td r mono">{row.size}</div>
+                  <div className="td r mono">{formatBytes(row.byte_size)}</div>
                   <div className="td">
-                    {row.status === "indexed" ? (
-                      <span className="st-pill st-indexed">
-                        <span className="st-dot" />
-                        Indexed
-                      </span>
-                    ) : null}
-                    {row.status === "processing" ? (
-                      <div className="prog-wrap">
-                        <span className="st-pill st-processing">
-                          <span className="st-dot" />
-                          Transcribing
-                        </span>
-                        <div className="prog-bar">
-                          <div className="prog-fill" style={{ width: "55%" }} />
-                        </div>
-                      </div>
-                    ) : null}
-                    {row.status === "queued" ? (
-                      <span className="st-pill st-queued">
-                        <span className="st-dot" />
-                        Queued
-                      </span>
-                    ) : null}
-                    {row.status === "failed" ? (
-                      <span className="st-pill st-failed">
-                        <span className="st-dot" />
-                        Failed
-                      </span>
-                    ) : null}
+                    <span className="st-pill st-indexed">
+                      <span className="st-dot" />
+                      Indexed
+                    </span>
                   </div>
                   <div className="td">
-                    <span className={clsx("conv-cell", row.convFree && "conv-free")}>{row.conv}</span>
+                    <span className="conv-cell">{row.converter}</span>
                   </div>
-                  <div className="td r">{row.tokens}</div>
-                  <div className="td mono">{row.uploaded}</div>
+                  <div className="td r">
+                    {row.tokens_rag_total != null ? (
+                      <span className="mono">{row.tokens_rag_total.toLocaleString()}</span>
+                    ) : (
+                      <span className="mono" style={{ color: "var(--text3)" }}>
+                        —
+                      </span>
+                    )}
+                  </div>
+                  <div className="td mono">{formatUploaded(row.created_at)}</div>
                   <div className="td">
                     <button
                       type="button"
@@ -686,226 +702,209 @@ export function FilesPageView() {
                     </button>
                   </div>
                 </div>
-              );
-            })}
+              ))
+            )}
           </div>
 
-          <div className="pagination">
-            <span>
-              Showing {visibleCount} of 247 files
-            </span>
-            <div className="pg-btns">
-              <button type="button" className="pg-btn" disabled>
-                ‹
-              </button>
-              <button type="button" className="pg-btn active">
-                1
-              </button>
-              <button type="button" className="pg-btn">
-                2
-              </button>
-              <button type="button" className="pg-btn">
-                3
-              </button>
-              <span className="pg-ell">…</span>
-              <button type="button" className="pg-btn">
-                28
-              </button>
-              <button type="button" className="pg-btn">
-                ›
-              </button>
+          {!listLoading && files.length > 0 ? (
+            <div className="pagination">
+              <span>
+                Showing {Math.min((page - 1) * PER_PAGE + 1, listMeta.total)}–
+                {Math.min(page * PER_PAGE, listMeta.total)} of {listMeta.total} files
+              </span>
+              <div className="pg-btns">
+                <button
+                  type="button"
+                  className="pg-btn"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  ‹
+                </button>
+                <span className="flex h-7 min-w-[72px] items-center justify-center px-1 text-[11px] text-[var(--text2)]">
+                  {page} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  className="pg-btn"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  ›
+                </button>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       </div>
 
-      <div
-        className={clsx("overlay", panelOpen && "open")}
-        role="presentation"
-        onClick={closePanel}
-      />
+      <div className={clsx("overlay", panelOpen && "open")} role="presentation" onClick={closePanel} />
 
       <div className={clsx("slide-panel", panelOpen && "open")}>
-        <div className="sp-head">
-          <div
-            className={clsx("file-ico", panel.iconCls)}
-            style={{ width: 30, height: 30, borderRadius: 6, fontSize: 16, flexShrink: 0 }}
-          >
-            {panel.icon}
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 13, fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              {panel.name}
-            </div>
-            <div
-              style={{
-                fontSize: 10,
-                fontFamily: "var(--mono)",
-                color: "var(--text3)",
-                marginTop: 1,
-              }}
-            >
-              {panel.panelSrc}
-            </div>
-          </div>
-          <button type="button" className="sp-close" onClick={closePanel}>
-            ✕ Close
-          </button>
-        </div>
-
-        <div className="sp-body">
-          <div className="sp-section">
-            <div className="sp-section-title">Metadata</div>
-            <div className="meta-grid">
-              <div className="meta-item">
-                <div className="meta-k">Format</div>
-                <div className="meta-v">pdf_text</div>
+        {panelFile ? (
+          <>
+            <div className="sp-head">
+              <div
+                className={clsx("file-ico", iconBoxClass(panelFile))}
+                style={{ width: 30, height: 30, borderRadius: 6, fontSize: 16, flexShrink: 0 }}
+              >
+                {fileIcon(panelFile)}
               </div>
-              <div className="meta-item">
-                <div className="meta-k">Size</div>
-                <div className="meta-v">2.4 MB</div>
-              </div>
-              <div className="meta-item">
-                <div className="meta-k">Converter</div>
-                <div className="meta-v">Docling</div>
-              </div>
-              <div className="meta-item">
-                <div className="meta-k">Conv. cost</div>
-                <div className="meta-v" style={{ color: "#3b6d11" }}>
-                  free
+              <div style={{ minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 500,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {panelFile.filename}
+                </div>
+                <div
+                  style={{
+                    fontSize: 10,
+                    fontFamily: "var(--mono)",
+                    color: "var(--text3)",
+                    marginTop: 1,
+                  }}
+                >
+                  {panelFile.primary_source_id} · {instanceLabel(panelFile.instance_name, panelFile.memory_type)}
                 </div>
               </div>
-              <div className="meta-item">
-                <div className="meta-k">Duration</div>
-                <div className="meta-v">1 240 ms</div>
-              </div>
-              <div className="meta-item">
-                <div className="meta-k">Status</div>
-                <div className="meta-v plain">
-                  <span className="st-pill st-indexed">
-                    <span className="st-dot" />
-                    Indexed
-                  </span>
+              <button type="button" className="sp-close" onClick={closePanel}>
+                ✕ Close
+              </button>
+            </div>
+
+            <div className="sp-body">
+              <div className="sp-section">
+                <div className="sp-section-title">Metadata</div>
+                <div className="meta-grid">
+                  <div className="meta-item">
+                    <div className="meta-k">Format</div>
+                    <div className="meta-v">{panelFile.format}</div>
+                  </div>
+                  <div className="meta-item">
+                    <div className="meta-k">Size</div>
+                    <div className="meta-v">{formatBytes(panelFile.byte_size)}</div>
+                  </div>
+                  <div className="meta-item">
+                    <div className="meta-k">MIME</div>
+                    <div className="meta-v" style={{ fontSize: 9 }}>
+                      {panelFile.mime_type}
+                    </div>
+                  </div>
+                  <div className="meta-item">
+                    <div className="meta-k">Status</div>
+                    <div className="meta-v plain">
+                      <span className="st-pill st-indexed">
+                        <span className="st-dot" />
+                        Indexed
+                      </span>
+                    </div>
+                  </div>
+                  <div className="meta-item" style={{ gridColumn: "1 / -1" }}>
+                    <div className="meta-k">Storage key</div>
+                    <div className="meta-v" style={{ fontSize: 9, wordBreak: "break-all" }}>
+                      {panelFile.object_key}
+                    </div>
+                  </div>
+                  <div className="meta-item">
+                    <div className="meta-k">Uploaded</div>
+                    <div className="meta-v">{panelFile.created_at}</div>
+                  </div>
                 </div>
               </div>
-              <div className="meta-item" style={{ gridColumn: "1 / -1" }}>
-                <div className="meta-k">Storage path</div>
-                <div className="meta-v" style={{ fontSize: 9, wordBreak: "break-all" }}>
-                  sources/usr_a1b2/inst_c3d4/src_4a2f/Q3-Product-Roadmap.pdf
+
+              <div className="sp-section">
+                <div className="sp-section-title">Lineage</div>
+                <div className="lineage-chain">
+                  <div className="lc-step">
+                    <div className="lc-dot" style={{ background: "#6366f1" }} />
+                    <span className="lc-label">Original</span>
+                    <span className="lc-val">{panelFile.filename}</span>
+                  </div>
+                  <div className="lc-step">
+                    <div className="lc-dot" style={{ background: "#639922" }} />
+                    <span className="lc-label">In instance</span>
+                    <span className="lc-val">
+                      <Link
+                        href={`/instances/${panelFile.instance_id}`}
+                        className="text-accent underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Open instance
+                      </Link>
+                    </span>
+                  </div>
+                  {panelFile.rag_source_id ? (
+                    <div className="lc-step">
+                      <div className="lc-dot" style={{ background: "#185fa5" }} />
+                      <span className="lc-label">RAG source</span>
+                      <span className="lc-val">{panelFile.rag_source_id}</span>
+                    </div>
+                  ) : null}
+                  {panelFile.wiki_source_id ? (
+                    <div className="lc-step">
+                      <div className="lc-dot" style={{ background: "#534ab7" }} />
+                      <span className="lc-label">Wiki source</span>
+                      <span className="lc-val">{panelFile.wiki_source_id}</span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
-              <div className="meta-item">
-                <div className="meta-k">Uploaded</div>
-                <div className="meta-v">2025-05-12 09:14</div>
-              </div>
-              <div className="meta-item">
-                <div className="meta-k">Label</div>
-                <div className="meta-v plain">roadmap</div>
-              </div>
             </div>
-          </div>
 
-          <div className="sp-section">
-            <div className="sp-section-title">Lineage chain</div>
-            <div className="lineage-chain">
-              <div className="lc-step">
-                <div className="lc-dot" style={{ background: "#6366f1" }} />
-                <span className="lc-label">Original file</span>
-                <span className="lc-val">Q3-Product-Roadmap.pdf (object storage)</span>
-              </div>
-              <div className="lc-step">
-                <div className="lc-dot" style={{ background: "#8b5cf6" }} />
-                <span className="lc-label">Extracted text</span>
-                <span className="lc-val">src_4a2f · 14 820 chars</span>
-              </div>
-              <div className="lc-step">
-                <div className="lc-dot" style={{ background: "#06b6d4" }} />
-                <span className="lc-label">Segments</span>
-                <span className="lc-val">18 segments created</span>
-              </div>
-              <div className="lc-step">
-                <div className="lc-dot" style={{ background: "#639922" }} />
-                <span className="lc-label">Concepts</span>
-                <span className="lc-val">7 concepts created / attached</span>
-              </div>
-              <div className="lc-step">
-                <div className="lc-dot" style={{ background: "#ba7517" }} />
-                <span className="lc-label">Citations</span>
-                <span className="lc-val">[Concept:abc] [Source:src_4a2f]</span>
-              </div>
+            <div className="sp-actions">
+              <button
+                type="button"
+                className="btn-xs"
+                onClick={async () => {
+                  if (!token) return;
+                  try {
+                    const url = await storedFileDownloadUrlRequest(token, panelFile.id);
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Download failed");
+                  }
+                }}
+              >
+                Download original
+              </button>
+              <Link
+                href={`/instances/${panelFile.instance_id}`}
+                className="btn-xs"
+                style={{
+                  flex: 1,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  textDecoration: "none",
+                }}
+              >
+                View in instance
+              </Link>
+              <button
+                type="button"
+                className="btn-xs danger"
+                onClick={async () => {
+                  if (!token || !panelFile) return;
+                  try {
+                    await deleteStoredFileRequest(token, panelFile.id);
+                    closePanel();
+                    await refreshAll();
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : "Delete failed");
+                  }
+                }}
+              >
+                Delete
+              </button>
             </div>
-          </div>
-
-          <div className="sp-section">
-            <div className="sp-section-title">Extracted text preview</div>
-            <div className="text-preview">
-              {`# Q3 2025 Product Roadmap
-
-## Executive Summary
-This document outlines the key product initiatives planned for Q3 2025. Our primary focus areas are: (1) memory performance improvements targeting 40% reduction in p99 latency, (2) gardener automation enhancements, and (3) SDK release for Python and TypeScript...`}
-              <div className="text-fade" />
-            </div>
-            <button type="button" className="btn-xs" style={{ marginTop: 7, width: "100%" }}>
-              Show full extracted text
-            </button>
-          </div>
-
-          <div className="sp-section">
-            <div className="sp-section-title">Segments (18)</div>
-            <div className="seg-chips">
-              {["seg_001", "seg_002", "seg_003", "seg_004", "seg_005", "seg_006", "seg_007", "seg_008"].map((s) => (
-                <span key={s} className="seg-chip">
-                  {s}
-                </span>
-              ))}
-              <span className="seg-chip" style={{ color: "var(--text3)" }}>
-                + 10 more
-              </span>
-            </div>
-          </div>
-
-          <div className="sp-section">
-            <div className="sp-section-title">Token usage</div>
-            <div className="usage-rows">
-              <div className="usage-row">
-                <span className="usage-op">Embedding (chunks)</span>
-                <div className="usage-track">
-                  <div className="usage-fill" style={{ width: "80%" }} />
-                </div>
-                <span className="usage-val">4 820</span>
-              </div>
-              <div className="usage-row">
-                <span className="usage-op">SGR extraction</span>
-                <div className="usage-track">
-                  <div className="usage-fill" style={{ width: "55%" }} />
-                </div>
-                <span className="usage-val">3 310</span>
-              </div>
-              <div className="usage-row">
-                <span className="usage-op">Conversion (Docling)</span>
-                <div className="usage-track">
-                  <div className="usage-fill" style={{ width: "0%" }} />
-                </div>
-                <span className="usage-free">free</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="sp-actions">
-          <button type="button" className="btn-xs">
-            Download original
-          </button>
-          <button type="button" className="btn-xs">
-            Re-ingest
-          </button>
-          <button type="button" className="btn-xs">
-            View in instance
-          </button>
-          <button type="button" className="btn-xs danger">
-            Delete
-          </button>
-        </div>
+          </>
+        ) : null}
       </div>
     </div>
   );

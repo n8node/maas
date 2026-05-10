@@ -34,7 +34,8 @@ type Props = {
   /** Shown next to Instances until API exists. */
   instanceCount?: number;
   agentCount?: number;
-  /** Show link to /superadmin (superadmin users only). */
+  /** Total stored originals (memory_stored_files); null = unknown / loading. */
+  storedFilesCount?: number | null;
   isSuperadmin?: boolean;
   onLogout?: () => void;
 };
@@ -44,6 +45,7 @@ export function DashboardSidebar({
   planLabel,
   instanceCount = 0,
   agentCount = 0,
+  storedFilesCount = null,
   isSuperadmin,
   onLogout,
 }: Props) {
@@ -112,7 +114,7 @@ export function DashboardSidebar({
         >
           Files
           <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">
-            247
+            {storedFilesCount ?? "—"}
           </span>
         </Link>
         <Link
@@ -123,9 +125,7 @@ export function DashboardSidebar({
           )}
         >
           Tasks
-          <span className="ml-auto rounded-[10px] bg-warn-bg px-1.5 py-0.5 text-[10px] font-medium text-[#854f0b]">
-            2
-          </span>
+          <BadgeSoon />
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Developer</div>
         <Link

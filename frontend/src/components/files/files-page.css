@@ -98,6 +98,15 @@
   background: #fcebeb;
 }
 
+.mnq-files-page a.btn-xs {
+  text-decoration: none;
+  color: var(--text2);
+}
+
+.mnq-files-page a.btn-xs:hover {
+  color: var(--text);
+}
+
 .mnq-files-page .stat-strip {
   display: flex;
   background: var(--bg);

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
-import { billingMeRequest, listAgents, listInstances, type MeUser } from "@/lib/api";
+import { billingMeRequest, listAgents, listInstances, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
 type Props = {
@@ -23,6 +23,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   const pathname = usePathname();
   const [instanceCount, setInstanceCount] = useState(0);
   const [agentCount, setAgentCount] = useState(0);
+  const [storedFilesCount, setStoredFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
 
   useEffect(() => {
@@ -34,6 +35,13 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
       setInstanceCount(Array.isArray(list) ? list.length : 0);
       setAgentCount(Array.isArray(agents) ? agents.length : 0);
     });
+  }, [token, pathname]);
+
+  useEffect(() => {
+    if (!token) return;
+    storedFilesOverviewRequest(token)
+      .then((o) => setStoredFilesCount(o.total_files))
+      .catch(() => setStoredFilesCount(null));
   }, [token, pathname]);
 
   useEffect(() => {
@@ -50,6 +58,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         planLabel={planLabel}
         instanceCount={instanceCount}
         agentCount={agentCount}
+        storedFilesCount={storedFilesCount}
         isSuperadmin={user.role === "superadmin"}
         onLogout={onLogout}
       />
