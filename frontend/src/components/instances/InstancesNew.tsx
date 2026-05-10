@@ -51,6 +51,41 @@ const WORKING_STEP_HINTS = [
   "Agent core memory",
   "Confirm and launch",
 ] as const;
+const RAG_PRESETS = [
+  {
+    id: "balanced",
+    label: "Balanced",
+    hint: "Good default for mixed docs",
+    chunkSize: 512,
+    overlap: 64,
+    clustering: true,
+    cost: "Low",
+    recall: "High",
+    latency: "Fast",
+  },
+  {
+    id: "precision",
+    label: "Precision",
+    hint: "Smaller chunks for pinpoint retrieval",
+    chunkSize: 384,
+    overlap: 48,
+    clustering: false,
+    cost: "Lowest",
+    recall: "Medium",
+    latency: "Fastest",
+  },
+  {
+    id: "recall",
+    label: "Recall",
+    hint: "Larger context and overlap for broad answers",
+    chunkSize: 768,
+    overlap: 96,
+    clustering: true,
+    cost: "Medium",
+    recall: "Highest",
+    latency: "Medium",
+  },
+] as const;
 const EPISODIC_STEP_HINTS = [
   "Name & description",
   "Forgetting curve settings",
@@ -414,6 +449,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   const [chunkSize, setChunkSize] = useState(512);
   const [chunkOverlap, setChunkOverlap] = useState(64);
   const [hierarchicalClustering, setHierarchicalClustering] = useState(true);
+  const [ragPreset, setRagPreset] = useState<(typeof RAG_PRESETS)[number]["id"]>("balanced");
 
   const [seedText, setSeedText] = useState("");
   const [wizFiles, setWizFiles] = useState<File[]>([]);
@@ -437,6 +473,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
           ? REFLECTIVE_STEP_LABELS
           : STANDARD_STEP_LABELS;
   const maxStep = stepLabels.length;
+  const activeRagPreset = useMemo(() => RAG_PRESETS.find((p) => p.id === ragPreset) ?? RAG_PRESETS[0], [ragPreset]);
   const decayRateDaily = useMemo(() => decayRate / 100, [decayRate]);
   const decayHalfLifeDays = useMemo(() => Math.round(Math.log(2) / Math.max(decayRateDaily, 0.0001)), [decayRateDaily]);
   /** Non-linear day samples: dense early days so the curve spans the chart (linear 0…90 collapsed decay into 1–2 bars). */
@@ -471,6 +508,16 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     billingMeRequest(token).then(setBilling).catch(() => setBilling(null));
     listInstances(token).then((l) => setInstanceTotal(l.length)).catch(() => setInstanceTotal(0));
   }, [token]);
+
+  useEffect(() => {
+    if (memoryType !== "rag") return;
+    const matched = RAG_PRESETS.find(
+      (p) => p.chunkSize === chunkSize && p.overlap === chunkOverlap && p.clustering === hierarchicalClustering,
+    );
+    if (matched) {
+      setRagPreset(matched.id);
+    }
+  }, [memoryType, chunkSize, chunkOverlap, hierarchicalClustering]);
 
   const buildConfig = useCallback(() => {
     if (memoryType === "graph") {
@@ -1737,9 +1784,56 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     </section>
                   ) : (
                     <section>
-                      <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
-                        Chunking
+                      <h2 className="mb-1 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                        Retrieval profile
                       </h2>
+                      <p className="mb-4 text-[12px] leading-relaxed text-muted">
+                        Choose a profile to start quickly. You can fine-tune chunking below and change everything later in
+                        settings.
+                      </p>
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                        {RAG_PRESETS.map((preset) => {
+                          const active = ragPreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setRagPreset(preset.id);
+                                setChunkSize(preset.chunkSize);
+                                setChunkOverlap(preset.overlap);
+                                setHierarchicalClustering(preset.clustering);
+                              }}
+                              className={clsx(
+                                "rounded-[12px] border px-3 py-3 text-left transition-colors sm:px-4",
+                                active ? "border-[#b5d4f4] bg-[#e6f1fb]" : "border-border bg-bg2 hover:border-border2",
+                              )}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="text-[13px] font-medium text-ink">{preset.label}</div>
+                                {active ? (
+                                  <span className="rounded-full bg-[#185fa5] px-2 py-0.5 text-[10px] font-medium text-white">
+                                    Active
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="mt-1 text-[11px] text-muted">{preset.hint}</div>
+                              <div className="mt-3 space-y-1 text-[10px] uppercase tracking-[0.08em] text-subtle">
+                                <div>Cost: {preset.cost}</div>
+                                <div>Recall: {preset.recall}</div>
+                                <div>Latency: {preset.latency}</div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <h2 className="mb-1 mt-6 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                        Advanced chunking
+                      </h2>
+                      <p className="mb-4 text-[12px] leading-relaxed text-muted">
+                        Bigger chunks keep more context. More overlap improves recall but grows index size and ingest cost.
+                      </p>
                       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                         <div>
                           <div className="mb-1 flex justify-between text-[12px] text-muted">
@@ -1782,13 +1876,23 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       <div className="flex items-center justify-between border-b border-border py-2 last:border-0">
                         <div>
                           <div className="text-[13px] text-ink">Hierarchical clustering</div>
-                          <div className="text-[11px] text-subtle">Group chunks into topic clusters</div>
+                          <div className="text-[11px] text-subtle">Group chunks into topic clusters for easier browsing</div>
                         </div>
                         <Toggle
                           id="t-hier"
                           on={hierarchicalClustering}
                           onToggle={() => setHierarchicalClustering((v) => !v)}
                         />
+                      </div>
+                      <div className="mt-4 rounded-[12px] border border-border bg-bg2 px-3 py-3 sm:px-4">
+                        <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Preview</div>
+                        <p className="mt-1 text-[12px] leading-relaxed text-muted">
+                          RAG will split documents into chunks of <strong className="font-medium text-ink">{chunkSize}</strong>{" "}
+                          tokens with <strong className="font-medium text-ink">{chunkOverlap}</strong> token overlap.
+                          {hierarchicalClustering
+                            ? " Topic clusters will be generated for navigation."
+                            : " Topic clustering is disabled for simpler indexing."}
+                        </p>
                       </div>
                     </section>
                   )}
@@ -1966,6 +2070,29 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     </div>
                   ))}
                 </div>
+                {memoryType === "rag" ? (
+                  <div className="mt-3 rounded-[12px] border border-border bg-bg2 px-4 py-3">
+                    <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">RAG profile</div>
+                    <div className="grid grid-cols-1 gap-2 text-[12px] sm:grid-cols-2">
+                      <div className="flex items-center justify-between rounded-lg bg-bg px-3 py-2">
+                        <span className="text-subtle">Preset</span>
+                        <span className="font-medium text-ink">{activeRagPreset.label}</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-bg px-3 py-2">
+                        <span className="text-subtle">Chunk size</span>
+                        <span className="font-medium text-ink">{chunkSize}</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-bg px-3 py-2">
+                        <span className="text-subtle">Overlap</span>
+                        <span className="font-medium text-ink">{chunkOverlap}</span>
+                      </div>
+                      <div className="flex items-center justify-between rounded-lg bg-bg px-3 py-2">
+                        <span className="text-subtle">Clustering</span>
+                        <span className="font-medium text-ink">{hierarchicalClustering ? "Enabled" : "Disabled"}</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
 
                 {wizFiles.length > 0 ? (
                   <div className="mt-3 rounded-lg bg-bg2 px-3 py-2.5">
