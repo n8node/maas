@@ -611,110 +611,134 @@ export function FilesPageView() {
           </div>
 
           <div className="tbl">
-            <div className="tbl-head">
-              <div className="th">
-                <input
-                  type="checkbox"
-                  style={{ width: 13, height: 13, cursor: "pointer" }}
-                  checked={masterChecked}
-                  onChange={(e) => toggleAll(e.target.checked)}
-                />
-              </div>
-              <div className="th">File</div>
-              <div className="th">Instance</div>
-              <div className="th">Format</div>
-              <div className="th r">Size</div>
-              <div className="th">Status</div>
-              <div className="th">Converter</div>
-              <div className="th r">Tokens</div>
-              <div className="th">Uploaded</div>
-              <div className="th" />
-            </div>
-
             {listLoading ? (
-              <div className="px-4 py-8 text-center text-[12px] text-[var(--text3)]">Loading…</div>
+              <div className="files-tbl-loading">Loading…</div>
             ) : files.length === 0 ? (
-              <div className="empty-state">
-                <div className="empty-ico">📁</div>
-                <div className="empty-title">No stored files yet</div>
-                <div className="empty-desc">
-                  Ingest files from an instance (upload above) or from the instance playground. Files appear here when
-                  originals are saved to object storage or tracked after ingest.
+              <div className="files-empty">
+                <div className="files-empty-inner">
+                  <div className="files-empty-ico" aria-hidden>
+                    📁
+                  </div>
+                  <div className="files-empty-title">
+                    {searchDebounced || instanceFilter || tab !== "all"
+                      ? "No files match your filters"
+                      : "No stored files yet"}
+                  </div>
+                  <p className="files-empty-desc">
+                    {searchDebounced || instanceFilter || tab !== "all"
+                      ? "Try clearing search, switching tabs, or choosing \"All instances\"."
+                      : "Upload and ingest from this page, or use an instance playground. Files listed here are originals tracked in object storage after ingest."}
+                  </p>
+                  <div className="files-empty-actions">
+                    <button type="button" className="btn-xs dark" onClick={() => setDropOpen(true)}>
+                      Upload files
+                    </button>
+                    {instances.length > 0 ? (
+                      <Link href={`/instances/${instances[0]!.id}`} className="btn-xs">
+                        Open an instance
+                      </Link>
+                    ) : (
+                      <Link href="/instances/new" className="btn-xs">
+                        Create instance
+                      </Link>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (
-              files.map((row) => (
-                <div
-                  key={row.id}
-                  className={clsx("tbl-row", selected[row.id] && "selected")}
-                  onClick={() => openPanel(row)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => e.key === "Enter" && openPanel(row)}
-                >
-                  <div className="td">
+              <>
+                <div className="tbl-head">
+                  <div className="th">
                     <input
                       type="checkbox"
                       style={{ width: 13, height: 13, cursor: "pointer" }}
-                      checked={!!selected[row.id]}
-                      onChange={(e) => {
-                        e.stopPropagation();
-                        toggleRow(row.id, e.target.checked);
-                      }}
-                      onClick={(e) => e.stopPropagation()}
+                      checked={masterChecked}
+                      onChange={(e) => toggleAll(e.target.checked)}
                     />
                   </div>
-                  <div className="td">
-                    <div className="file-cell">
-                      <div className={clsx("file-ico", iconBoxClass(row))}>{fileIcon(row)}</div>
-                      <div className="file-info">
-                        <div className="file-name">{row.filename}</div>
-                        <div className="file-src">
-                          {shortenId(row.primary_source_id)} · {objectKeyTail(row.object_key)}
+                  <div className="th">File</div>
+                  <div className="th">Instance</div>
+                  <div className="th">Format</div>
+                  <div className="th r">Size</div>
+                  <div className="th">Status</div>
+                  <div className="th">Converter</div>
+                  <div className="th r">Tokens</div>
+                  <div className="th">Uploaded</div>
+                  <div className="th" />
+                </div>
+                {files.map((row) => (
+                  <div
+                    key={row.id}
+                    className={clsx("tbl-row", selected[row.id] && "selected")}
+                    onClick={() => openPanel(row)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => e.key === "Enter" && openPanel(row)}
+                  >
+                    <div className="td">
+                      <input
+                        type="checkbox"
+                        style={{ width: 13, height: 13, cursor: "pointer" }}
+                        checked={!!selected[row.id]}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          toggleRow(row.id, e.target.checked);
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </div>
+                    <div className="td">
+                      <div className="file-cell">
+                        <div className={clsx("file-ico", iconBoxClass(row))}>{fileIcon(row)}</div>
+                        <div className="file-info">
+                          <div className="file-name">{row.filename}</div>
+                          <div className="file-src">
+                            {shortenId(row.primary_source_id)} · {objectKeyTail(row.object_key)}
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                  <div className="td">
-                    <span className={clsx("badge", badgeClass(row.memory_type))}>
-                      {instanceLabel(row.instance_name, row.memory_type)}
-                    </span>
-                  </div>
-                  <div className="td">
-                    <span className="fmt-tag">{row.format}</span>
-                  </div>
-                  <div className="td r mono">{formatBytes(row.byte_size)}</div>
-                  <div className="td">
-                    <span className="st-pill st-indexed">
-                      <span className="st-dot" />
-                      Indexed
-                    </span>
-                  </div>
-                  <div className="td">
-                    <span className="conv-cell">{row.converter}</span>
-                  </div>
-                  <div className="td r">
-                    {row.tokens_rag_total != null ? (
-                      <span className="mono">{row.tokens_rag_total.toLocaleString()}</span>
-                    ) : (
-                      <span className="mono" style={{ color: "var(--text3)" }}>
-                        —
+                    <div className="td">
+                      <span className={clsx("badge", badgeClass(row.memory_type))}>
+                        {instanceLabel(row.instance_name, row.memory_type)}
                       </span>
-                    )}
+                    </div>
+                    <div className="td">
+                      <span className="fmt-tag">{row.format}</span>
+                    </div>
+                    <div className="td r mono">{formatBytes(row.byte_size)}</div>
+                    <div className="td">
+                      <span className="st-pill st-indexed">
+                        <span className="st-dot" />
+                        Indexed
+                      </span>
+                    </div>
+                    <div className="td">
+                      <span className="conv-cell">{row.converter}</span>
+                    </div>
+                    <div className="td r">
+                      {row.tokens_rag_total != null ? (
+                        <span className="mono">{row.tokens_rag_total.toLocaleString()}</span>
+                      ) : (
+                        <span className="mono" style={{ color: "var(--text3)" }}>
+                          —
+                        </span>
+                      )}
+                    </div>
+                    <div className="td mono">{formatUploaded(row.created_at)}</div>
+                    <div className="td">
+                      <button
+                        type="button"
+                        className="row-act"
+                        title="Actions"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        ···
+                      </button>
+                    </div>
                   </div>
-                  <div className="td mono">{formatUploaded(row.created_at)}</div>
-                  <div className="td">
-                    <button
-                      type="button"
-                      className="row-act"
-                      title="Actions"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      ···
-                    </button>
-                  </div>
-                </div>
-              ))
+                ))}
+              </>
             )}
           </div>
 
