@@ -7,11 +7,13 @@ import clsx from "clsx";
 import {
   getGraphStats,
   ingestInstance,
+  listStoredFilesRequest,
   listGraphEntities,
   listGraphRelations,
   listGraphRepairQueue,
   patchInstance,
   queryInstance,
+  storedFileDownloadUrlRequest,
   traverseGraph,
   type GraphEntityDTO,
   type GraphRelationDTO,
@@ -19,12 +21,13 @@ import {
   type GraphRepairItemDTO,
   type GraphStatsDTO,
   type MemoryInstanceDTO,
+  type StoredFileDTO,
 } from "@/lib/api";
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { GraphPlaygroundCanvas } from "@/components/instances/GraphPlaygroundCanvas";
 import { getToken } from "@/lib/token";
 
-type GraphTab = "playground" | "entities" | "relations" | "repair" | "settings";
+type GraphTab = "playground" | "documents" | "entities" | "relations" | "repair" | "settings";
 
 const gCol = "#993c1d";
 const gBg = "#faece7";
@@ -55,6 +58,13 @@ function formatCreatedDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function tabUnderlineColor(tab: GraphTab, active: GraphTab): string | undefined {
@@ -119,6 +129,9 @@ export function GraphInstancePanels({
   const [entities, setEntities] = useState<GraphEntityDTO[]>([]);
   const [relations, setRelations] = useState<GraphRelationDTO[]>([]);
   const [repairItems, setRepairItems] = useState<GraphRepairItemDTO[]>([]);
+  const [documents, setDocuments] = useState<StoredFileDTO[]>([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentsErr, setDocumentsErr] = useState<string | null>(null);
   const [dataErr, setDataErr] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -147,6 +160,26 @@ export function GraphInstancePanels({
     setStartEntity(name);
   }, []);
 
+  const loadDocuments = useCallback(async () => {
+    if (!token || !instanceId) return;
+    setDocumentsLoading(true);
+    setDocumentsErr(null);
+    try {
+      const res = await listStoredFilesRequest(token, {
+        page: 1,
+        per_page: 50,
+        sort: "newest",
+        instance_id: instanceId,
+      });
+      setDocuments(res.files);
+    } catch (err) {
+      setDocuments([]);
+      setDocumentsErr(err instanceof Error ? err.message : "Could not load documents");
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }, [token, instanceId]);
+
   const loadGraphData = useCallback(async () => {
     if (!token || !instanceId) return;
     setDataErr(null);
@@ -169,6 +202,12 @@ export function GraphInstancePanels({
   useEffect(() => {
     void loadGraphData();
   }, [loadGraphData, refreshKey]);
+
+  useEffect(() => {
+    if (tab === "documents") {
+      void loadDocuments();
+    }
+  }, [tab, loadDocuments, refreshKey]);
 
   async function runIngestExtract() {
     if (!token) return;
@@ -272,6 +311,7 @@ export function GraphInstancePanels({
 
   const tabs: [GraphTab, string][] = [
     ["playground", "Playground"],
+    ["documents", "Documents"],
     ["entities", "Entities"],
     ["relations", "Relations"],
     ["repair", "Repair queue"],
@@ -502,6 +542,99 @@ export function GraphInstancePanels({
                   {ingestMsg ? <p className="mt-2 text-[12px] text-muted">{ingestMsg}</p> : null}
                 </div>
               </div>
+            </div>
+          </div>
+        ) : null}
+
+        {tab === "documents" ? (
+          <div className="px-4 py-6 sm:px-6 lg:px-7">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[15px] font-medium text-ink">Documents</h2>
+                <p className="mt-1 text-[12px] text-muted">
+                  Informational list of uploaded originals for this Graph instance. Graph extraction still works on entities and
+                  relations.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/files"
+                  className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                >
+                  Open Files hub
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void loadDocuments()}
+                  className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                >
+                  Refresh list
+                </button>
+              </div>
+            </div>
+
+            {documentsErr ? (
+              <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-[12px] text-error">
+                {documentsErr}
+              </div>
+            ) : null}
+
+            <div className={clsx(CARD, "overflow-hidden")}>
+              <table className="w-full border-collapse text-left text-[13px]">
+                <thead>
+                  <tr className="border-b border-border bg-bg2">
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">File</th>
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Format</th>
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Size</th>
+                    <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Uploaded</th>
+                    <th className="px-4 py-2.5 text-right text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
+                      Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {documentsLoading ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-[13px] text-muted">
+                        Loading documents…
+                      </td>
+                    </tr>
+                  ) : documents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-[13px] text-muted">
+                        No files attached yet. Upload from Files hub or instance ingest.
+                      </td>
+                    </tr>
+                  ) : (
+                    documents.map((doc) => (
+                      <tr key={doc.id} className="border-b border-border last:border-0">
+                        <td className="max-w-[320px] truncate px-4 py-3 font-medium text-ink" title={doc.filename}>
+                          {doc.filename}
+                        </td>
+                        <td className="px-4 py-3 text-muted">{doc.format || "—"}</td>
+                        <td className="px-4 py-3 text-muted">{formatFileSize(doc.byte_size)}</td>
+                        <td className="px-4 py-3 text-muted">{formatCreatedDate(doc.created_at)}</td>
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const url = await storedFileDownloadUrlRequest(token, doc.id);
+                                window.open(url, "_blank", "noopener,noreferrer");
+                              } catch (err) {
+                                window.alert(err instanceof Error ? err.message : "Download failed");
+                              }
+                            }}
+                            className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                          >
+                            Download original
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         ) : null}
