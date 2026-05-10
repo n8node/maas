@@ -45,6 +45,26 @@ type Service struct {
 	gardenerTriageModel   string
 	gardenerRefactorModel string
 	obj                   *objectstore.Client
+	events                EventPublisher
+}
+
+type EventPublisher interface {
+	PublishEvent(ctx context.Context, userID uuid.UUID, event string, payload map[string]any, instanceID *uuid.UUID, agentID *uuid.UUID) error
+}
+
+type EventPublishInput struct {
+	UserID     uuid.UUID
+	Event      string
+	Payload    map[string]any
+	InstanceID *uuid.UUID
+	AgentID    *uuid.UUID
+}
+
+func (s *Service) publishEvent(ctx context.Context, in EventPublishInput) {
+	if s.events == nil {
+		return
+	}
+	_ = s.events.PublishEvent(ctx, in.UserID, in.Event, in.Payload, in.InstanceID, in.AgentID)
 }
 
 func NewService(pool *pgxpool.Pool, bill *billing.Service, opts ...ServiceOption) *Service {

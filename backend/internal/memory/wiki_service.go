@@ -41,6 +41,37 @@ func (s *Service) wikiLog(ctx context.Context, instanceID uuid.UUID, actor, acti
 		INSERT INTO wiki_action_log (instance_id, actor, action, target_kind, target_id, payload, rationale)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		instanceID, actor, action, targetKind, targetID, b, rationale)
+	if err != nil {
+		return err
+	}
+	var userID uuid.UUID
+	if qErr := s.pool.QueryRow(ctx, `SELECT user_id FROM memory_instances WHERE id = $1`, instanceID).Scan(&userID); qErr == nil {
+		switch action {
+		case "concept.create":
+			s.publishEvent(ctx, EventPublishInput{
+				UserID:     userID,
+				Event:      "concept.created",
+				InstanceID: &instanceID,
+				Payload:    payload,
+			})
+		case "concept.attach_evidence", "concept.patch":
+			s.publishEvent(ctx, EventPublishInput{
+				UserID:     userID,
+				Event:      "concept.updated",
+				InstanceID: &instanceID,
+				Payload:    payload,
+			})
+		case "gardener.approve", "gardener.dismiss", "gardener.reject":
+			s.publishEvent(ctx, EventPublishInput{
+				UserID:     userID,
+				Event:      "gardener.proposals_ready",
+				InstanceID: &instanceID,
+				Payload: map[string]any{
+					"action": action,
+				},
+			})
+		}
+	}
 	return err
 }
 
@@ -128,16 +159,16 @@ func (s *Service) DeleteWikiSource(ctx context.Context, userID, instanceID, sour
 
 // WikiConceptRow for list/detail API.
 type WikiConceptRow struct {
-	ID           uuid.UUID  `json:"id"`
-	Title        string     `json:"title"`
-	Description  string     `json:"description"`
-	ConceptType  string     `json:"concept_type"`
-	State        string     `json:"state"`
-	Confidence   float64    `json:"confidence"`
-	SourceID     *uuid.UUID `json:"source_id,omitempty"`
-	SourceTitle  *string    `json:"source_title,omitempty"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	ID          uuid.UUID  `json:"id"`
+	Title       string     `json:"title"`
+	Description string     `json:"description"`
+	ConceptType string     `json:"concept_type"`
+	State       string     `json:"state"`
+	Confidence  float64    `json:"confidence"`
+	SourceID    *uuid.UUID `json:"source_id,omitempty"`
+	SourceTitle *string    `json:"source_title,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 func (s *Service) ListWikiConcepts(ctx context.Context, userID, instanceID uuid.UUID, search string, limit int) ([]WikiConceptRow, error) {
@@ -276,12 +307,12 @@ func (s *Service) PatchWikiConcept(ctx context.Context, userID, instanceID, conc
 
 // WikiHealthMetrics computed for dashboard.
 type WikiHealthMetrics struct {
-	Coverage   float64 `json:"coverage"`    // 0–1 share of segments linked to at least one concept (approx)
-	Purity     float64 `json:"purity"`      // inverse of duplicate-title pressure (1 - dup_ratio)
-	StaleRatio float64 `json:"stale_ratio"` // fraction of concepts in stale|weak|disputed
-	SegmentCount int   `json:"segment_count"`
-	ConceptCount int   `json:"concept_count"`
-	SourceCount  int   `json:"source_count"`
+	Coverage     float64 `json:"coverage"`    // 0–1 share of segments linked to at least one concept (approx)
+	Purity       float64 `json:"purity"`      // inverse of duplicate-title pressure (1 - dup_ratio)
+	StaleRatio   float64 `json:"stale_ratio"` // fraction of concepts in stale|weak|disputed
+	SegmentCount int     `json:"segment_count"`
+	ConceptCount int     `json:"concept_count"`
+	SourceCount  int     `json:"source_count"`
 	// Exact counts for dashboard KPI subtitles (stale · disputed).
 	StaleConceptCount    int `json:"stale_concept_count"`
 	DisputedConceptCount int `json:"disputed_concept_count"`

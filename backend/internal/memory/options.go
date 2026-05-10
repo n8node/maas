@@ -43,3 +43,9 @@ func WithUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecre
 		s.llmCipher = cipher
 	}
 }
+
+func WithEventPublisher(pub EventPublisher) ServiceOption {
+	return func(s *Service) {
+		s.events = pub
+	}
+}

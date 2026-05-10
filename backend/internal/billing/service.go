@@ -21,11 +21,28 @@ var (
 )
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	events EventPublisher
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
 	return &Service{pool: pool}
+}
+
+type EventPublisher interface {
+	PublishEvent(ctx context.Context, userID uuid.UUID, event string, payload map[string]any, instanceID *uuid.UUID, agentID *uuid.UUID) error
+}
+
+type EventPublishInput struct {
+	UserID     uuid.UUID
+	Event      string
+	Payload    map[string]any
+	InstanceID *uuid.UUID
+	AgentID    *uuid.UUID
+}
+
+func (s *Service) SetEventPublisher(pub EventPublisher) {
+	s.events = pub
 }
 
 func (s *Service) EnsureWelcomeSubscription(ctx context.Context, userID uuid.UUID) error {
@@ -160,6 +177,7 @@ func (s *Service) ConsumeTokensWithUsage(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *UsageLedger) error {
+	beforeRemaining, beforeTotal, _ := s.spendableTotals(ctx, userID)
 	if amount < 0 {
 		return fmt.Errorf("amount must not be negative")
 	}
@@ -239,6 +257,13 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		`, userID).Scan(&id, &total, &used)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
+				s.publishEvent(ctx, EventPublishInput{
+					UserID: userID,
+					Event:  "tokens.exhausted",
+					Payload: map[string]any{
+						"amount": amount,
+					},
+				})
 				return ErrTokensExhausted
 			}
 			return err
@@ -269,7 +294,64 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			}
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	afterRemaining, afterTotal, _ := s.spendableTotals(ctx, userID)
+	if beforeRemaining > 0 && afterRemaining <= 0 {
+		s.publishEvent(ctx, EventPublishInput{
+			UserID: userID,
+			Event:  "tokens.exhausted",
+			Payload: map[string]any{
+				"amount": amount,
+			},
+		})
+		return nil
+	}
+	total := beforeTotal
+	if afterTotal > total {
+		total = afterTotal
+	}
+	if total > 0 {
+		beforeRatio := float64(beforeRemaining) / float64(total)
+		afterRatio := float64(afterRemaining) / float64(total)
+		if beforeRatio > 0.2 && afterRatio <= 0.2 {
+			s.publishEvent(ctx, EventPublishInput{
+				UserID: userID,
+				Event:  "tokens.threshold_reached",
+				Payload: map[string]any{
+					"threshold": 0.8,
+					"used":      total - afterRemaining,
+					"total":     total,
+				},
+			})
+		}
+	}
+	return nil
+}
+
+func (s *Service) spendableTotals(ctx context.Context, userID uuid.UUID) (remaining int64, total int64, err error) {
+	err = s.pool.QueryRow(ctx, `
+SELECT COALESCE(SUM(tb.tokens_total - tb.tokens_used), 0)::bigint,
+       COALESCE(SUM(tb.tokens_total), 0)::bigint
+FROM token_balances tb
+LEFT JOIN subscriptions sub ON sub.id = tb.subscription_id
+WHERE tb.user_id = $1
+  AND tb.tokens_used < tb.tokens_total
+  AND (tb.expires_at IS NULL OR tb.expires_at > now())
+  AND (
+    tb.bucket_type = 'purchase'
+    OR (tb.bucket_type = 'plan' AND sub.status = 'active')
+  )
+`, userID).Scan(&remaining, &total)
+	return remaining, total, err
+}
+
+func (s *Service) publishEvent(ctx context.Context, in EventPublishInput) {
+	if s.events == nil {
+		return
+	}
+	_ = s.events.PublishEvent(ctx, in.UserID, in.Event, in.Payload, in.InstanceID, in.AgentID)
 }
 
 type UsageBreakdownRow struct {

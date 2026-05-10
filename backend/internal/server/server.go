@@ -20,6 +20,7 @@ import (
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
 	"github.com/n8node/maas/backend/internal/usersecrets"
+	whdispatch "github.com/n8node/maas/backend/internal/webhooks"
 )
 
 type Options struct {
@@ -47,6 +48,8 @@ func New(opts Options) http.Handler {
 	r.Get("/health", opts.HealthHandler.ServeHTTP)
 
 	bill := billing.NewService(opts.Pool)
+	webhookDispatcher := whdispatch.NewDispatcher(opts.Pool, opts.Logger)
+	bill.SetEventPublisher(webhookDispatcher)
 	userRepo := repository.NewUserRepo(opts.Pool)
 	keyRepo := repository.NewAPIKeyRepo(opts.Pool)
 	platformRepo := repository.NewPlatformSettingsRepo(opts.Pool)
@@ -80,6 +83,7 @@ func New(opts Options) http.Handler {
 	var memOpts []memory.ServiceOption
 	memOpts = append(memOpts, memory.WithObjectStore(objStore))
 	memOpts = append(memOpts, memory.WithUserLLMSettings(llmUserRepo, llmCipher))
+	memOpts = append(memOpts, memory.WithEventPublisher(webhookDispatcher))
 	if strings.TrimSpace(opts.Config.OpenRouterAPIKey) != "" {
 		memOpts = append(memOpts, memory.WithEmbedder(openrouter.NewEmbeddingClient(opts.Config)))
 		memOpts = append(memOpts, memory.WithChat(openrouter.NewChatClient(opts.Config)))
@@ -101,6 +105,7 @@ func New(opts Options) http.Handler {
 			}
 		}()
 	}
+	go webhookDispatcher.Start(context.Background())
 	agentSvc := agent.NewService(opts.Pool, memSvc)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)

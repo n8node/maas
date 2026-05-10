@@ -311,12 +311,12 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	}
 
 	if s.obj == nil || !s.obj.IsActive(ctx) {
-		s.failIngestTask(ctx, taskID, "object storage is not configured")
+		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "object storage is not configured")
 		return
 	}
 	body, err := s.obj.GetObject(ctx, objectKey)
 	if err != nil {
-		s.failIngestTask(ctx, taskID, err.Error())
+		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, err.Error())
 		return
 	}
 
@@ -330,11 +330,11 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 		IngestTaskID:      &taskID,
 	})
 	if errors.Is(err, billing.ErrTokensExhausted) {
-		s.failIngestTask(ctx, taskID, "insufficient tokens")
+		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "insufficient tokens")
 		return
 	}
 	if err != nil {
-		s.failIngestTask(ctx, taskID, err.Error())
+		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, err.Error())
 		return
 	}
 
@@ -350,6 +350,17 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	if err != nil {
 		slog.Error(memoryFileIngestLogPrefix+" complete update", "task_id", taskID, "err", err)
 	}
+	s.publishEvent(ctx, EventPublishInput{
+		UserID:     userID,
+		Event:      "memory.ingest.completed",
+		InstanceID: &instanceID,
+		Payload: map[string]any{
+			"task_id":         taskID.String(),
+			"filename":        filename,
+			"chunks_created":  res.ChunksAdded,
+			"tokens_consumed": res.TokensConsumed,
+		},
+	})
 }
 
 func fileIngestResultMap(res *FileIngestResult) map[string]any {
@@ -381,6 +392,19 @@ func (s *Service) failIngestTask(ctx context.Context, taskID uuid.UUID, msg stri
 	if err != nil {
 		slog.Error(memoryFileIngestLogPrefix+" fail update", "task_id", taskID, "err", err)
 	}
+}
+
+func (s *Service) failIngestTaskWithMeta(ctx context.Context, taskID, userID, instanceID uuid.UUID, msg string) {
+	s.failIngestTask(ctx, taskID, msg)
+	s.publishEvent(ctx, EventPublishInput{
+		UserID:     userID,
+		Event:      "memory.ingest.failed",
+		InstanceID: &instanceID,
+		Payload: map[string]any{
+			"task_id": taskID.String(),
+			"error":   msg,
+		},
+	})
 }
 
 const memoryFileIngestLogPrefix = "memory: file ingest task"
