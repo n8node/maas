@@ -1712,7 +1712,9 @@ export async function storedFilesOverviewRequest(token: string): Promise<StoredF
   if (!payload || typeof payload !== "object") {
     throw new Error("Invalid files overview response");
   }
-  return payload;
+  const byType = Array.isArray(payload.by_type) ? payload.by_type : [];
+  const byInstance = Array.isArray(payload.by_instance) ? payload.by_instance : [];
+  return { ...payload, by_type: byType, by_instance: byInstance };
 }
 
 export type StoredFilesListMeta = { total: number; page: number; per_page: number };

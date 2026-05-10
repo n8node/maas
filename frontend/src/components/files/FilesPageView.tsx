@@ -356,11 +356,11 @@ export function FilesPageView() {
 
   const totalBytes = overview?.total_bytes ?? 0;
   const typeTotal = useMemo(
-    () => overview?.by_type.reduce((s, x) => s + x.bytes, 0) ?? 0,
+    () => (overview?.by_type ?? []).reduce((s, x) => s + x.bytes, 0),
     [overview],
   );
   const maxInst = useMemo(
-    () => overview?.by_instance.reduce((m, x) => Math.max(m, x.bytes), 0) ?? 0,
+    () => (overview?.by_instance ?? []).reduce((m, x) => Math.max(m, x.bytes), 0),
     [overview],
   );
 
