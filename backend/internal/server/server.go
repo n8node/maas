@@ -104,6 +104,7 @@ func New(opts Options) http.Handler {
 	agentSvc := agent.NewService(opts.Pool, memSvc)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
+	webhooksH := handler.NewWebhooks(opts.Pool)
 	wikiH := handler.NewWiki(memSvc)
 	ragH := handler.NewRag(memSvc)
 	agentsH := handler.NewAgents(agentSvc)
@@ -201,6 +202,15 @@ func New(opts Options) http.Handler {
 			r.Post("/bulk-delete", storedFilesH.BulkDelete)
 			r.Get("/{id}/download-url", storedFilesH.DownloadURL)
 			r.Delete("/{id}", storedFilesH.Delete)
+		})
+
+		r.With(authRoute).Route("/webhooks", func(r chi.Router) {
+			r.Get("/", webhooksH.List)
+			r.Post("/", webhooksH.Create)
+			r.Patch("/{id}", webhooksH.Patch)
+			r.Delete("/{id}", webhooksH.Delete)
+			r.Post("/{id}/test", webhooksH.Test)
+			r.Get("/{id}/deliveries", webhooksH.Deliveries)
 		})
 
 		r.With(authRoute, appmw.RequireSuperAdmin).Get("/admin/ping", handler.AdminPing)

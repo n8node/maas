@@ -48,6 +48,7 @@ export function DashboardSidebar({
   const agentsActive = pathname === "/agents" || pathname.startsWith("/agents/");
   const filesActive = pathname === "/files" || pathname.startsWith("/files/");
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
+  const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
   const apiKeysActive = pathname === "/api-keys";
   const docsActive = pathname === "/docs/quickstart";
   const llmSettingsActive = pathname === "/settings/llm";
@@ -138,9 +139,15 @@ export function DashboardSidebar({
         >
           Docs
         </Link>
-        <span className="flex cursor-not-allowed items-center gap-2 rounded-md px-3 py-[7px] text-muted opacity-80">
+        <Link
+          href="/webhooks"
+          className={clsx(
+            "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+            webhooksActive && "bg-bg2 font-medium text-ink",
+          )}
+        >
           Webhooks
-        </span>
+        </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Account</div>
         <Link
           href="/billing"

@@ -1756,6 +1756,176 @@ export async function listActiveFileIngestTasksRequest(token: string): Promise<F
   return Array.isArray(tasks) ? tasks : [];
 }
 
+export type WebhookDTO = {
+  id: string;
+  url: string;
+  events: string[];
+  instance_id?: string | null;
+  agent_id?: string | null;
+  enabled: boolean;
+  consecutive_failures: number;
+  created_at: string;
+  updated_at: string;
+  stats?: {
+    deliveries_today: number;
+    deliveries_7d: number;
+    success_rate_7d: number;
+  };
+};
+
+export type WebhookDeliveryDTO = {
+  id: number;
+  event: string;
+  payload: unknown;
+  response_status?: number | null;
+  response_body?: string | null;
+  attempts: number;
+  status: string;
+  duration_ms: number;
+  error_text?: string | null;
+  created_at: string;
+};
+
+export async function listWebhooksRequest(token: string): Promise<WebhookDTO[]> {
+  const res = await fetch(`${API_BASE}/webhooks`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { webhooks?: WebhookDTO[] } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load webhooks");
+  }
+  const rows = data.data?.webhooks;
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function createWebhookRequest(
+  token: string,
+  body: {
+    url: string;
+    events: string[];
+    instance_id?: string;
+    agent_id?: string;
+    enabled?: boolean;
+  },
+): Promise<{ id: string; secret: string }> {
+  const res = await fetch(`${API_BASE}/webhooks`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { id?: string; secret?: string } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not create webhook");
+  }
+  const id = data.data?.id;
+  const secret = data.data?.secret;
+  if (!id || !secret) {
+    throw new Error("Invalid create webhook response");
+  }
+  return { id, secret };
+}
+
+export async function patchWebhookRequest(
+  token: string,
+  id: string,
+  body: {
+    url?: string;
+    events?: string[];
+    instance_id?: string;
+    agent_id?: string;
+    enabled?: boolean;
+    rotate_secret?: boolean;
+  },
+): Promise<{ secret?: string }> {
+  const res = await fetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { secret?: string } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not update webhook");
+  }
+  return { secret: data.data?.secret };
+}
+
+export async function deleteWebhookRequest(token: string, id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not delete webhook");
+  }
+}
+
+export async function testWebhookRequest(
+  token: string,
+  id: string,
+  event: string,
+): Promise<{
+  delivery_status: string;
+  response_status?: number | null;
+  response_body?: string | null;
+  error_text?: string | null;
+  duration_ms: number;
+}> {
+  const res = await fetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}/test`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ event }),
+  });
+  const data = (await parseJson(res)) as {
+    data?: {
+      delivery_status?: string;
+      response_status?: number | null;
+      response_body?: string | null;
+      error_text?: string | null;
+      duration_ms?: number;
+    };
+  } & Partial<ApiErrBody>;
+  if (!res.ok && res.status !== 502) {
+    throw new Error(data.error?.message ?? "Could not test webhook");
+  }
+  const d = data.data;
+  if (!d?.delivery_status) {
+    throw new Error("Invalid webhook test response");
+  }
+  return {
+    delivery_status: d.delivery_status,
+    response_status: d.response_status,
+    response_body: d.response_body,
+    error_text: d.error_text,
+    duration_ms: typeof d.duration_ms === "number" ? d.duration_ms : 0,
+  };
+}
+
+export async function listWebhookDeliveriesRequest(
+  token: string,
+  id: string,
+  limit = 20,
+): Promise<WebhookDeliveryDTO[]> {
+  const res = await fetch(`${API_BASE}/webhooks/${encodeURIComponent(id)}/deliveries?limit=${Math.max(1, Math.min(limit, 100))}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { deliveries?: WebhookDeliveryDTO[] } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load deliveries");
+  }
+  const rows = data.data?.deliveries;
+  return Array.isArray(rows) ? rows : [];
+}
+
 function putFileXHR(
   url: string,
   file: File,
