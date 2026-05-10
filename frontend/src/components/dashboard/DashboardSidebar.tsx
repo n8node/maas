@@ -20,14 +20,6 @@ function initialsFromEmail(email: string): string {
   return (local[0] ?? "?").toUpperCase();
 }
 
-function BadgeSoon() {
-  return (
-    <span className="ml-auto rounded-full bg-bg2 px-2 py-0.5 text-[9px] font-medium uppercase tracking-wide text-subtle">
-      soon
-    </span>
-  );
-}
-
 type Props = {
   userEmail: string;
   planLabel: string;
@@ -126,7 +118,6 @@ export function DashboardSidebar({
           )}
         >
           Tasks
-          <BadgeSoon />
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Developer</div>
         <Link
