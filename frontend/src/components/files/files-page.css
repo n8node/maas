@@ -1193,6 +1193,185 @@
   margin-top: 16px;
 }
 
+/* --- Multi-file upload queue --- */
+.mnq-files-page .upload-queue-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  padding: 14px 16px 12px;
+  margin-bottom: 14px;
+}
+
+.mnq-files-page .upload-queue-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.mnq-files-page .upload-queue-head-text {
+  min-width: 0;
+}
+
+.mnq-files-page .upload-queue-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.mnq-files-page .upload-queue-bytes {
+  font-size: 11px;
+  color: var(--text3);
+  margin-top: 2px;
+  font-family: var(--mono);
+}
+
+.mnq-files-page .upload-queue-cancel {
+  flex-shrink: 0;
+}
+
+.mnq-files-page .upload-queue-bar-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg3);
+  overflow: hidden;
+}
+
+.mnq-files-page .upload-queue-bar-fill {
+  height: 100%;
+  background: #185fa5;
+  border-radius: 3px;
+  transition: width 0.15s ease-out;
+  min-width: 0;
+}
+
+.mnq-files-page .upload-queue-pct {
+  font-size: 11px;
+  color: var(--text2);
+  margin-top: 6px;
+  text-align: center;
+}
+
+.mnq-files-page .upload-queue-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text2);
+  margin-top: 8px;
+}
+
+.mnq-files-page .upload-queue-summary-err {
+  color: #a32d2d;
+}
+
+.mnq-files-page .upload-queue-summary-skip {
+  color: #854f0b;
+}
+
+.mnq-files-page .upload-queue-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.mnq-files-page .upload-queue-row {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  gap: 8px 10px;
+  align-items: start;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.mnq-files-page .upload-queue-row:last-child {
+  border-bottom: none;
+}
+
+.mnq-files-page .upload-queue-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.mnq-files-page .uq-queued .upload-queue-status {
+  border: 1.5px solid var(--border2);
+  color: var(--text3);
+  background: var(--bg2);
+}
+
+.mnq-files-page .uq-uploading .upload-queue-status {
+  border: 2px solid #185fa5;
+  color: #185fa5;
+  background: #e6f1fb;
+}
+
+.mnq-files-page .uq-done .upload-queue-status {
+  background: #eaf3de;
+  color: #3b6d11;
+  border: none;
+}
+
+.mnq-files-page .uq-error .upload-queue-status {
+  background: #fcebeb;
+  color: #a32d2d;
+  border: none;
+}
+
+.mnq-files-page .uq-skipped .upload-queue-status {
+  background: var(--bg2);
+  color: var(--text3);
+  border: 1px solid var(--border2);
+}
+
+.mnq-files-page .upload-queue-row-main {
+  min-width: 0;
+}
+
+.mnq-files-page .upload-queue-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.mnq-files-page .upload-queue-detail {
+  display: block;
+  font-size: 10px;
+  color: var(--text3);
+  line-height: 1.35;
+  margin-top: 2px;
+}
+
+.mnq-files-page .uq-error .upload-queue-detail {
+  color: #a32d2d;
+}
+
+.mnq-files-page .uq-skipped .upload-queue-detail {
+  color: #854f0b;
+}
+
+.mnq-files-page .upload-queue-meta {
+  font-size: 11px;
+  color: var(--text2);
+  font-family: var(--mono);
+  white-space: nowrap;
+  padding-top: 1px;
+}
+
 .mnq-files-page .drop-tag {
   font-size: 10px;
   padding: 2px 6px;

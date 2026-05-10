@@ -364,7 +364,7 @@ export function WikiInstancePanels({
     setFileIngestMsg(null);
     try {
       const scope = userScopeIngest.trim() || undefined;
-      const r = await ingestInstanceFile(token, instanceId, file, scope);
+      const r = await ingestInstanceFile(token, instanceId, file, { userId: scope });
       const extraConcepts =
         typeof r.wiki_concepts_added === "number" && r.wiki_concepts_added > 0
           ? ` Added ${r.wiki_concepts_added} concept hypothesis(es).`

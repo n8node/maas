@@ -1605,17 +1605,66 @@ export type FileIngestResultDTO = {
   wiki_extraction_note?: string;
 };
 
+export type IngestInstanceFileOptions = {
+  userId?: string;
+  signal?: AbortSignal;
+  /** Called during PUT to object storage (presigned path only). */
+  onUploadProgress?: (loaded: number, total: number) => void;
+};
+
+function putFileXHR(
+  url: string,
+  file: File,
+  headerPairs: [string, string][],
+  opts?: { signal?: AbortSignal; onProgress?: (loaded: number, total: number) => void },
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    for (const [k, v] of headerPairs) {
+      xhr.setRequestHeader(k, v);
+    }
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && opts?.onProgress) {
+        opts.onProgress(ev.loaded, ev.total);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        reject(new Error(`Upload to object storage failed (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => reject(new Error("Upload to object storage failed"));
+    xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
+    const onAbort = () => xhr.abort();
+    if (opts?.signal) {
+      if (opts.signal.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    xhr.send(file);
+  });
+}
+
 export async function ingestInstanceFile(
   token: string,
   instanceId: string,
   file: File,
-  userId?: string,
+  options?: IngestInstanceFileOptions,
 ): Promise<FileIngestResultDTO> {
+  const userId = options?.userId;
+  const signal = options?.signal;
+  const onUploadProgress = options?.onUploadProgress;
   const mime = file.type && file.type.length > 0 ? file.type : "application/octet-stream";
   const presRes = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/presign`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ filename: file.name, content_type: mime, byte_size: file.size }),
+    signal,
   });
   const presData = (await parseJson(presRes)) as {
     data?: { object_key: string; upload_url: string; headers: Record<string, string> };
@@ -1630,10 +1679,22 @@ export async function ingestInstanceFile(
     if (!putHeaders.has("Content-Type")) {
       putHeaders.set("Content-Type", mime);
     }
-    const putRes = await fetch(upload_url, { method: "PUT", headers: putHeaders, body: file });
-    if (!putRes.ok) {
-      throw new Error("Upload to object storage failed");
+    const headerPairs: [string, string][] = [];
+    putHeaders.forEach((v, k) => {
+      headerPairs.push([k, v]);
+    });
+
+    if (onUploadProgress && file.size > 0) {
+      onUploadProgress(0, file.size);
     }
+    await putFileXHR(upload_url, file, headerPairs, {
+      signal,
+      onProgress: onUploadProgress,
+    });
+    if (onUploadProgress && file.size > 0) {
+      onUploadProgress(file.size, file.size);
+    }
+
     const completeRes = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file/complete`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
@@ -1643,6 +1704,7 @@ export async function ingestInstanceFile(
         mime_type: mime,
         ...(userId ? { user_id: userId } : {}),
       }),
+      signal,
     });
     const completeData = (await parseJson(completeRes)) as { data: FileIngestResultDTO } & Partial<ApiErrBody>;
     if (!completeRes.ok) {
@@ -1660,14 +1722,21 @@ export async function ingestInstanceFile(
   if (userId) {
     fd.append("user_id", userId);
   }
+  if (onUploadProgress && file.size > 0) {
+    onUploadProgress(0, file.size);
+  }
   const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/ingest-file`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}` },
     body: fd,
+    signal,
   });
   const data = (await parseJson(res)) as { data: FileIngestResultDTO } & Partial<ApiErrBody>;
   if (!res.ok) {
     throw new Error(data.error?.message ?? "File ingest failed");
+  }
+  if (onUploadProgress && file.size > 0) {
+    onUploadProgress(file.size, file.size);
   }
   return data.data;
 }

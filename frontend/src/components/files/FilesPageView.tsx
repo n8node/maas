@@ -2,7 +2,7 @@
 
 import clsx from "clsx";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 import {
   billingMeRequest,
@@ -135,6 +135,62 @@ function segClassForCategory(cat: string): string {
 
 const PER_PAGE = 20;
 
+/** Mirrors backend/memory/extract.go — skip unsupported client-side so the batch continues. */
+const INGEST_EXT_ALLOWED = new Set([
+  "txt",
+  "md",
+  "markdown",
+  "csv",
+  "log",
+  "tsv",
+  "json",
+  "html",
+  "htm",
+  "docx",
+]);
+
+function ingestFileClientGate(filename: string): { ok: true } | { ok: false; reason: string } {
+  const parts = filename.split(".");
+  const ext = parts.length > 1 ? (parts[parts.length - 1] ?? "").toLowerCase() : "";
+  if (!ext) {
+    return { ok: true };
+  }
+  if (ext === "doc") {
+    return { ok: false, reason: "Legacy .doc is not supported (use .docx or .txt)." };
+  }
+  if (ext === "pdf") {
+    return { ok: false, reason: "PDF is not supported in this build (use .txt or .docx)." };
+  }
+  if (INGEST_EXT_ALLOWED.has(ext)) {
+    return { ok: true };
+  }
+  return { ok: false, reason: `Unsupported type .${ext} for file ingest.` };
+}
+
+type UploadRowStatus = "queued" | "uploading" | "done" | "error" | "skipped";
+
+type UploadRow = {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  status: UploadRowStatus;
+  progress: number;
+  detail?: string;
+};
+
+type UploadSession = {
+  instanceId: string;
+  rows: UploadRow[];
+};
+
+function newLocalId(file: File, index: number): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${index}-${file.name}`;
+}
+
 export function FilesPageView() {
   const token = getToken() ?? "";
 
@@ -156,8 +212,11 @@ export function FilesPageView() {
 
   const [dropOpen, setDropOpen] = useState(false);
   const [uploadInstanceId, setUploadInstanceId] = useState("");
-  const [uploadBusy, setUploadBusy] = useState(false);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const [uploadSession, setUploadSession] = useState<UploadSession | null>(null);
+
+  const uploadCancelRequested = useRef(false);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelFile, setPanelFile] = useState<StoredFileDTO | null>(null);
@@ -298,10 +357,10 @@ export function FilesPageView() {
     setPanelFile(null);
   };
 
-  const refreshAll = async () => {
+  const refreshAll = useCallback(async () => {
     await loadOverview();
     await loadFiles();
-  };
+  }, [loadOverview, loadFiles]);
 
   const onBulkDelete = async () => {
     if (!token || selectedCount === 0) return;
@@ -333,26 +392,187 @@ export function FilesPageView() {
     }
   };
 
-  const onUpload = async (fileList: FileList | null) => {
-    if (!token || !fileList?.length || !uploadInstanceId) {
-      setUploadErr("Choose an instance and files.");
-      return;
-    }
-    setUploadBusy(true);
-    setUploadErr(null);
-    try {
-      for (let i = 0; i < fileList.length; i++) {
-        const file = fileList[i];
-        await ingestInstanceFile(token, uploadInstanceId, file);
+  const uploadPipelineActive = useMemo(
+    () => uploadSession?.rows.some((r) => r.status === "queued" || r.status === "uploading") ?? false,
+    [uploadSession],
+  );
+
+  const uploadAggregate = useMemo(() => {
+    if (!uploadSession) return null;
+    let loaded = 0;
+    let total = 0;
+    for (const r of uploadSession.rows) {
+      total += r.size;
+      if (r.status === "done" || r.status === "error" || r.status === "skipped") {
+        loaded += r.size;
+      } else if (r.status === "uploading") {
+        loaded += r.size * (r.progress / 100);
       }
-      setDropOpen(false);
-      await refreshAll();
-    } catch (e) {
-      setUploadErr(e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setUploadBusy(false);
     }
-  };
+    const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+    const resolved = uploadSession.rows.filter((r) =>
+      ["done", "error", "skipped"].includes(r.status),
+    ).length;
+    const succeeded = uploadSession.rows.filter((r) => r.status === "done").length;
+    const failed = uploadSession.rows.filter((r) => r.status === "error").length;
+    const skipped = uploadSession.rows.filter((r) => r.status === "skipped").length;
+    return { loaded, total, pct, resolved, succeeded, failed, skipped, totalCount: uploadSession.rows.length };
+  }, [uploadSession]);
+
+  const cancelUploadBatch = useCallback(() => {
+    uploadCancelRequested.current = true;
+    uploadAbortRef.current?.abort();
+  }, []);
+
+  const dismissUploadPanel = useCallback(() => {
+    setUploadSession(null);
+  }, []);
+
+  const runUploadQueue = useCallback(
+    async (fileList: FileList | null) => {
+      if (!token || !fileList?.length || !uploadInstanceId) {
+        setUploadErr("Choose an instance and files.");
+        return;
+      }
+      const files = Array.from(fileList);
+      const rows: UploadRow[] = files.map((file, i) => {
+        const id = newLocalId(file, i);
+        const gate = ingestFileClientGate(file.name);
+        if (!gate.ok) {
+          return {
+            id,
+            file,
+            name: file.name,
+            size: file.size,
+            status: "skipped" as const,
+            progress: 100,
+            detail: gate.reason,
+          };
+        }
+        return {
+          id,
+          file,
+          name: file.name,
+          size: file.size,
+          status: "queued" as const,
+          progress: 0,
+        };
+      });
+
+      uploadCancelRequested.current = false;
+      uploadAbortRef.current = null;
+      setUploadSession({ instanceId: uploadInstanceId, rows });
+      setDropOpen(false);
+      setUploadErr(null);
+
+      const instanceId = uploadInstanceId;
+
+      for (const row of rows) {
+        if (row.status === "skipped") {
+          continue;
+        }
+        if (uploadCancelRequested.current) {
+          setUploadSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  rows: prev.rows.map((r) =>
+                    r.status === "queued"
+                      ? { ...r, status: "skipped" as const, detail: "Cancelled", progress: 100 }
+                      : r,
+                  ),
+                }
+              : null,
+          );
+          break;
+        }
+
+        const ac = new AbortController();
+        uploadAbortRef.current = ac;
+
+        setUploadSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                rows: prev.rows.map((r) =>
+                  r.id === row.id ? { ...r, status: "uploading" as const, progress: 0 } : r,
+                ),
+              }
+            : null,
+        );
+
+        try {
+          await ingestInstanceFile(token, instanceId, row.file, {
+            signal: ac.signal,
+            onUploadProgress: (loaded, tot) => {
+              const p = tot > 0 ? Math.min(100, Math.round((loaded / tot) * 100)) : 0;
+              setUploadSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      rows: prev.rows.map((r) => (r.id === row.id ? { ...r, progress: p } : r)),
+                    }
+                  : null,
+              );
+            },
+          });
+          setUploadSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  rows: prev.rows.map((r) =>
+                    r.id === row.id ? { ...r, status: "done" as const, progress: 100 } : r,
+                  ),
+                }
+              : null,
+          );
+        } catch (e) {
+          const isAbort =
+            (e instanceof DOMException && e.name === "AbortError") ||
+            (e instanceof Error && e.name === "AbortError");
+          if (isAbort) {
+            setUploadSession((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    rows: prev.rows.map((r) =>
+                      r.status === "queued" || r.status === "uploading"
+                        ? { ...r, status: "skipped" as const, detail: "Cancelled", progress: 100 }
+                        : r,
+                    ),
+                  }
+                : null,
+            );
+            break;
+          }
+          const msg = e instanceof Error ? e.message : "Upload failed";
+          setUploadSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  rows: prev.rows.map((r) =>
+                    r.id === row.id ? { ...r, status: "error" as const, detail: msg, progress: 100 } : r,
+                  ),
+                }
+              : null,
+          );
+        }
+      }
+
+      uploadAbortRef.current = null;
+      await refreshAll();
+    },
+    [token, uploadInstanceId, refreshAll],
+  );
+
+  const onUploadInputChange = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const fl = e.target.files;
+      e.target.value = "";
+      if (fl?.length) void runUploadQueue(fl);
+    },
+    [runUploadQueue],
+  );
 
   const totalBytes = overview?.total_bytes ?? 0;
   const typeTotal = useMemo(
@@ -387,6 +607,66 @@ export function FilesPageView() {
             </button>
           </div>
         </div>
+
+        {uploadSession && uploadAggregate ? (
+          <div className="upload-queue-panel">
+            <div className="upload-queue-head">
+              <div className="upload-queue-head-text">
+                <div className="upload-queue-title">
+                  {uploadPipelineActive ? "Uploading files" : "Upload finished"} — {uploadAggregate.resolved} /{" "}
+                  {uploadAggregate.totalCount} processed
+                </div>
+                <div className="upload-queue-bytes">
+                  {formatBytes(uploadAggregate.loaded)} of {formatBytes(uploadAggregate.total)}
+                </div>
+              </div>
+              {uploadPipelineActive ? (
+                <button type="button" className="btn-xs upload-queue-cancel" onClick={cancelUploadBatch}>
+                  Cancel
+                </button>
+              ) : (
+                <button type="button" className="btn-xs" onClick={dismissUploadPanel}>
+                  Dismiss
+                </button>
+              )}
+            </div>
+            <div className="upload-queue-bar-track">
+              <div className="upload-queue-bar-fill" style={{ width: `${uploadAggregate.pct}%` }} />
+            </div>
+            <div className="upload-queue-pct">{uploadAggregate.pct}%</div>
+            {!uploadPipelineActive ? (
+              <div className="upload-queue-summary">
+                {uploadAggregate.succeeded > 0 ? <span>{uploadAggregate.succeeded} succeeded</span> : null}
+                {uploadAggregate.failed > 0 ? <span className="upload-queue-summary-err">{uploadAggregate.failed} failed</span> : null}
+                {uploadAggregate.skipped > 0 ? <span className="upload-queue-summary-skip">{uploadAggregate.skipped} skipped</span> : null}
+              </div>
+            ) : null}
+            <ul className="upload-queue-list" aria-label="Upload queue">
+              {uploadSession.rows.map((r) => (
+                <li key={r.id} className={clsx("upload-queue-row", `uq-${r.status}`)}>
+                  <span className="upload-queue-status" aria-hidden>
+                    {r.status === "done" ? "✓" : null}
+                    {r.status === "uploading" ? "◐" : null}
+                    {r.status === "queued" ? "○" : null}
+                    {r.status === "error" ? "!" : null}
+                    {r.status === "skipped" ? "—" : null}
+                  </span>
+                  <div className="upload-queue-row-main">
+                    <span className="upload-queue-name" title={r.name}>
+                      {r.name}
+                    </span>
+                    {r.detail && (r.status === "error" || r.status === "skipped") ? (
+                      <span className="upload-queue-detail">{r.detail}</span>
+                    ) : null}
+                  </div>
+                  <span className="upload-queue-meta">
+                    {r.status === "uploading" ? `${r.progress}%` : formatBytes(r.size)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
 
         <div className="stat-strip">
           <div className="stat-cell">
@@ -487,12 +767,11 @@ export function FilesPageView() {
                   type="file"
                   multiple
                   className="drop-zone-file-input"
-                  disabled={uploadBusy || !uploadInstanceId}
-                  onChange={(e) => void onUpload(e.target.files)}
+                  disabled={uploadPipelineActive || !uploadInstanceId}
+                  onChange={onUploadInputChange}
                 />
               </div>
               {uploadErr ? <div className="drop-zone-msg drop-zone-msg-err">{uploadErr}</div> : null}
-              {uploadBusy ? <div className="drop-zone-msg">Uploading…</div> : null}
               <button type="button" className="btn-xs drop-zone-close" onClick={() => setDropOpen(false)}>
                 Close
               </button>

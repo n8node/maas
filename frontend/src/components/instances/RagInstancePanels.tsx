@@ -221,7 +221,7 @@ export function RagInstancePanels({
     setFileMsg(null);
     try {
       const scope = userScope.trim() || undefined;
-      const r = await ingestInstanceFile(token, instanceId, file, scope);
+      const r = await ingestInstanceFile(token, instanceId, file, { userId: scope });
       setFileMsg(
         `${file.name}: ${r.chunks_added} chunk(s), ${formatTokens(r.tokens_consumed)} tokens · ${r.embedding_model}`,
       );
