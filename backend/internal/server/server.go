@@ -10,15 +10,16 @@ import (
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/n8node/maas/backend/internal/agent"
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/config"
 	"github.com/n8node/maas/backend/internal/handler"
 	"github.com/n8node/maas/backend/internal/memory"
-	"github.com/n8node/maas/backend/internal/agent"
-	"github.com/n8node/maas/backend/internal/objectstore"
 	appmw "github.com/n8node/maas/backend/internal/middleware"
+	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/usersecrets"
 )
 
 type Options struct {
@@ -56,10 +57,29 @@ func New(opts Options) http.Handler {
 	adm := handler.NewAdmin(opts.Config, opts.Pool, userRepo, bill, auditRepo, promoRepo, platformRepo, objStore)
 	keysH := handler.NewAPIKeys(opts.Config, keyRepo)
 	billH := handler.NewBilling(bill)
+	llmUserRepo := repository.NewUserLLMSettingsRepo(opts.Pool)
+	var llmCipher *usersecrets.Cipher
+	if k := strings.TrimSpace(opts.Config.UserLLMSecretsKey); k != "" {
+		raw, err := usersecrets.KeyFromBase64(k)
+		if err != nil {
+			if opts.Logger != nil {
+				opts.Logger.Warn("USER_LLM_SECRETS_KEY invalid", slog.Any("err", err))
+			}
+		} else {
+			ciph, cerr := usersecrets.NewCipher(raw)
+			if cerr != nil && opts.Logger != nil {
+				opts.Logger.Warn("user LLM cipher init", slog.Any("err", cerr))
+			} else {
+				llmCipher = ciph
+			}
+		}
+	}
+	userLLMH := handler.NewUserLLMSettings(llmUserRepo, llmCipher)
 	billAdm := handler.NewBillingAdmin(bill)
 	llmPromptsAdm := handler.NewAdminLLMPrompts(opts.Pool)
 	var memOpts []memory.ServiceOption
 	memOpts = append(memOpts, memory.WithObjectStore(objStore))
+	memOpts = append(memOpts, memory.WithUserLLMSettings(llmUserRepo, llmCipher))
 	if strings.TrimSpace(opts.Config.OpenRouterAPIKey) != "" {
 		memOpts = append(memOpts, memory.WithEmbedder(openrouter.NewEmbeddingClient(opts.Config)))
 		memOpts = append(memOpts, memory.WithChat(openrouter.NewChatClient(opts.Config)))
@@ -82,9 +102,9 @@ func New(opts Options) http.Handler {
 		}()
 	}
 	agentSvc := agent.NewService(opts.Pool, memSvc)
-		instH := handler.NewInstances(memSvc)
-		storedFilesH := handler.NewStoredFiles(memSvc)
-		wikiH := handler.NewWiki(memSvc)
+	instH := handler.NewInstances(memSvc)
+	storedFilesH := handler.NewStoredFiles(memSvc)
+	wikiH := handler.NewWiki(memSvc)
 	ragH := handler.NewRag(memSvc)
 	agentsH := handler.NewAgents(agentSvc)
 	authDeps := appmw.AuthDeps{Cfg: opts.Config, Users: userRepo, Keys: keyRepo}
@@ -104,6 +124,9 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Get("/api-keys", keysH.List)
 		r.With(authRoute).Post("/api-keys", keysH.Create)
 		r.With(authRoute).Delete("/api-keys/{id}", keysH.Delete)
+
+		r.With(authRoute).Get("/user/llm-settings", userLLMH.Get)
+		r.With(authRoute).Patch("/user/llm-settings", userLLMH.Patch)
 
 		r.With(authRoute).Get("/billing/me", billH.Me)
 		r.With(authRoute).Post("/billing/subscribe", billH.Subscribe)

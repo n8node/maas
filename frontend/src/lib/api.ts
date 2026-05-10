@@ -139,6 +139,53 @@ export async function billingMeRequest(token: string): Promise<BillingMeData> {
   return data.data;
 }
 
+export type UserLLMSettingsDTO = {
+  mode: string;
+  provider: string;
+  base_url: string;
+  chat_model: string;
+  embedding_model: string;
+  has_api_key: boolean;
+  secrets_key_present: boolean;
+  updated_at: string;
+};
+
+export async function getUserLLMSettings(token: string): Promise<UserLLMSettingsDTO> {
+  const res = await fetch(`${API_BASE}/user/llm-settings`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data: UserLLMSettingsDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load LLM settings");
+  }
+  return data.data;
+}
+
+export type PatchUserLLMInput = {
+  mode: "platform" | "byok";
+  provider?: string;
+  base_url?: string;
+  chat_model?: string;
+  embedding_model?: string;
+  api_key?: string;
+};
+
+export async function patchUserLLMSettings(token: string, body: PatchUserLLMInput): Promise<UserLLMSettingsDTO> {
+  const res = await fetch(`${API_BASE}/user/llm-settings`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data: UserLLMSettingsDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not save LLM settings");
+  }
+  return data.data;
+}
+
 export async function listPlans(): Promise<PlanDTO[]> {
   const res = await fetch(`${API_BASE}/plans`);
   const data = (await parseJson(res)) as { data: { plans: PlanDTO[] } } & Partial<ApiErrBody>;

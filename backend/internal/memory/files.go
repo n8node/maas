@@ -22,12 +22,12 @@ import (
 const embedBatchSize = 32
 
 type FileIngestResult struct {
-	SourceID             uuid.UUID
-	ChunksAdded          int
-	TokensConsumed       int64
-	EmbeddingModel       string
-	WikiConceptsAdded    int
-	WikiExtractionNote   string
+	SourceID           uuid.UUID
+	ChunksAdded        int
+	TokensConsumed     int64
+	EmbeddingModel     string
+	WikiConceptsAdded  int
+	WikiExtractionNote string
 }
 
 type FileIngestInput struct {
@@ -110,18 +110,19 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 		out := &FileIngestResult{
-			SourceID:             res.SourceID,
-			ChunksAdded:          res.ChunksAdded,
-			TokensConsumed:       res.TokensConsumed,
-			EmbeddingModel:       "",
-			WikiConceptsAdded:    res.WikiConceptsAdded,
-			WikiExtractionNote:   res.WikiExtractionNote,
+			SourceID:           res.SourceID,
+			ChunksAdded:        res.ChunksAdded,
+			TokensConsumed:     res.TokensConsumed,
+			EmbeddingModel:     "",
+			WikiConceptsAdded:  res.WikiConceptsAdded,
+			WikiExtractionNote: res.WikiExtractionNote,
 		}
 		wsid := res.SourceID
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, &wsid)
 		return out, nil
 	case "rag":
-		if s.embed == nil {
+		embedder := s.embedForUser(ctx, userID)
+		if embedder == nil {
 			return nil, ErrEmbeddingsDisabled
 		}
 		chunks := splitChunks(text)
@@ -137,8 +138,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 
 		model := ""
-		if s.embed != nil {
-			model = s.embed.Model
+		if embedder != nil {
+			model = embedder.Model
 		}
 		mime := mimeType
 
@@ -172,7 +173,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			s.updateIngestTaskProgress(ctx, in.IngestTaskID, "embedding", prog)
 			batchIdx++
 			batch := chunks[i:j]
-			vecs, err := s.embed.Embed(ctx, batch)
+			vecs, err := embedder.Embed(ctx, batch)
 			if err != nil {
 				return nil, err
 			}
@@ -203,7 +204,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}
 
 		instPtr := instanceID
-		if err := s.bill.ConsumeTokensWithUsage(ctx, userID, totalTok, &billing.UsageLedger{
+		if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
 			Operation:  "ingest",
 			InstanceID: &instPtr,
 			MemoryType: "rag",

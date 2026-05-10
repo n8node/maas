@@ -30,6 +30,10 @@ type Config struct {
 	// Gardener: Phase 0 triage (cheap) and Phase 1 merge description (smarter; falls back to chat model if empty).
 	OpenRouterGardenerTriageModel  string `env:"OPENROUTER_GARDENER_TRIAGE_MODEL" envDefault:""`
 	OpenRouterGardenerRefactorModel string `env:"OPENROUTER_GARDENER_REFACTOR_MODEL" envDefault:""`
+
+	// USER_LLM_SECRETS_KEY: base64-encoded 32-byte key for AES-256-GCM encryption of per-user BYOK API keys.
+	// If empty, BYOK save/load is disabled (dashboard shows a server configuration message).
+	UserLLMSecretsKey string `env:"USER_LLM_SECRETS_KEY" envDefault:""`
 }
 
 func Load() (*Config, error) {

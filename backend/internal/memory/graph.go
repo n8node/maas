@@ -84,9 +84,10 @@ func normGraphRelationType(s string) string {
 	return s
 }
 
-func (s *Service) graphLLMExtract(ctx context.Context, plainText string) (graphLLMOut, int64, error) {
+func (s *Service) graphLLMExtract(ctx context.Context, userID uuid.UUID, plainText string) (graphLLMOut, int64, error) {
 	var empty graphLLMOut
-	if s.chat == nil || len(strings.TrimSpace(plainText)) == 0 {
+	chat := s.chatForUser(ctx, userID)
+	if chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return empty, 0, fmt.Errorf("chat not configured")
 	}
 	system := platformsettings.ResolveGraphExtractSystemPrompt(ctx, s.pool)
@@ -94,7 +95,7 @@ func (s *Service) graphLLMExtract(ctx context.Context, plainText string) (graphL
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
 	}
-	outStr, usage, err := s.chat.Complete(ctx, system, user)
+	outStr, usage, err := chat.Complete(ctx, system, user)
 	if err != nil {
 		return empty, 0, err
 	}
@@ -137,8 +138,8 @@ func (s *Service) ingestGraph(ctx context.Context, userID, instanceID uuid.UUID,
 	var llmTok int64
 	var note string
 	var llmErr error
-	if auto && s.chat != nil {
-		llm, llmTok, llmErr = s.graphLLMExtract(ctx, text)
+	if auto && s.chatForUser(ctx, userID) != nil {
+		llm, llmTok, llmErr = s.graphLLMExtract(ctx, userID, text)
 		if llmErr != nil {
 			note = "extraction skipped: " + humanShortErr(llmErr)
 		}
@@ -290,7 +291,7 @@ func (s *Service) ingestGraph(ctx context.Context, userID, instanceID uuid.UUID,
 	}
 
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, totalTok, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
 		Operation:  "ingest",
 		InstanceID: &instPtr,
 		MemoryType: "graph",
@@ -333,7 +334,7 @@ func (s *Service) queryGraph(ctx context.Context, userID, instanceID uuid.UUID, 
 		tokCost = 60
 	}
 	qInstPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tokCost, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "query",
 		InstanceID: &qInstPtr,
 		MemoryType: "graph",
@@ -428,8 +429,8 @@ func (s *Service) queryGraph(ctx context.Context, userID, instanceID uuid.UUID, 
 	msg := "Graph entities matching your query (see citations for entity ids and local relations)."
 	synth := false
 	wantSynth := in.Synthesize == nil || (in.Synthesize != nil && *in.Synthesize)
-	if wantSynth && s.chat != nil && len(cites) > 0 {
-		ans, synthTok, sErr := s.ragSynthesizeAnswer(ctx, userID, instanceID, q, cites)
+	if wantSynth && s.chatForUser(ctx, userID) != nil && len(cites) > 0 {
+		ans, synthTok, sErr := s.ragSynthesizeAnswer(ctx, userID, instanceID, q, cites, "graph")
 		if sErr == nil && ans != "" {
 			msg = ans
 			synth = true
@@ -480,13 +481,13 @@ func (s *Service) GraphStats(ctx context.Context, userID, instanceID uuid.UUID) 
 
 // GraphEntityRow is a single entity for list API.
 type GraphEntityRow struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	EntityType   string  `json:"entity_type"`
-	Description  string  `json:"description"`
-	Confidence   float64 `json:"confidence"`
-	State        string  `json:"state"`
-	RelationCount int   `json:"relation_count"`
+	ID            string  `json:"id"`
+	Name          string  `json:"name"`
+	EntityType    string  `json:"entity_type"`
+	Description   string  `json:"description"`
+	Confidence    float64 `json:"confidence"`
+	State         string  `json:"state"`
+	RelationCount int     `json:"relation_count"`
 }
 
 // GraphListEntities returns entities with outgoing relation counts.
@@ -571,13 +572,13 @@ func (s *Service) GraphListRelations(ctx context.Context, userID, instanceID uui
 
 // GraphRepairRow for repair queue API.
 type GraphRepairRow struct {
-	ID         string `json:"id"`
-	Reason     string `json:"reason"`
-	Priority   string `json:"priority"`
-	Status     string `json:"status"`
+	ID         string  `json:"id"`
+	Reason     string  `json:"reason"`
+	Priority   string  `json:"priority"`
+	Status     string  `json:"status"`
 	EntityID   *string `json:"entity_id,omitempty"`
 	RelationID *string `json:"relation_id,omitempty"`
-	CreatedAt  string `json:"created_at"`
+	CreatedAt  string  `json:"created_at"`
 }
 
 func (s *Service) GraphListRepair(ctx context.Context, userID, instanceID uuid.UUID, limit int) ([]GraphRepairRow, error) {
@@ -644,11 +645,11 @@ type GraphTraverseEdge struct {
 
 // GraphTraverseResult is the response for POST .../graph/traverse.
 type GraphTraverseResult struct {
-	StartEntityID    string              `json:"start_entity_id"`
-	StartEntityName  string              `json:"start_entity_name"`
-	Depth            int                 `json:"depth"`
-	Edges            []GraphTraverseEdge `json:"edges"`
-	EntitiesVisited  int                 `json:"entities_visited"`
+	StartEntityID   string              `json:"start_entity_id"`
+	StartEntityName string              `json:"start_entity_name"`
+	Depth           int                 `json:"depth"`
+	Edges           []GraphTraverseEdge `json:"edges"`
+	EntitiesVisited int                 `json:"entities_visited"`
 }
 
 func (s *Service) GraphTraverse(ctx context.Context, userID, instanceID uuid.UUID, in GraphTraverseInput) (*GraphTraverseResult, error) {
@@ -735,7 +736,7 @@ func (s *Service) GraphTraverse(ctx context.Context, userID, instanceID uuid.UUI
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	tok := int64(25 + depth*15)
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tok, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
 		Operation:  "query",
 		InstanceID: &instPtr,
 		MemoryType: "graph",

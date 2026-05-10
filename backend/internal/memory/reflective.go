@@ -32,18 +32,18 @@ type ReflectiveReaction struct {
 
 // ReflectiveStats aggregates dashboard KPIs for a reflective instance.
 type ReflectiveStats struct {
-	PatternsCount     int     `json:"patterns_count"`
-	PatternsSub       string  `json:"patterns_sub"`
-	TensionsCount     int     `json:"tensions_count"`
-	TensionsSub       string  `json:"tensions_sub"`
-	ReactionsCount    int     `json:"reactions_count"`
-	UsersTracked      int     `json:"users_tracked"`
-	ReactionsSub      string  `json:"reactions_sub"`
-	AvgConfidence     float64 `json:"avg_confidence"`
-	PctInferred       int     `json:"pct_inferred"`
-	AvgConfidenceSub  string  `json:"avg_confidence_sub"`
-	RepairQueue       int     `json:"repair_queue"`
-	RepairQueueSub    string  `json:"repair_queue_sub"`
+	PatternsCount    int     `json:"patterns_count"`
+	PatternsSub      string  `json:"patterns_sub"`
+	TensionsCount    int     `json:"tensions_count"`
+	TensionsSub      string  `json:"tensions_sub"`
+	ReactionsCount   int     `json:"reactions_count"`
+	UsersTracked     int     `json:"users_tracked"`
+	ReactionsSub     string  `json:"reactions_sub"`
+	AvgConfidence    float64 `json:"avg_confidence"`
+	PctInferred      int     `json:"pct_inferred"`
+	AvgConfidenceSub string  `json:"avg_confidence_sub"`
+	RepairQueue      int     `json:"repair_queue"`
+	RepairQueueSub   string  `json:"repair_queue_sub"`
 }
 
 func reflectivePreview(s string, max int) string {
@@ -113,7 +113,7 @@ func (s *Service) ingestReflective(
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	tokCost := estimateTokens(text)
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tokCost, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "ingest",
 		InstanceID: &instPtr,
 		MemoryType: "reflective",

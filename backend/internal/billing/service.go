@@ -160,8 +160,34 @@ func (s *Service) ConsumeTokensWithUsage(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *UsageLedger) error {
-	if amount <= 0 {
-		return fmt.Errorf("amount must be positive")
+	if amount < 0 {
+		return fmt.Errorf("amount must not be negative")
+	}
+	// Record-only: no debit (e.g. BYOK); still write usage_events when operation is set.
+	if amount == 0 {
+		if ledger == nil || strings.TrimSpace(ledger.Operation) == "" {
+			return fmt.Errorf("amount must be positive")
+		}
+		op := strings.TrimSpace(ledger.Operation)
+		mt := strings.TrimSpace(ledger.MemoryType)
+		if ledger.InstanceID != nil {
+			var demo bool
+			err := s.pool.QueryRow(ctx, `
+			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
+				*ledger.InstanceID, userID).Scan(&demo)
+			if err == nil && demo {
+				_, err := s.pool.Exec(ctx, `
+					INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
+					VALUES ($1, $2, 0, $3, $4)`,
+					userID, op, ledger.InstanceID, mt)
+				return err
+			}
+		}
+		_, err := s.pool.Exec(ctx, `
+			INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
+			VALUES ($1, $2, 0, $3, $4)`,
+			userID, op, ledger.InstanceID, mt)
+		return err
 	}
 	if ledger != nil && ledger.InstanceID != nil {
 		var demo bool
@@ -291,12 +317,12 @@ type Summary struct {
 }
 
 type BucketSummary struct {
-	ID             uuid.UUID  `json:"id"`
-	BucketType     string     `json:"bucket_type"`
-	TokensTotal    int64      `json:"tokens_total"`
-	TokensUsed     int64      `json:"tokens_used"`
-	TokensRemaining int64     `json:"tokens_remaining"`
-	ExpiresAt      *time.Time `json:"expires_at,omitempty"`
+	ID              uuid.UUID  `json:"id"`
+	BucketType      string     `json:"bucket_type"`
+	TokensTotal     int64      `json:"tokens_total"`
+	TokensUsed      int64      `json:"tokens_used"`
+	TokensRemaining int64      `json:"tokens_remaining"`
+	ExpiresAt       *time.Time `json:"expires_at,omitempty"`
 }
 
 func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, error) {
@@ -848,25 +874,25 @@ func (s *Service) AdminCountPayingSubs(ctx context.Context) (int64, error) {
 // PlanToJSON maps plan to API shape
 func PlanToJSON(p models.Plan) map[string]any {
 	return map[string]any{
-		"id":                    p.ID.String(),
-		"name":                  p.Name,
-		"slug":                  p.Slug,
-		"price_monthly_rub":     p.PriceMonthlyRUB,
-		"price_yearly_rub":      p.PriceYearlyRUB,
-		"max_instances":         p.MaxInstances,
-		"monthly_tokens":        p.MonthlyTokens,
-		"max_storage_mb":        p.MaxStorageMB,
-		"allowed_memory_types":  p.AllowedMemoryTypes,
-		"gardener_enabled":      p.GardenerEnabled,
-		"reflective_enabled":    p.ReflectiveEnabled,
-		"bi_temporal_enabled":   p.BiTemporalEnabled,
-		"custom_models":         p.CustomModels,
-		"priority_workers":      p.PriorityWorkers,
-		"support_level":         p.SupportLevel,
-		"is_public":             p.IsPublic,
-		"is_archived":           p.IsArchived,
-		"sort_order":            p.SortOrder,
-		"created_at":            p.CreatedAt.UTC().Format(time.RFC3339Nano),
-		"updated_at":            p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		"id":                   p.ID.String(),
+		"name":                 p.Name,
+		"slug":                 p.Slug,
+		"price_monthly_rub":    p.PriceMonthlyRUB,
+		"price_yearly_rub":     p.PriceYearlyRUB,
+		"max_instances":        p.MaxInstances,
+		"monthly_tokens":       p.MonthlyTokens,
+		"max_storage_mb":       p.MaxStorageMB,
+		"allowed_memory_types": p.AllowedMemoryTypes,
+		"gardener_enabled":     p.GardenerEnabled,
+		"reflective_enabled":   p.ReflectiveEnabled,
+		"bi_temporal_enabled":  p.BiTemporalEnabled,
+		"custom_models":        p.CustomModels,
+		"priority_workers":     p.PriorityWorkers,
+		"support_level":        p.SupportLevel,
+		"is_public":            p.IsPublic,
+		"is_archived":          p.IsArchived,
+		"sort_order":           p.SortOrder,
+		"created_at":           p.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"updated_at":           p.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
 }

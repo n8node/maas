@@ -212,8 +212,9 @@ func parseExtractedConceptsJSON(raw string) ([]extractedConceptLite, error) {
 }
 
 // wikiLLMExtractCandidates calls the chat model; does not write DB or bill tokens.
-func (s *Service) wikiLLMExtractCandidates(ctx context.Context, inst *models.MemoryInstance, sourceID uuid.UUID, plainText string) ([]extractedConceptLite, int64, error) {
-	if s.chat == nil || len(strings.TrimSpace(plainText)) == 0 {
+func (s *Service) wikiLLMExtractCandidates(ctx context.Context, userID uuid.UUID, inst *models.MemoryInstance, sourceID uuid.UUID, plainText string) ([]extractedConceptLite, int64, error) {
+	chat := s.chatForUser(ctx, userID)
+	if chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return nil, 0, fmt.Errorf("chat not configured")
 	}
 	allow := wikiConceptTypeAllowlist(inst.Config)
@@ -238,7 +239,7 @@ Use UTF-8. At most 12 items. Use clear, non-overlapping titles. If nothing usefu
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
 	}
-	out, usage, err := s.chat.Complete(ctx, system, user)
+	out, usage, err := chat.Complete(ctx, system, user)
 	if err != nil {
 		_ = s.wikiLog(ctx, inst.ID, "extraction", "extract.failed", "source", &sourceID, map[string]any{"error": err.Error()}, "")
 		return nil, 0, err

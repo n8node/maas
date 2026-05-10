@@ -58,6 +58,7 @@ export function DashboardSidebar({
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
   const apiKeysActive = pathname === "/api-keys";
   const docsActive = pathname === "/docs/quickstart";
+  const llmSettingsActive = pathname === "/settings/llm";
 
   return (
     <aside className="fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg">
@@ -182,10 +183,15 @@ export function DashboardSidebar({
             </Link>
           </>
         ) : null}
-        <span className="flex cursor-not-allowed items-center gap-2 rounded-md px-3 py-[7px] text-muted opacity-80">
-          Settings
-          <BadgeSoon />
-        </span>
+        <Link
+          href="/settings/llm"
+          className={clsx(
+            "flex cursor-pointer items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+            llmSettingsActive && "bg-bg2 font-medium text-ink",
+          )}
+        >
+          LLM settings
+        </Link>
       </nav>
       <div className="border-t border-border px-4 pb-4 pt-3">
         <div className="flex items-center gap-2">

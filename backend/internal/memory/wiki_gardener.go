@@ -163,7 +163,8 @@ func (s *Service) wikiCountConceptsInInstance(ctx context.Context, instanceID uu
 }
 
 func (s *Service) wikiGardenerLLMTriage(ctx context.Context, userID, instanceID uuid.UUID) (added int, tokens int64, err error) {
-	if s.chat == nil {
+	ch := s.chatForUser(ctx, userID)
+	if ch == nil {
 		return 0, 0, nil
 	}
 	rows, err := s.pool.Query(ctx, `
@@ -213,8 +214,8 @@ Return ONLY a JSON array (no markdown fences). Each element is one object:
 Rules: use only concept ids from the input list. new_state must be one of: stale, weak, disputed, archived.
 If nothing is needed, return [].`
 	user := fmt.Sprintf("Concepts for instance (JSON array):\n%s", string(payload))
-	model := s.gardenerTriageModelResolved()
-	out, usage, err := s.chat.CompleteWithModel(ctx, model, system, user)
+	model := s.gardenerTriageModelForCall(ctx, userID)
+	out, usage, err := ch.CompleteWithModel(ctx, model, system, user)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -224,7 +225,7 @@ If nothing is needed, return [].`
 	}
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	iid := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tok, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
 		Operation:  "gardener_triage",
 		InstanceID: &iid,
 		MemoryType: "wiki",
@@ -390,7 +391,7 @@ func (s *Service) RunWikiGardenerTriage(ctx context.Context, userID, instanceID 
 	}
 	llmAdded := 0
 	var tok int64
-	if s.chat != nil {
+	if s.chatForUser(ctx, userID) != nil {
 		a, t, err := s.wikiGardenerLLMTriage(ctx, userID, instanceID)
 		if err != nil {
 			if errors.Is(err, billing.ErrTokensExhausted) {
@@ -404,9 +405,9 @@ func (s *Service) RunWikiGardenerTriage(ctx context.Context, userID, instanceID 
 
 	total := h + llmAdded
 	_ = s.wikiLog(ctx, instanceID, "gardener", "triage.run", "instance", &instanceID, map[string]any{
-		"heuristic_added":  h,
-		"llm_added":        llmAdded,
-		"tokens_used":      tok,
+		"heuristic_added": h,
+		"llm_added":       llmAdded,
+		"tokens_used":     tok,
 		"proposals_added": total,
 	}, "")
 	return &WikiTriageResult{
@@ -437,13 +438,14 @@ func (s *Service) ListWikiRepairConcepts(ctx context.Context, userID, instanceID
 }
 
 func (s *Service) wikiSynthesizeMergedDescription(ctx context.Context, userID, instanceID, keeper uuid.UUID, keeperTitle string, texts []string) error {
-	if s.chat == nil || len(texts) == 0 {
+	ch := s.chatForUser(ctx, userID)
+	if ch == nil || len(texts) == 0 {
 		return nil
 	}
-	model := s.gardenerRefactorModelResolved()
+	model := s.gardenerRefactorModelForCall(ctx, userID)
 	system := "You consolidate overlapping concept descriptions into one concise paragraph (2–6 sentences). Preserve factual content and drop redundancy."
 	user := fmt.Sprintf("Concept title: %s\n\nTexts to merge:\n%s", keeperTitle, strings.Join(texts, "\n---\n"))
-	out, usage, err := s.chat.CompleteWithModel(ctx, model, system, user)
+	out, usage, err := ch.CompleteWithModel(ctx, model, system, user)
 	if err != nil {
 		return nil
 	}
@@ -453,7 +455,7 @@ func (s *Service) wikiSynthesizeMergedDescription(ctx context.Context, userID, i
 	}
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	iidRef := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tok, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
 		Operation:  "gardener_refactor",
 		InstanceID: &iidRef,
 		MemoryType: "wiki",

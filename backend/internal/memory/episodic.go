@@ -27,14 +27,14 @@ type EpisodicEpisode struct {
 }
 
 type EpisodicStats struct {
-	EpisodesCount  int     `json:"episodes_count"`
-	AvgDecay       float64 `json:"avg_decay"`
-	UsersCount     int     `json:"users_count"`
-	OldestEntry    string  `json:"oldest_entry,omitempty"`
-	Coverage       int     `json:"coverage"`
-	QueriesToday   int     `json:"queries_today"`
-	HistoryMonths  int     `json:"history_months"`
-	AnchoredPct    int     `json:"anchored_pct"`
+	EpisodesCount int     `json:"episodes_count"`
+	AvgDecay      float64 `json:"avg_decay"`
+	UsersCount    int     `json:"users_count"`
+	OldestEntry   string  `json:"oldest_entry,omitempty"`
+	Coverage      int     `json:"coverage"`
+	QueriesToday  int     `json:"queries_today"`
+	HistoryMonths int     `json:"history_months"`
+	AnchoredPct   int     `json:"anchored_pct"`
 }
 
 func episodicDecayRate(inst *models.MemoryInstance) float64 {
@@ -86,7 +86,7 @@ func (s *Service) ingestEpisodic(
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	tokCost := estimateTokens(text)
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tokCost, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "ingest",
 		InstanceID: &instPtr,
 		MemoryType: "episodic",
@@ -137,7 +137,7 @@ func (s *Service) queryEpisodic(
 		tokCost = 40
 	}
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tokCost, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "query",
 		InstanceID: &instPtr,
 		MemoryType: "episodic",

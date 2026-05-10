@@ -169,8 +169,8 @@ func (s *Service) ingestWiki(ctx context.Context, userID uuid.UUID, inst *models
 	var llmTok int64
 	var candidates []extractedConceptLite
 
-	if wikiConfigAutoExtract(inst.Config) && s.chat != nil {
-		items, tok, err := s.wikiLLMExtractCandidates(ctx, inst, srcID, text)
+	if wikiConfigAutoExtract(inst.Config) && s.chatForUser(ctx, userID) != nil {
+		items, tok, err := s.wikiLLMExtractCandidates(ctx, userID, inst, srcID, text)
 		if err != nil {
 			extractNote = "Concept extraction failed: " + humanShortErr(err)
 			llmTok = 0
@@ -181,12 +181,12 @@ func (s *Service) ingestWiki(ctx context.Context, userID uuid.UUID, inst *models
 				llmTok = 1
 			}
 		}
-	} else if wikiConfigAutoExtract(inst.Config) && s.chat == nil {
+	} else if wikiConfigAutoExtract(inst.Config) && s.chatForUser(ctx, userID) == nil {
 		extractNote = "Concept extraction skipped: chat model unavailable (configure LLM API access on the server)."
 	}
 
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, totalTok+llmTok, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, totalTok+llmTok, &billing.UsageLedger{
 		Operation:  "ingest",
 		InstanceID: &instPtr,
 		MemoryType: "wiki",
@@ -230,7 +230,7 @@ func (s *Service) queryWiki(ctx context.Context, userID, instanceID uuid.UUID, i
 		tokCost = 50
 	}
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tokCost, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "query",
 		InstanceID: &instPtr,
 		MemoryType: "wiki",

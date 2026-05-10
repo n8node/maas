@@ -21,6 +21,22 @@ type ChatClient struct {
 	HTTP    *http.Client
 }
 
+// NewChatClientRaw builds a client for BYOK (OpenAI-compatible base URL).
+func NewChatClientRaw(baseURL, apiKey, model string) *ChatClient {
+	m := strings.TrimSpace(model)
+	if m == "" {
+		m = "gpt-4o-mini"
+	}
+	return &ChatClient{
+		BaseURL: strings.TrimSuffix(strings.TrimSpace(baseURL), "/"),
+		APIKey:  strings.TrimSpace(apiKey),
+		Model:   m,
+		HTTP: &http.Client{
+			Timeout: 120 * time.Second,
+		},
+	}
+}
+
 func NewChatClient(cfg *config.Config) *ChatClient {
 	m := strings.TrimSpace(cfg.OpenRouterChatModel)
 	if m == "" {
@@ -98,10 +114,7 @@ func (c *ChatClient) CompleteWithModel(ctx context.Context, model, system, user 
 		return "", u, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("HTTP-Referer", "https://mnemoniqa.com")
-	req.Header.Set("X-Title", "Mnemoniqa")
-
+	c.setAuthHeaders(req)
 	res, err := c.HTTP.Do(req)
 	if err != nil {
 		return "", u, err
@@ -129,4 +142,12 @@ func (c *ChatClient) CompleteWithModel(ctx context.Context, model, system, user 
 		u.TotalTokens = u.PromptTokens + u.CompletionTokens
 	}
 	return text, u, nil
+}
+
+func (c *ChatClient) setAuthHeaders(req *http.Request) {
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if strings.Contains(strings.ToLower(c.BaseURL), "openrouter.ai") {
+		req.Header.Set("HTTP-Referer", "https://mnemoniqa.com")
+		req.Header.Set("X-Title", "Mnemoniqa")
+	}
 }

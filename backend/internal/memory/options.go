@@ -3,6 +3,8 @@ package memory
 import (
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
+	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/usersecrets"
 )
 
 type ServiceOption func(*Service)
@@ -31,5 +33,13 @@ func WithGardenerModels(triageModel, refactorModel string) ServiceOption {
 func WithObjectStore(c *objectstore.Client) ServiceOption {
 	return func(s *Service) {
 		s.obj = c
+	}
+}
+
+// WithUserLLMSettings enables per-user BYOK credential storage (encrypted). Cipher may be nil if USER_LLM_SECRETS_KEY is not set.
+func WithUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecrets.Cipher) ServiceOption {
+	return func(s *Service) {
+		s.llmUserRepo = repo
+		s.llmCipher = cipher
 	}
 }

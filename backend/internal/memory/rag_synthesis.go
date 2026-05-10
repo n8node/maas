@@ -17,8 +17,9 @@ const ragSynthMaxPassageRunes = 1200
 // On success returns assistant text and token cost for the LLM call only.
 // Returns ("", 0, nil) when chat is not configured or passages are empty.
 // Returns ("", 0, err) on LLM failure; if the model returns only whitespace, returns ("", tok, nil) with tok billed.
-func (s *Service) ragSynthesizeAnswer(ctx context.Context, userID, instanceID uuid.UUID, question string, cites []Citation) (string, int64, error) {
-	if s.chat == nil || len(cites) == 0 {
+func (s *Service) ragSynthesizeAnswer(ctx context.Context, userID, instanceID uuid.UUID, question string, cites []Citation, ledgerMemoryType string) (string, int64, error) {
+	chat := s.chatForUser(ctx, userID)
+	if chat == nil || len(cites) == 0 {
 		return "", 0, nil
 	}
 
@@ -53,7 +54,7 @@ Rules:
 
 	user := fmt.Sprintf("Question:\n%s\n\nPassages:\n%s", strings.TrimSpace(question), passages)
 
-	out, usage, err := s.chat.Complete(ctx, system, user)
+	out, usage, err := chat.Complete(ctx, system, user)
 	if err != nil {
 		return "", 0, err
 	}
@@ -62,10 +63,14 @@ Rules:
 		tok = 1
 	}
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tok, &billing.UsageLedger{
+	mt := strings.TrimSpace(ledgerMemoryType)
+	if mt == "" {
+		mt = "rag"
+	}
+	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
 		Operation:  "synthesis",
 		InstanceID: &instPtr,
-		MemoryType: "rag",
+		MemoryType: mt,
 	}); err != nil {
 		return "", 0, err
 	}

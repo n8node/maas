@@ -13,14 +13,19 @@ import (
 	"github.com/n8node/maas/backend/internal/config"
 )
 
-const embedDim = 1536 // openai/text-embedding-3-small & ada-002
+const embedDim = 1536 // openai/text-embedding-3-small & ada-002 (must match rag_chunks.vector dimension)
 
-// EmbeddingClient calls OpenRouter/OpenAI-compatible /embeddings.
+// DefaultEmbedDim is the vector width stored in Postgres for RAG chunks.
+func DefaultEmbedDim() int { return embedDim }
+
+// EmbeddingClient calls OpenAI-compatible /embeddings.
 type EmbeddingClient struct {
 	BaseURL string
 	APIKey  string
 	Model   string
-	HTTP    *http.Client
+	// OutputDim is enforced when reading vectors (default embedDim). BYOK must use 1536-dim models for current DB schema.
+	OutputDim int
+	HTTP      *http.Client
 }
 
 func NewEmbeddingClient(cfg *config.Config) *EmbeddingClient {
@@ -29,16 +34,44 @@ func NewEmbeddingClient(cfg *config.Config) *EmbeddingClient {
 		m = "openai/text-embedding-3-small"
 	}
 	return &EmbeddingClient{
-		BaseURL: strings.TrimSuffix(cfg.OpenRouterBaseURL, "/"),
-		APIKey:  strings.TrimSpace(cfg.OpenRouterAPIKey),
-		Model:   m,
+		BaseURL:   strings.TrimSuffix(cfg.OpenRouterBaseURL, "/"),
+		APIKey:    strings.TrimSpace(cfg.OpenRouterAPIKey),
+		Model:     m,
+		OutputDim: embedDim,
 		HTTP: &http.Client{
 			Timeout: 120 * time.Second,
 		},
 	}
 }
 
-func (c *EmbeddingClient) Dim() int { return embedDim }
+// NewEmbeddingClientRaw is used for BYOK; outputDim must match pgvector column width (1536 in this project).
+func NewEmbeddingClientRaw(baseURL, apiKey, model string, outputDim int) *EmbeddingClient {
+	if outputDim <= 0 {
+		outputDim = embedDim
+	}
+	m := strings.TrimSpace(model)
+	if m == "" {
+		m = "text-embedding-3-small"
+	}
+	return &EmbeddingClient{
+		BaseURL:   strings.TrimSuffix(strings.TrimSpace(baseURL), "/"),
+		APIKey:    strings.TrimSpace(apiKey),
+		Model:     m,
+		OutputDim: outputDim,
+		HTTP: &http.Client{
+			Timeout: 120 * time.Second,
+		},
+	}
+}
+
+func (c *EmbeddingClient) effectiveDim() int {
+	if c != nil && c.OutputDim > 0 {
+		return c.OutputDim
+	}
+	return embedDim
+}
+
+func (c *EmbeddingClient) Dim() int { return c.effectiveDim() }
 
 type embedRequest struct {
 	Model string `json:"model"`
@@ -76,8 +109,10 @@ func (c *EmbeddingClient) Embed(ctx context.Context, texts []string) ([][]float3
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	req.Header.Set("HTTP-Referer", "https://mnemoniqa.com")
-	req.Header.Set("X-Title", "Mnemoniqa")
+	if strings.Contains(strings.ToLower(c.BaseURL), "openrouter.ai") {
+		req.Header.Set("HTTP-Referer", "https://mnemoniqa.com")
+		req.Header.Set("X-Title", "Mnemoniqa")
+	}
 
 	res, err := c.HTTP.Do(req)
 	if err != nil {
@@ -99,12 +134,13 @@ func (c *EmbeddingClient) Embed(ctx context.Context, texts []string) ([][]float3
 		return nil, fmt.Errorf("embeddings: expected %d vectors, got %d", len(texts), len(out.Data))
 	}
 	vecs := make([][]float32, len(texts))
+	dim := c.effectiveDim()
 	for i := range texts {
 		e := out.Data[i].Embedding
-		if len(e) != embedDim {
-			return nil, fmt.Errorf("embeddings: dim %d != %d", len(e), embedDim)
+		if len(e) != dim {
+			return nil, fmt.Errorf("embeddings: dim %d != %d", len(e), dim)
 		}
-		v := make([]float32, embedDim)
+		v := make([]float32, dim)
 		for j, x := range e {
 			v[j] = float32(x)
 		}

@@ -17,26 +17,30 @@ import (
 	"github.com/n8node/maas/backend/internal/models"
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
+	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/usersecrets"
 )
 
 var (
-	ErrNotFound           = errors.New("instance not found")
-	ErrLimitReached       = errors.New("instance limit reached for your plan")
-	ErrInvalidType        = errors.New("memory type not allowed on your plan")
-	ErrEmptyContent       = errors.New("content must not be empty")
-	ErrEmptyQuery         = errors.New("query must not be empty")
-	ErrEmbeddingsDisabled = errors.New("file ingestion requires embeddings and LLM API configuration on the server")
-	ErrGardenerNotAllowed = errors.New("gardener is not enabled on your plan")
+	ErrNotFound                 = errors.New("instance not found")
+	ErrLimitReached             = errors.New("instance limit reached for your plan")
+	ErrInvalidType              = errors.New("memory type not allowed on your plan")
+	ErrEmptyContent             = errors.New("content must not be empty")
+	ErrEmptyQuery               = errors.New("query must not be empty")
+	ErrEmbeddingsDisabled       = errors.New("file ingestion requires embeddings and LLM API configuration on the server")
+	ErrGardenerNotAllowed       = errors.New("gardener is not enabled on your plan")
 	ErrObjectStorageUnavailable = errors.New("object storage is not configured for this deployment")
 )
 
 const maxChunkRunes = 8000
 
 type Service struct {
-	pool  *pgxpool.Pool
-	bill  *billing.Service
-	embed *openrouter.EmbeddingClient
-	chat  *openrouter.ChatClient
+	pool        *pgxpool.Pool
+	bill        *billing.Service
+	embed       *openrouter.EmbeddingClient
+	chat        *openrouter.ChatClient
+	llmUserRepo *repository.UserLLMSettingsRepo
+	llmCipher   *usersecrets.Cipher
 	// Optional; from config. Empty means fall back to chat client model in helpers.
 	gardenerTriageModel   string
 	gardenerRefactorModel string
@@ -344,14 +348,14 @@ type IngestInput struct {
 }
 
 type IngestResult struct {
-	ChunksAdded           int
-	TokensConsumed        int64
-	SourceID              uuid.UUID // wiki_sources.id for wiki ingests; zero for RAG JSON ingest.
-	WikiConceptsAdded     int       // concepts inserted by auto-extract (wiki only)
-	WikiExtractionNote    string    // non-empty if extraction skipped/failed (wiki only)
-	GraphEntitiesAdded    int
-	GraphRelationsAdded   int
-	GraphExtractionNote   string
+	ChunksAdded         int
+	TokensConsumed      int64
+	SourceID            uuid.UUID // wiki_sources.id for wiki ingests; zero for RAG JSON ingest.
+	WikiConceptsAdded   int       // concepts inserted by auto-extract (wiki only)
+	WikiExtractionNote  string    // non-empty if extraction skipped/failed (wiki only)
+	GraphEntitiesAdded  int
+	GraphRelationsAdded int
+	GraphExtractionNote string
 }
 
 func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in IngestInput) (*IngestResult, error) {
@@ -417,7 +421,7 @@ func (s *Service) ingestRAG(ctx context.Context, userID, instanceID uuid.UUID, i
 	}
 
 	instPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, totalTok, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
 		Operation:  "ingest",
 		InstanceID: &instPtr,
 		MemoryType: "rag",
@@ -500,7 +504,7 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 		tokCost = 50
 	}
 	qInstPtr := instanceID
-	if err := s.bill.ConsumeTokensWithUsage(ctx, userID, tokCost, &billing.UsageLedger{
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "query",
 		InstanceID: &qInstPtr,
 		MemoryType: "rag",
@@ -508,7 +512,8 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 		return nil, err
 	}
 
-	useVec := s.embed != nil
+	embedder := s.embedForUser(ctx, userID)
+	useVec := embedder != nil
 	if useVec {
 		has, err := s.instanceHasVectorChunks(ctx, instanceID)
 		if err != nil {
@@ -521,7 +526,7 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 	var errQ error
 
 	if useVec {
-		qemb, err := s.embed.EmbedOne(ctx, q)
+		qemb, err := embedder.EmbedOne(ctx, q)
 		if err != nil {
 			useVec = false
 		} else {
@@ -617,8 +622,8 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 		if useVec {
 			retrievalHint = "vector similarity"
 		}
-		if wantSynth && s.chat != nil {
-			ans, synthTok, err := s.ragSynthesizeAnswer(ctx, userID, instanceID, q, cites)
+		if wantSynth && s.chatForUser(ctx, userID) != nil {
+			ans, synthTok, err := s.ragSynthesizeAnswer(ctx, userID, instanceID, q, cites, "rag")
 			switch {
 			case err == nil && ans != "":
 				msg = ans
@@ -631,8 +636,8 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 			default:
 				msg = fmt.Sprintf("Found %d passage(s) via %s. Answer synthesis failed; see citations below.", len(cites), retrievalHint)
 			}
-		} else if wantSynth && s.chat == nil {
-			msg = fmt.Sprintf("Found %d passage(s) via %s. LLM synthesis requires OPENROUTER_API_KEY on the server; see citations below.", len(cites), retrievalHint)
+		} else if wantSynth && s.chatForUser(ctx, userID) == nil {
+			msg = fmt.Sprintf("Found %d passage(s) via %s. Answer synthesis needs a configured language model (server or your LLM settings); see citations below.", len(cites), retrievalHint)
 		} else {
 			msg = fmt.Sprintf("Found %d passage(s) via %s. Synthesis disabled for this request; see citations below.", len(cites), retrievalHint)
 		}
