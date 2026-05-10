@@ -86,6 +86,21 @@ export default function QuickstartPage() {
             </p>
           </li>
           <li>
+            <strong className="font-medium">File ingest (RAG, Wiki, and more)</strong>
+            <p className="mt-1 text-muted">
+              <code className="font-mono text-[11px]">POST /instances/{`{id}`}/ingest-file</code> with multipart field{" "}
+              <code className="font-mono text-[11px]">file</code> (optional <code className="font-mono text-[11px]">user_id</code> form field). When the operator
+              enables object storage, the dashboard may upload via{" "}
+              <code className="font-mono text-[11px]">POST .../ingest-file/presign</code> (JSON:{" "}
+              <code className="font-mono text-[11px]">filename</code>, <code className="font-mono text-[11px]">content_type</code>,{" "}
+              <code className="font-mono text-[11px]">byte_size</code>) → <code className="font-mono text-[11px]">PUT</code> the returned URL →{" "}
+              <code className="font-mono text-[11px]">POST .../ingest-file/complete</code> with{" "}
+              <code className="font-mono text-[11px]">object_key</code>, <code className="font-mono text-[11px]">filename</code>,{" "}
+              <code className="font-mono text-[11px]">mime_type</code>. If presign returns <code className="font-mono text-[11px]">STORAGE_NOT_CONFIGURED</code>, use
+              multipart only.
+            </p>
+          </li>
+          <li>
             <strong className="font-medium">Optional: agents</strong>
             <p className="mt-1 text-muted">
               <Link className="font-medium text-accent underline" href="/agents">

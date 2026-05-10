@@ -305,6 +305,9 @@ func (a *Admin) UserDelete(w http.ResponseWriter, r *http.Request) {
 	adminID := adminFromReq(r)
 	tid := id
 	_ = a.audit.Log(r.Context(), adminID, "user.delete", &tid, map[string]any{})
+	if a.s3store != nil {
+		_ = a.s3store.PurgeUserMemoryFiles(r.Context(), id)
+	}
 	if err := a.users.DeleteHard(r.Context(), id); err != nil {
 		if err == repository.ErrNotFound {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "user not found")

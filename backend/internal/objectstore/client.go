@@ -174,6 +174,35 @@ func (c *Client) DeleteKeys(ctx context.Context, keys []string) error {
 	return nil
 }
 
+// PurgeUserMemoryFiles removes S3 objects tracked for a user (call before hard-deleting the user row).
+func (c *Client) PurgeUserMemoryFiles(ctx context.Context, userID uuid.UUID) error {
+	if c == nil {
+		return nil
+	}
+	if !c.IsActive(ctx) {
+		return nil
+	}
+	rows, err := c.pool.Query(ctx, `SELECT object_key FROM memory_stored_files WHERE user_id = $1`, userID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var keys []string
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return err
+		}
+		if strings.TrimSpace(k) != "" {
+			keys = append(keys, k)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return c.DeleteKeys(ctx, keys)
+}
+
 // HeadObject returns size and content type.
 func (c *Client) HeadObject(ctx context.Context, key string) (size int64, contentType string, err error) {
 	cli, r, err := c.s3Client(ctx)
