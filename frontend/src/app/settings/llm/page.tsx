@@ -157,9 +157,15 @@ export default function LLMSettingsPage() {
         </div>
 
         {!secretsOk ? (
-          <div className="mb-6 rounded-lg border border-warn-border bg-warn-bg px-4 py-3 text-[12px] text-warn-text">
-            Saving your own API key is not enabled on this deployment (server encryption key missing). Ask your operator to set{" "}
-            <code className="rounded bg-bg2 px-1">USER_LLM_SECRETS_KEY</code>.
+          <div className="mb-6 space-y-2 rounded-lg border border-warn-border bg-warn-bg px-4 py-3 text-[12px] leading-relaxed text-warn-text">
+            <p className="font-medium text-[#633806]">Personal LLM provider is almost ready — one server setting is missing</p>
+            <p>
+              Your own API key from another provider is supported. It must be stored encrypted in the database, so the{" "}
+              <strong>Mnemoniqa server</strong> needs a one-time encryption secret:{" "}
+              <code className="rounded bg-bg2 px-1 font-mono text-[11px]">USER_LLM_SECRETS_KEY</code>. That is <strong>not</strong> your provider&apos;s key — it is a random key only for this deployment (see{" "}
+              <code className="rounded bg-bg2 px-1 font-mono text-[11px]">.env.example</code>
+              ). Whoever runs this instance (you on a VPS or locally) adds it to <code className="rounded bg-bg2 px-1 font-mono text-[11px]">.env</code> and restarts the backend; then you can save your provider URL and key here.
+            </p>
           </div>
         ) : null}
 
