@@ -1109,11 +1109,88 @@
 .mnq-files-page .drop-zone {
   border: 2px dashed var(--border2);
   border-radius: var(--radius-lg);
-  padding: 20px 20px 16px;
-  text-align: center;
+  padding: 24px 20px 20px;
   margin-bottom: 14px;
-  cursor: pointer;
   background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 100%;
+}
+
+.mnq-files-page .drop-zone-hero {
+  font-size: 22px;
+  line-height: 1;
+  margin-bottom: 10px;
+}
+
+.mnq-files-page .drop-zone-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  margin-bottom: 6px;
+  max-width: 26rem;
+}
+
+.mnq-files-page .drop-zone-sub {
+  margin: 0 0 16px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text3);
+  max-width: 24rem;
+}
+
+.mnq-files-page .drop-zone-instance {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  max-width: 22rem;
+  margin-bottom: 14px;
+}
+
+.mnq-files-page .drop-zone-label {
+  font-size: 10px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text3);
+  text-align: center;
+}
+
+.mnq-files-page .drop-zone-select.filter {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.mnq-files-page .drop-zone-file {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: 22rem;
+}
+
+.mnq-files-page .drop-zone-file-input {
+  font-size: 12px;
+  max-width: 100%;
+}
+
+.mnq-files-page .drop-zone-msg {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--text3);
+  max-width: 24rem;
+}
+
+.mnq-files-page .drop-zone-msg-err {
+  color: #a32d2d;
+}
+
+.mnq-files-page .drop-zone-close {
+  margin-top: 16px;
 }
 
 .mnq-files-page .drop-tag {

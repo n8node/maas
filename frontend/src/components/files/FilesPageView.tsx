@@ -458,20 +458,19 @@ export function FilesPageView() {
 
           {dropOpen ? (
             <div className="drop-zone">
-              <div style={{ fontSize: 22, marginBottom: 6 }}>📂</div>
-              <div style={{ fontSize: 13, fontWeight: 500, marginBottom: 3 }}>
-                Upload and ingest into a memory instance
-              </div>
-              <div style={{ fontSize: 11, color: "var(--text3)", marginBottom: 10 }}>
-                Max {formatBytes(32 * 1024 * 1024)} per file (server limit). originals stored when object storage is enabled.
-              </div>
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <label className="text-[11px] text-[var(--text2)]" htmlFor="files-upload-inst">
-                  Instance
+              <div className="drop-zone-hero">📂</div>
+              <div className="drop-zone-title">Upload and ingest into a memory instance</div>
+              <p className="drop-zone-sub">
+                Max {formatBytes(32 * 1024 * 1024)} per file (server limit). Originals are stored when object storage is
+                enabled.
+              </p>
+              <div className="drop-zone-instance">
+                <label className="drop-zone-label" htmlFor="files-upload-inst">
+                  Target instance
                 </label>
                 <select
                   id="files-upload-inst"
-                  className="filter min-w-[180px]"
+                  className="filter drop-zone-select"
                   value={uploadInstanceId}
                   onChange={(e) => setUploadInstanceId(e.target.value)}
                 >
@@ -483,18 +482,18 @@ export function FilesPageView() {
                   ))}
                 </select>
               </div>
-              <input
-                type="file"
-                multiple
-                className="text-[12px]"
-                disabled={uploadBusy || !uploadInstanceId}
-                onChange={(e) => void onUpload(e.target.files)}
-              />
-              {uploadErr ? (
-                <div className="mt-2 text-[11px] text-[#a32d2d]">{uploadErr}</div>
-              ) : null}
-              {uploadBusy ? <div className="mt-2 text-[11px] text-[var(--text3)]">Uploading…</div> : null}
-              <button type="button" className="btn-xs mt-3" onClick={() => setDropOpen(false)}>
+              <div className="drop-zone-file">
+                <input
+                  type="file"
+                  multiple
+                  className="drop-zone-file-input"
+                  disabled={uploadBusy || !uploadInstanceId}
+                  onChange={(e) => void onUpload(e.target.files)}
+                />
+              </div>
+              {uploadErr ? <div className="drop-zone-msg drop-zone-msg-err">{uploadErr}</div> : null}
+              {uploadBusy ? <div className="drop-zone-msg">Uploading…</div> : null}
+              <button type="button" className="btn-xs drop-zone-close" onClick={() => setDropOpen(false)}>
                 Close
               </button>
             </div>
