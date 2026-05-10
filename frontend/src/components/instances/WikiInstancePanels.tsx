@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 
 import {
@@ -85,6 +85,38 @@ function stateBadgeClass(s: string): string {
   return "bg-bg2 text-muted";
 }
 
+/** Human-friendly labels for wiki concept types (novice UX). */
+const CONCEPT_TYPE_LEGEND: { type: string; label: string; hint: string }[] = [
+  { type: "fact", label: "Fact", hint: "Checkable statement" },
+  { type: "entity", label: "Entity", hint: "Person, org, thing" },
+  { type: "event", label: "Event", hint: "Something that happened" },
+  { type: "goal", label: "Goal", hint: "Intended outcome" },
+  { type: "belief", label: "Belief", hint: "Held view or premise" },
+  { type: "tension", label: "Tension", hint: "Conflict or open issue" },
+  { type: "project", label: "Project", hint: "Ongoing work" },
+  { type: "pattern", label: "Pattern", hint: "Recurring theme" },
+];
+
+function wikiHealthPlainSummary(h: WikiHealthDTO | null): string | null {
+  if (!h) return null;
+  const cov = Math.round(h.coverage * 100);
+  const pur = h.purity;
+  const stalePct = Math.round(h.stale_ratio * 100);
+  if (cov >= 70 && pur >= 0.65 && stalePct <= 15) {
+    return "Looking healthy: good coverage and purity; few stale concepts.";
+  }
+  if (cov < 40) {
+    return "Add more text — coverage is low, so search and concepts have less to work with.";
+  }
+  if (stalePct > 20 || (h.stale_concept_count ?? 0) + (h.disputed_concept_count ?? 0) > 3) {
+    return "Several concepts need attention — try the Review tab or run triage when your plan allows it.";
+  }
+  if (pur < 0.5) {
+    return "Purity is modest — expect some overlapping ideas until you merge or clean up in Review.";
+  }
+  return "Metrics are in a normal range; ingest more or use Review if duplicates pile up.";
+}
+
 function proposalTagStyle(t: string): { bg: string; text: string } {
   const x = t.toLowerCase();
   if (x.includes("merge")) return { bg: "#fbeaf0", text: "#993556" };
@@ -165,6 +197,8 @@ export function WikiInstancePanels({
   const [wikiSourcesLoading, setWikiSourcesLoading] = useState(false);
   const [deletingWikiSourceId, setDeletingWikiSourceId] = useState<string | null>(null);
   const [documentsMsg, setDocumentsMsg] = useState<string | null>(null);
+  const [ingestSuccessSummary, setIngestSuccessSummary] = useState<{ segments: number; concepts: number } | null>(null);
+  const ingestBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const autoExtract =
     typeof inst.config?.auto_extract === "boolean"
@@ -298,6 +332,22 @@ export function WikiInstancePanels({
     }
   }, [ingestMsg, fileIngestMsg, loadWikiDocuments]);
 
+  useEffect(
+    () => () => {
+      if (ingestBannerTimerRef.current) clearTimeout(ingestBannerTimerRef.current);
+    },
+    [],
+  );
+
+  const showIngestSuccessBanner = useCallback((segments: number, concepts: number) => {
+    if (ingestBannerTimerRef.current) clearTimeout(ingestBannerTimerRef.current);
+    setIngestSuccessSummary({ segments, concepts });
+    ingestBannerTimerRef.current = setTimeout(() => {
+      setIngestSuccessSummary(null);
+      ingestBannerTimerRef.current = null;
+    }, 8000);
+  }, []);
+
   async function onToggleAutoExtract() {
     if (!token) return;
     setSettingsBusy(true);
@@ -344,6 +394,10 @@ export function WikiInstancePanels({
           r.wiki_extraction_note ? ` ${r.wiki_extraction_note}` : "",
         ].join(""),
       );
+      showIngestSuccessBanner(
+        r.chunks_added,
+        typeof r.wiki_concepts_added === "number" ? r.wiki_concepts_added : 0,
+      );
       setIngestText("");
       void loadHealth();
       void loadTabData();
@@ -372,6 +426,10 @@ export function WikiInstancePanels({
       const note = r.wiki_extraction_note ? ` ${r.wiki_extraction_note}` : "";
       setFileIngestMsg(
         `Ingested ${file.name}: ${r.chunks_added} segment(s), ${formatTokens(r.tokens_consumed)} tokens.${extraConcepts}${note} Open the Concepts tab to review.`,
+      );
+      showIngestSuccessBanner(
+        r.chunks_added,
+        typeof r.wiki_concepts_added === "number" ? r.wiki_concepts_added : 0,
       );
       void loadHealth();
       void loadTabData();
@@ -459,17 +517,29 @@ export function WikiInstancePanels({
   const staleN = health?.stale_concept_count ?? 0;
   const disputedN = health?.disputed_concept_count ?? 0;
 
-  const tabs: [WikiTab, string][] = [
-    ["playground", "Playground"],
-    ["documents", "Documents"],
-    ["concepts", "Concepts"],
-    ["actionlog", "Action log"],
-    ["gardener", "Gardener"],
-    ["settings", "Settings"],
+  const healthPlain = wikiHealthPlainSummary(health);
+
+  const tabs: { id: WikiTab; title: string; subtitle: string }[] = [
+    { id: "playground", title: "Add & search", subtitle: "Paste, upload, ask" },
+    { id: "documents", title: "Sources", subtitle: "Documents & segments" },
+    { id: "concepts", title: "Concepts", subtitle: "Hypotheses & evidence" },
+    { id: "actionlog", title: "Action log", subtitle: "Router audit trail" },
+    { id: "gardener", title: "Review", subtitle: "Triage & proposals" },
+    { id: "settings", title: "Settings", subtitle: "Instance options" },
+  ];
+
+  const wikiPathSteps: { id: WikiTab; label: string; hint: string }[] = [
+    { id: "playground", label: "Add", hint: "Ingest text or files" },
+    { id: "documents", label: "Sources", hint: "See uploaded docs" },
+    { id: "concepts", label: "Concepts", hint: "Browse hypotheses" },
+    { id: "gardener", label: "Review", hint: "Optional cleanup" },
   ];
 
   return (
-    <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-bg3">
+    <div
+      className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-bg3"
+      style={{ borderLeft: `4px solid ${wikiAccent}` }}
+    >
       {/* Memory kind pills */}
       <div className="border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <MemoryTypePillsRow activeId="wiki" hoverStyle="rag" />
@@ -504,7 +574,7 @@ export function WikiInstancePanels({
             onClick={() => setTab("playground")}
             className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
           >
-            Ingest
+            Add &amp; search
           </button>
         </div>
       </div>
@@ -543,19 +613,61 @@ export function WikiInstancePanels({
         />
       </div>
 
+      {healthPlain ? (
+        <div className="border-b border-border bg-[#eeedfe] px-4 py-2.5 sm:px-6 lg:px-7">
+          <p className="text-[12px] leading-snug text-[#534ab7]">
+            <span className="font-medium text-[#534ab7]">Health in plain language: </span>
+            {healthPlain}
+          </p>
+        </div>
+      ) : null}
+
+      <div className="border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
+        <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Wiki workflow</p>
+        <div className="mt-2 flex flex-wrap items-center gap-1 sm:gap-0">
+          {wikiPathSteps.map((step, i) => (
+            <div key={step.id} className="flex items-center">
+              {i > 0 ? (
+                <span className="hidden px-2 text-[12px] text-border sm:inline" aria-hidden>
+                  →
+                </span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setTab(step.id)}
+                title={step.hint}
+                className={clsx(
+                  "flex flex-col rounded-lg border px-3 py-2 text-left transition-colors sm:min-w-[7.5rem]",
+                  tab === step.id
+                    ? "border-[#534ab7] bg-[#eeedfe]"
+                    : "border-border bg-bg2 hover:border-border2 hover:bg-bg",
+                )}
+              >
+                <span className="text-[12px] font-medium text-ink">{step.label}</span>
+                <span className="text-[10px] text-muted">{step.hint}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="mt-2 text-[11px] text-muted">
+          On <span className="font-medium text-ink">Add &amp; search</span>, use keywords for query — Wiki search is full-text (FTS) over segments, not semantic / vector RAG.
+        </p>
+      </div>
+
       <div className="relative z-20 border-b border-border bg-bg px-4 sm:px-6 lg:px-7">
         <nav className="flex flex-wrap gap-1 pt-1" aria-label="Wiki sections">
-          {tabs.map(([id, label]) => (
+          {tabs.map(({ id, title, subtitle }) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
               className={clsx(
-                "-mb-px border-b-2 px-3 py-3 text-[13px] transition-colors",
+                "-mb-px border-b-2 px-3 py-2.5 text-left transition-colors",
                 tab === id ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink",
               )}
             >
-              {label}
+              <span className="block text-[13px] leading-tight">{title}</span>
+              <span className="mt-0.5 block text-[10px] font-normal normal-case tracking-normal text-muted">{subtitle}</span>
             </button>
           ))}
         </nav>
@@ -564,12 +676,49 @@ export function WikiInstancePanels({
       <div className="relative z-0 flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden">
         {tab === "playground" ? (
           <div className="grid w-full min-w-0 grid-cols-1 gap-6 px-4 py-6 sm:px-6 lg:grid-cols-2 lg:gap-8 lg:px-7 lg:py-7">
-            <section className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5">
-              <h2 className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">
-                Ingest — concept extraction (SGR)
-              </h2>
-              <p className="mt-1 text-[12px] text-muted">
-                Text or uploaded documents become wiki segments; auto-extract proposes concepts when enabled (toggle in Settings).
+            {ingestSuccessSummary ? (
+              <div
+                className="col-span-full flex flex-col gap-3 rounded-[12px] border border-[#b5d4f4] bg-[#e6f1fb] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                role="status"
+              >
+                <p className="text-[13px] text-[#185fa5]">
+                  <span className="font-medium">Ingest complete: </span>
+                  {ingestSuccessSummary.segments} segment(s)
+                  {ingestSuccessSummary.concepts > 0
+                    ? `, ${ingestSuccessSummary.concepts} new concept hypothesis(es).`
+                    : "."}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab("concepts")}
+                    className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-bg hover:opacity-90"
+                  >
+                    Open concepts
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (ingestBannerTimerRef.current) clearTimeout(ingestBannerTimerRef.current);
+                      setIngestSuccessSummary(null);
+                    }}
+                    className="rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] font-medium text-ink hover:bg-bg2"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ) : null}
+            <section
+              className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5"
+              style={{ borderLeftWidth: 4, borderLeftColor: wikiAccent }}
+            >
+              <h2 className="text-[15px] font-medium text-ink">Add to your wiki</h2>
+              <p className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">
+                Ingest &amp; concept extraction
+              </p>
+              <p className="mt-2 text-[12px] text-muted">
+                Paste or upload to create segments. With auto-extract on (Settings), the platform proposes concept hypotheses from new text using schema-guided extraction — not free-form summarization.
               </p>
               <form onSubmit={onIngest} className="mt-4 space-y-3">
                 <textarea
@@ -577,7 +726,7 @@ export function WikiInstancePanels({
                   onChange={(e) => setIngestText(e.target.value)}
                   rows={12}
                   className="mt-1 w-full resize-y rounded-lg border border-border2 bg-bg3 px-3 py-2 font-mono text-[12px] leading-relaxed outline-none focus:border-[#888]"
-                  placeholder="Text or markdown — cheap model extracts concept hypotheses…"
+                  placeholder="Paste text or markdown — extraction runs after ingest when enabled…"
                   required
                 />
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -608,7 +757,11 @@ export function WikiInstancePanels({
                   {ingestBusy ? "Ingesting…" : "Ingest async"}
                 </button>
                 {ingestMsg ? (
-                  <p className={`text-[12px] ${ingestMsg.includes("segment") ? "text-success-text" : "text-error"}`}>{ingestMsg}</p>
+                  <p
+                    className={`text-[12px] ${ingestMsg.includes("segment") && !ingestMsg.toLowerCase().includes("fail") ? "text-success-text" : "text-error"}`}
+                  >
+                    {ingestMsg}
+                  </p>
                 ) : null}
               </form>
 
@@ -703,9 +856,19 @@ export function WikiInstancePanels({
               </div>
             </section>
 
-            <section className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5">
-              <h2 className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Query with citations</h2>
-              <p className="mt-1 text-[12px] text-muted">Full-text over segments; citations reference segment IDs.</p>
+            <section
+              className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5"
+              style={{ borderLeftWidth: 4, borderLeftColor: wikiAccent }}
+            >
+              <h2 className="text-[15px] font-medium text-ink">Search the wiki</h2>
+              <p className="mt-1 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">
+                Full-text query &amp; citations
+              </p>
+              <p className="mt-2 text-[12px] text-muted">
+                This column runs <span className="font-medium text-ink">keyword full-text search (FTS)</span> over stored
+                segments — not semantic / vector RAG. Use words and phrases that appear in your sources; related concepts
+                may appear under the answer when available.
+              </p>
               <form onSubmit={onQuery} className="mt-4 space-y-3">
                 <textarea
                   value={queryText}
@@ -824,17 +987,28 @@ export function WikiInstancePanels({
               <button
                 type="button"
                 onClick={() => setTab("playground")}
-                className="inline-flex items-center justify-center rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2"
+                className="inline-flex items-center justify-center rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-bg hover:opacity-90"
               >
-                Ingest in Playground
+                Open Add &amp; search
               </button>
             </div>
             {documentsMsg ? <p className="mb-4 text-[12px] text-error">{documentsMsg}</p> : null}
             {wikiSourcesLoading ? (
               <p className="text-[13px] text-muted">Loading…</p>
             ) : wikiSources.length === 0 ? (
-              <div className="rounded-[12px] border border-border bg-bg px-6 py-12 text-center text-[13px] text-muted">
-                No documents yet. Paste text or upload a file on the Playground tab.
+              <div className="rounded-[12px] border border-dashed border-border2 bg-bg2 px-6 py-14 text-center">
+                <p className="text-[15px] font-medium text-ink">No sources yet</p>
+                <p className="mx-auto mt-2 max-w-md text-[13px] text-muted">
+                  Add text or a file on <span className="font-medium text-ink">Add &amp; search</span>. Each ingest creates
+                  a source row and searchable segments; concepts appear after extraction when enabled.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab("playground")}
+                  className="mt-6 rounded-lg bg-ink px-5 py-2.5 text-[13px] font-medium text-bg hover:opacity-90"
+                >
+                  Go to Add &amp; search
+                </button>
               </div>
             ) : (
               <div className="overflow-x-auto rounded-[12px] border border-border bg-bg">
@@ -881,13 +1055,18 @@ export function WikiInstancePanels({
         {tab === "concepts" ? (
           <div className="w-full min-w-0 px-4 py-6 sm:px-6 lg:px-7">
             <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <input
-                value={conceptSearch}
-                onChange={(e) => setConceptSearch(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && void loadTabData()}
-                className="min-w-[200px] flex-1 rounded-lg border border-border bg-bg px-3 py-2 text-[13px] outline-none focus:border-border2"
-                placeholder="Search concepts…"
-              />
+              <div className="min-w-0 flex-1">
+                <input
+                  value={conceptSearch}
+                  onChange={(e) => setConceptSearch(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && void loadTabData()}
+                  className="w-full rounded-lg border border-border bg-bg px-3 py-2 text-[13px] outline-none focus:border-border2"
+                  placeholder="Search concepts by title or description…"
+                />
+                <p className="mt-1.5 text-[11px] text-muted">
+                  Server-side filter: use keywords that appear in titles or text — same idea as the wiki FTS column, scoped to concepts.
+                </p>
+              </div>
               <div className="flex rounded-lg border border-border p-0.5">
                 {(
                   [
@@ -917,6 +1096,23 @@ export function WikiInstancePanels({
                 Search
               </button>
             </div>
+
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-bg2 px-3 py-2">
+              <span className="text-[10px] font-medium uppercase tracking-wide text-subtle">Types</span>
+              <div className="flex flex-wrap gap-2">
+                {CONCEPT_TYPE_LEGEND.map((item) => (
+                  <span
+                    key={item.type}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-bg px-2 py-1 text-[11px]"
+                    title={item.hint}
+                  >
+                    <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", typeDotClass(item.type))} aria-hidden />
+                    <span className="font-medium text-ink">{item.label}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+
             <div className="overflow-x-auto rounded-[12px] border border-border bg-bg [-webkit-overflow-scrolling:touch]">
               <table className="w-full min-w-[min(100%,560px)] text-left text-[13px] sm:min-w-[640px]">
                 <thead className="border-b border-border bg-bg2 text-[10px] font-medium uppercase tracking-wide text-subtle">
@@ -987,7 +1183,26 @@ export function WikiInstancePanels({
                 </tbody>
               </table>
               {filteredConcepts.length === 0 ? (
-                <p className="p-6 text-[13px] text-muted">No concepts match this filter.</p>
+                <div className="p-8 text-center">
+                  {concepts.length === 0 ? (
+                    <>
+                      <p className="text-[15px] font-medium text-ink">No concepts yet</p>
+                      <p className="mx-auto mt-2 max-w-md text-[13px] text-muted">
+                        Ingest content on <span className="font-medium text-ink">Add &amp; search</span> and keep auto-extract
+                        enabled in Settings so the router can create hypotheses.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setTab("playground")}
+                        className="mt-6 rounded-lg bg-ink px-5 py-2.5 text-[13px] font-medium text-bg hover:opacity-90"
+                      >
+                        Go to Add &amp; search
+                      </button>
+                    </>
+                  ) : (
+                    <p className="text-[13px] text-muted">No concepts match this filter or search — try clearing filters or different keywords.</p>
+                  )}
+                </div>
               ) : null}
             </div>
           </div>
@@ -1046,6 +1261,16 @@ export function WikiInstancePanels({
 
         {tab === "gardener" ? (
           <div className="w-full min-w-0 px-4 py-6 sm:px-6 lg:px-7">
+            <div
+              className="mb-4 rounded-lg border px-4 py-3"
+              style={{ borderColor: wikiAccent, background: wikiAccentBg }}
+            >
+              <p className="text-[13px] font-medium text-ink">Optional review workflow</p>
+              <p className="mt-1 text-[12px] text-muted">
+                You can use Wiki without ever opening Review. When the knowledge base grows, triage surfaces merge ideas and
+                cleanup suggestions — everything stays pending until you approve.
+              </p>
+            </div>
             {gardenerPlanOk === false ? (
               <div
                 className="mb-4 rounded-lg border border-[#b5d4f4] px-4 py-3"
@@ -1311,6 +1536,13 @@ export function WikiInstancePanels({
                   </dd>
                 </div>
               </dl>
+              <p className="mt-3 rounded-lg border border-border bg-bg3 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
+                <span className="font-medium text-ink">Auto-extract</span> runs schema-guided extraction after each ingest so
+                new text can become candidate concept hypotheses, then the router decides create / attach / refine /
+                reject. Turning it off still stores segments and sources, but skips automatic hypothesis proposals — use
+                that if you only want a searchable archive without concept churn. Extraction uses the server&apos;s
+                configured models and your plan limits.
+              </p>
               <p className="mt-4 text-[11px] text-subtle">
                 Tokens (month, all instances): {tokensMonth != null ? formatTokens(tokensMonth) : "—"}
               </p>
