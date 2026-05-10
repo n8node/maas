@@ -20,95 +20,6 @@ import { getToken } from "@/lib/token";
 const COL = "#993556";
 type ReflectiveTab = "reactions" | "patterns" | "tensions" | "action_log" | "settings";
 
-type PatternCardMock = {
-  kind: "pattern" | "tension";
-  title: string;
-  meta: string;
-  body: string;
-};
-
-const MOCK_PATTERNS: PatternCardMock[] = [
-  {
-    kind: "pattern",
-    title: "Stress peaks before deadlines",
-    meta: "7 episodes · confidence 0.87",
-    body:
-      "User shows frustration + overwhelmed reactions in the 3 days before reported deadlines. Detected across 7 episodes, 3 months history.",
-  },
-  {
-    kind: "pattern",
-    title: "Creative clarity after physical rest",
-    meta: "4 episodes · confidence 0.79",
-    body: "Clarity and inspiration appear after episodes mentioning exercise or good sleep. Cross-user pattern validated.",
-  },
-  {
-    kind: "tension",
-    title: "Avoidance of financial topics",
-    meta: "5 episodes · confidence 0.71",
-    body: "User deflects or shows anxiety when budget topics arise. Inferred from topic-concept co-occurrence.",
-  },
-];
-
-const MOCK_TENSIONS: Array<{
-  title: string;
-  episodes: string;
-  body: string;
-  status: "unresolved" | "monitoring";
-}> = [
-  {
-    title: "Autonomy vs. accountability",
-    episodes: "5 episodes",
-    body: "User expresses desire for independence but shows anxiety when not reporting progress on shared goals.",
-    status: "unresolved",
-  },
-  {
-    title: "Growth vs. stability",
-    episodes: "4 episodes",
-    body: "Inspiration when discussing new projects conflicts with overwhelmed reactions when scope expands.",
-    status: "unresolved",
-  },
-  {
-    title: "Perfectionism vs. speed",
-    episodes: "3 episodes",
-    body: "Frustration appears both when quality is low AND when deadline pressure forces quick decisions.",
-    status: "monitoring",
-  },
-];
-
-type ActionMock = {
-  action: "create" | "attach" | "reject";
-  dot: "green" | "blue" | "gray";
-  title: string;
-  detail: string;
-};
-
-const MOCK_ACTION_LOG: ActionMock[] = [
-  {
-    action: "create",
-    dot: "green",
-    title: "Stress peaks before deadlines",
-    detail: "≥3 cross-episode evidence confirmed — pattern created",
-  },
-  {
-    action: "attach",
-    dot: "blue",
-    title: "Stress peaks before deadlines",
-    detail: "New anxiety reaction ep_312 strengthens evidence, confidence +0.08",
-  },
-  {
-    action: "create",
-    dot: "green",
-    title: "Avoidance of financial topics",
-    detail: "inferred pattern from reaction + topic co-occurrence",
-  },
-  {
-    action: "reject",
-    dot: "gray",
-    title: "candidate → residuals",
-    detail: "Single-episode frustration — insufficient evidence (need ≥3)",
-  },
-];
-
 function formatReactionAge(iso: string): string {
   const t = new Date(iso).getTime();
   if (!Number.isFinite(t)) return "—";
@@ -153,28 +64,6 @@ function EpistemicPill({ kind }: { kind: "explicit" | "inferred" }) {
   }
   return (
     <span className="rounded-md bg-[#faeeda] px-2 py-0.5 text-[11px] font-medium text-[#854f0b]">inferred</span>
-  );
-}
-
-function ActionBadge({ kind }: { kind: ActionMock["action"] }) {
-  if (kind === "create") {
-    return (
-      <span className="rounded-md bg-[#eaf3de] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#3b6d11]">
-        create
-      </span>
-    );
-  }
-  if (kind === "attach") {
-    return (
-      <span className="rounded-md bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[#185fa5]">
-        attach
-      </span>
-    );
-  }
-  return (
-    <span className="rounded-md bg-bg2 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-subtle">
-      reject
-    </span>
   );
 }
 
@@ -496,114 +385,26 @@ export function ReflectiveInstancePanels({
         ) : null}
 
         {tab === "patterns" ? (
-          <div className="flex w-full min-w-0 flex-col gap-4">
-            {MOCK_PATTERNS.map((c) => (
-              <div key={c.title} className="rounded-xl border border-border bg-bg px-5 py-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[15px] font-semibold tracking-tight text-ink">{c.title}</div>
-                    <div className="mt-1 text-[12px] text-muted">{c.meta}</div>
-                  </div>
-                  <span
-                    className={clsx(
-                      "shrink-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                      c.kind === "pattern"
-                        ? "bg-[#eaf3de] text-[#3b6d11]"
-                        : "bg-[#faeeda] text-[#854f0b]",
-                    )}
-                  >
-                    {c.kind}
-                  </span>
-                </div>
-                <p className="mt-3 text-[13px] leading-relaxed text-ink">{c.body}</p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
-                  >
-                    View episodes
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
-                  >
-                    Add to core memory
-                  </button>
-                </div>
-              </div>
-            ))}
+          <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
+            No stored patterns for this instance yet.
+            <br />
+            Ingest more reflective data to build cross-episode patterns.
           </div>
         ) : null}
 
         {tab === "tensions" ? (
-          <div className="flex w-full min-w-0 flex-col gap-4">
-            {MOCK_TENSIONS.map((c) => (
-              <div key={c.title} className="rounded-xl border border-border bg-bg px-5 py-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[15px] font-semibold tracking-tight text-ink">{c.title}</div>
-                    <div className="mt-1 text-[12px] text-muted">{c.episodes}</div>
-                  </div>
-                  <span
-                    className={clsx(
-                      "shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                      c.status === "unresolved"
-                        ? "border-[#f09595] bg-[#fcebeb] text-[#a32d2d]"
-                        : "border-[#e8c48a] bg-[#faeeda] text-[#854f0b]",
-                    )}
-                  >
-                    {c.status}
-                  </span>
-                </div>
-                <p className="mt-3 text-[13px] leading-relaxed text-muted">{c.body}</p>
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
-                  >
-                    View evidence
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
-                  >
-                    Mark resolved
-                  </button>
-                </div>
-              </div>
-            ))}
+          <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
+            No stored tensions for this instance yet.
+            <br />
+            Tensions will appear after enough reflective evidence is ingested.
           </div>
         ) : null}
 
         {tab === "action_log" ? (
-          <div className="w-full min-w-0 space-y-0 overflow-hidden rounded-xl border border-border bg-bg">
-            {MOCK_ACTION_LOG.map((row, i) => (
-              <div
-                key={i}
-                className={clsx("border-b border-border px-5 py-4 last:border-0", i === 0 && "rounded-t-xl", i === MOCK_ACTION_LOG.length - 1 && "rounded-b-xl")}
-              >
-                <div className="flex gap-3">
-                  <span
-                    className="mt-1.5 h-2 w-2 shrink-0 rounded-full"
-                    style={{
-                      backgroundColor:
-                        row.dot === "green" ? "#639922" : row.dot === "blue" ? "#185fa5" : "#d3d1c7",
-                    }}
-                    aria-hidden
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <ActionBadge kind={row.action} />
-                      <span className="text-[13px] font-semibold text-ink">{row.title}</span>
-                    </div>
-                    <p className="mt-1 text-[12px] italic leading-relaxed text-muted">{row.detail}</p>
-                    <p className="mt-2 font-mono text-[11px] text-subtle">
-                      worker:reflective · just now
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ))}
+          <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
+            Action log data is not available for Reflective yet.
+            <br />
+            Demo entries were removed to avoid fake history.
           </div>
         ) : null}
 
