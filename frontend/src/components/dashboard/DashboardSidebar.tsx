@@ -52,6 +52,8 @@ export function DashboardSidebar({
   const billingActive = pathname === "/billing";
   const instancesActive = pathname === "/instances" || pathname.startsWith("/instances/");
   const agentsActive = pathname === "/agents" || pathname.startsWith("/agents/");
+  const filesActive = pathname === "/files" || pathname.startsWith("/files/");
+  const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
   const apiKeysActive = pathname === "/api-keys";
   const docsActive = pathname === "/docs/quickstart";
 
@@ -98,6 +100,31 @@ export function DashboardSidebar({
             )}
           >
             {agentCount}
+          </span>
+        </Link>
+        <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
+        <Link
+          href="/files"
+          className={clsx(
+            "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+            filesActive && "bg-bg2 font-medium text-ink",
+          )}
+        >
+          Files
+          <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">
+            247
+          </span>
+        </Link>
+        <Link
+          href="/tasks"
+          className={clsx(
+            "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+            tasksActive && "bg-bg2 font-medium text-ink",
+          )}
+        >
+          Tasks
+          <span className="ml-auto rounded-[10px] bg-warn-bg px-1.5 py-0.5 text-[10px] font-medium text-[#854f0b]">
+            2
           </span>
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Developer</div>
