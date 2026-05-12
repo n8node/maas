@@ -441,6 +441,67 @@ export type AgentDTO = {
   layers?: AgentLayerDTO[];
 };
 
+export type AgentHealthLayerDTO = {
+  instance_id: string;
+  memory_type: string;
+  role: string;
+  enabled: boolean;
+  priority: number;
+  name: string;
+  ok: boolean;
+  score?: number;
+  error?: string;
+  detail?: Record<string, unknown>;
+};
+
+export type AgentHealthDTO = {
+  agent_id: string;
+  summary: string;
+  layers: AgentHealthLayerDTO[];
+};
+
+function normalizeAgentHealth(raw: unknown): AgentHealthDTO | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const agentId = String(o.agent_id ?? "");
+  const summary = String(o.summary ?? "");
+  const layersRaw = o.layers;
+  const layers: AgentHealthLayerDTO[] = Array.isArray(layersRaw)
+    ? (layersRaw as unknown[]).map((row) => {
+        const r = row as Record<string, unknown>;
+        let detail: Record<string, unknown> | undefined;
+        if (r.detail != null && typeof r.detail === "object" && !Array.isArray(r.detail)) {
+          detail = r.detail as Record<string, unknown>;
+        }
+        const sc = r.score;
+        return {
+          instance_id: String(r.instance_id ?? ""),
+          memory_type: String(r.memory_type ?? ""),
+          role: String(r.role ?? ""),
+          enabled: Boolean(r.enabled),
+          priority: typeof r.priority === "number" ? r.priority : Number(r.priority) || 0,
+          name: String(r.name ?? ""),
+          ok: Boolean(r.ok),
+          score: typeof sc === "number" ? sc : undefined,
+          error: typeof r.error === "string" && r.error ? r.error : undefined,
+          detail,
+        };
+      })
+    : [];
+  return { agent_id: agentId, summary, layers };
+}
+
+export async function getAgentHealth(token: string, agentId: string): Promise<AgentHealthDTO | null> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/health`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load agent health");
+  }
+  return normalizeAgentHealth(data.data);
+}
+
 export async function listAgents(token: string): Promise<AgentDTO[]> {
   const res = await fetch(`${API_BASE}/agents`, {
     headers: { Authorization: `Bearer ${token}` },

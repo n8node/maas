@@ -499,6 +499,8 @@ func (s *Service) Query(ctx context.Context, userID, instanceID uuid.UUID, in Qu
 		return s.queryEpisodic(ctx, userID, instanceID, inst, in)
 	case "graph":
 		return s.queryGraph(ctx, userID, instanceID, in)
+	case "reflective":
+		return s.queryReflective(ctx, userID, instanceID, inst, in)
 	case "working":
 		return nil, fmt.Errorf("working memory: use session key API for reads, not text query")
 	default:

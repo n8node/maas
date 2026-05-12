@@ -376,11 +376,13 @@ func (h *Agents) Query(w http.ResponseWriter, r *http.Request) {
 	layers := make([]map[string]any, 0, len(res.Layers))
 	for _, l := range res.Layers {
 		m := map[string]any{
-			"instance_id": l.InstanceID.String(),
-			"memory_type": l.MemoryType,
-			"role":        l.Role,
-			"message":     l.Message,
-			"tokens_used": l.TokensUsed,
+			"instance_id":       l.InstanceID.String(),
+			"memory_type":       l.MemoryType,
+			"role":              l.Role,
+			"message":           l.Message,
+			"tokens_used":       l.TokensUsed,
+			"retrieval_score":   l.RetrievalScore,
+			"layer_synthesized": l.LayerSynthesized,
 		}
 		if l.Error != "" {
 			m["error"] = l.Error
@@ -389,12 +391,67 @@ func (h *Agents) Query(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"query":          res.Query,
-			"message":        res.Message,
-			"layers":         layers,
-			"layers_used":    res.LayersUsed,
-			"layers_skipped": res.LayersSkip,
-			"tokens_used":    res.TotalTokens,
+			"query":               res.Query,
+			"message":             res.Message,
+			"layers":              layers,
+			"layers_used":         res.LayersUsed,
+			"layers_skipped":      res.LayersSkip,
+			"tokens_used":         res.TotalTokens,
+			"merge_strategy":      res.MergeStrategy,
+			"synthesized":         res.Synthesized,
+			"synthesis_model":     res.SynthesisModel,
+			"max_context_tokens":  res.MaxContextTokens,
+		},
+	})
+}
+
+func (h *Agents) Health(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	rep, err := h.svc.UnifiedHealth(r.Context(), aid, p.UserID)
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	layers := make([]map[string]any, 0, len(rep.Layers))
+	for _, l := range rep.Layers {
+		row := map[string]any{
+			"instance_id": l.InstanceID.String(),
+			"memory_type": l.MemoryType,
+			"role":        l.Role,
+			"enabled":     l.Enabled,
+			"priority":    l.Priority,
+			"name":        l.Name,
+			"ok":          l.OK,
+			"score":       l.Score,
+			"error":       l.Error,
+		}
+		if len(l.Detail) > 0 {
+			row["detail"] = json.RawMessage(l.Detail)
+		}
+		layers = append(layers, row)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"agent_id": rep.AgentID.String(),
+			"summary":  rep.Summary,
+			"layers":   layers,
 		},
 	})
 }

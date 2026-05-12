@@ -149,6 +149,7 @@ func New(opts Options) http.Handler {
 			r.Patch("/{id}/layers/{instanceId}", agentsH.PatchLayer)
 			r.Delete("/{id}/layers/{instanceId}", agentsH.RemoveLayer)
 			r.Post("/{id}/query", agentsH.Query)
+			r.Get("/{id}/health", agentsH.Health)
 			r.Post("/{id}/ingest", agentsH.Ingest)
 		})
 

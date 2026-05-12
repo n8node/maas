@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -538,4 +540,141 @@ func (s *Service) ListReflectiveActionLog(ctx context.Context, userID, instanceI
 		})
 	}
 	return out, rows.Err()
+}
+
+func reflectiveQuerySnippet(state, preview string, max int) string {
+	preview = strings.TrimSpace(preview)
+	if max <= 0 {
+		max = 220
+	}
+	state = strings.TrimSpace(state)
+	line := state
+	if preview != "" {
+		line = state + ": " + preview
+	}
+	r := []rune(line)
+	if len(r) <= max {
+		return string(r)
+	}
+	return string(r[:max]) + "…"
+}
+
+// queryReflective runs lexical / FTS search over stored reaction rows (preview + state).
+func (s *Service) queryReflective(
+	ctx context.Context,
+	userID, instanceID uuid.UUID,
+	_ *models.MemoryInstance,
+	in QueryInput,
+) (*QueryResult, error) {
+	q := strings.TrimSpace(in.Query)
+	if q == "" {
+		return nil, ErrEmptyQuery
+	}
+	topK := in.TopK
+	if topK < 1 {
+		topK = 5
+	}
+	if topK > 20 {
+		topK = 20
+	}
+	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
+	tokCost := int64(80 + utf8.RuneCountInString(q)/5)
+	if tokCost < 40 {
+		tokCost = 40
+	}
+	instPtr := instanceID
+	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
+		Operation:  "query",
+		InstanceID: &instPtr,
+		MemoryType: "reflective",
+	}); err != nil {
+		return nil, err
+	}
+
+	limitFetch := topK * 4
+	if limitFetch < 12 {
+		limitFetch = 12
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, reaction_state, content_preview, intensity::float8, created_at
+		FROM reflective_reactions
+		WHERE instance_id = $1
+		  AND ($2::text IS NULL OR TRIM(scope_user_id) = '' OR scope_user_id = $2)
+		  AND (
+		    (char_length(trim($3)) >= 2 AND (
+		      to_tsvector('simple', coalesce(content_preview,'') || ' ' || coalesce(reaction_state,'')) @@ plainto_tsquery('simple', $3)
+		      OR content_preview ILIKE '%' || $3 || '%'
+		      OR reaction_state ILIKE '%' || $3 || '%'
+		    ))
+		    OR (char_length(trim($3)) < 2 AND (
+		      content_preview ILIKE '%' || $3 || '%'
+		      OR reaction_state ILIKE '%' || $3 || '%'
+		    ))
+		  )
+		ORDER BY created_at DESC
+		LIMIT $4`,
+		instanceID, in.UserScope, q, limitFetch,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	now := time.Now().UTC()
+	type rowItem struct {
+		id        int64
+		state     string
+		preview   string
+		intensity float64
+		createdAt time.Time
+		score     float64
+	}
+	items := make([]rowItem, 0, limitFetch)
+	for rows.Next() {
+		var id int64
+		var state, preview string
+		var intensity float64
+		var createdAt time.Time
+		if err := rows.Scan(&id, &state, &preview, &intensity, &createdAt); err != nil {
+			return nil, err
+		}
+		ageDays := now.Sub(createdAt).Hours() / 24
+		if ageDays < 0 {
+			ageDays = 0
+		}
+		decay := math.Exp(-0.03 * ageDays)
+		score := clamp01(intensity*0.55 + 0.45*decay)
+		items = append(items, rowItem{id, state, preview, intensity, createdAt, score})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := 0; i < len(items)-1; i++ {
+		for j := i + 1; j < len(items); j++ {
+			if items[j].score > items[i].score {
+				items[i], items[j] = items[j], items[i]
+			}
+		}
+	}
+	if len(items) > topK {
+		items = items[:topK]
+	}
+	cites := make([]Citation, 0, len(items))
+	for _, it := range items {
+		idStr := strconv.FormatInt(it.id, 10)
+		cites = append(cites, Citation{
+			ChunkID: idStr,
+			Snippet: reflectiveQuerySnippet(it.state, it.preview, 260),
+			Score:   float32(it.score),
+		})
+	}
+	msg := "No matching reflective reactions found."
+	if len(cites) > 0 {
+		msg = fmt.Sprintf("Found %d reaction row(s). Top match: [Ref:%s] (%s).", len(cites), cites[0].ChunkID, items[0].state)
+	}
+	return &QueryResult{
+		Message:    msg,
+		Citations:  cites,
+		TokensUsed: tokCost,
+	}, nil
 }

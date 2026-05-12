@@ -13,12 +13,15 @@ import {
   billingMeRequest,
   deleteAgent,
   getAgent,
+  getAgentHealth,
   listAgents,
   listInstances,
   patchAgent,
   patchAgentLayer,
   removeAgentLayer,
   type AgentDTO,
+  type AgentHealthDTO,
+  type AgentHealthLayerDTO,
   type AgentLayerDTO,
   type MemoryInstanceDTO,
   type MeUser,
@@ -34,6 +37,8 @@ type QueryLayerRow = {
   message?: string;
   error?: string;
   tokens_used?: number;
+  retrieval_score?: number;
+  layer_synthesized?: boolean;
 };
 
 type QueryResult = {
@@ -42,6 +47,10 @@ type QueryResult = {
   layers_used: string[];
   layers_skipped: string[];
   tokens_used: number;
+  merge_strategy?: string;
+  synthesized?: boolean;
+  synthesis_model?: string;
+  max_context_tokens?: number;
 };
 
 function memoryDot(mt: string): { col: string; bg: string } {
@@ -88,6 +97,8 @@ function parseQueryPayload(data: unknown): QueryResult | null {
           message: typeof r.message === "string" ? r.message : undefined,
           error: typeof r.error === "string" ? r.error : undefined,
           tokens_used: typeof r.tokens_used === "number" ? r.tokens_used : undefined,
+          retrieval_score: typeof r.retrieval_score === "number" ? r.retrieval_score : undefined,
+          layer_synthesized: typeof r.layer_synthesized === "boolean" ? r.layer_synthesized : undefined,
         };
       })
     : [];
@@ -97,6 +108,10 @@ function parseQueryPayload(data: unknown): QueryResult | null {
     layers_used: Array.isArray(o.layers_used) ? (o.layers_used as string[]) : [],
     layers_skipped: Array.isArray(o.layers_skipped) ? (o.layers_skipped as string[]) : [],
     tokens_used: typeof o.tokens_used === "number" ? o.tokens_used : 0,
+    merge_strategy: typeof o.merge_strategy === "string" ? o.merge_strategy : undefined,
+    synthesized: typeof o.synthesized === "boolean" ? o.synthesized : undefined,
+    synthesis_model: typeof o.synthesis_model === "string" ? o.synthesis_model : undefined,
+    max_context_tokens: typeof o.max_context_tokens === "number" ? o.max_context_tokens : undefined,
   };
 }
 
@@ -168,9 +183,6 @@ function LayerToggle({
   );
 }
 
-const HEALTH_QUERY_STATS = [420, 380, 510, 490, 620, 280, 195];
-const HEALTH_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
 type Props = {
   user: MeUser;
   agentId: string;
@@ -201,15 +213,18 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [attachPriority, setAttachPriority] = useState(1);
 
   const [layerWeights, setLayerWeights] = useState<Record<string, number>>({});
+  const [agentHealth, setAgentHealth] = useState<AgentHealthDTO | null>(null);
 
   const load = useCallback(async () => {
     if (!token || !agentId) return;
-    const [ag, inst] = await Promise.all([
+    const [ag, inst, health] = await Promise.all([
       getAgent(token, agentId),
       listInstances(token).catch(() => [] as MemoryInstanceDTO[]),
+      getAgentHealth(token, agentId).catch(() => null),
     ]);
     setAgent(ag);
     setInstances(inst);
+    setAgentHealth(health);
 
     const cfg = (ag.config ?? {}) as Record<string, unknown>;
     const lw = cfg.layer_weights;
@@ -244,6 +259,24 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     const ly = agent?.layers ?? [];
     return [...ly].sort((a, b) => a.priority - b.priority);
   }, [agent?.layers]);
+
+  const healthByInstance = useMemo(() => {
+    const m = new Map<string, AgentHealthLayerDTO>();
+    if (!agentHealth?.layers) return m;
+    for (const h of agentHealth.layers) {
+      m.set(h.instance_id, h);
+    }
+    return m;
+  }, [agentHealth]);
+
+  const avgLayerHealthScore = useMemo(() => {
+    if (!agentHealth?.layers?.length) return null;
+    const vals = agentHealth.layers
+      .filter((l) => l.enabled && l.ok && typeof l.score === "number")
+      .map((l) => l.score as number);
+    if (!vals.length) return null;
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
+  }, [agentHealth]);
 
   const defaultWeightForLayer = useCallback(
     (mt: string) => {
@@ -370,7 +403,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
   const pausedCount = sortedLayers.filter((l) => !l.enabled).length;
   const isAgentPaused = agent?.status === "paused";
-  const maxChart = Math.max(...HEALTH_QUERY_STATS, 1);
+  const mergeStr = String(agent?.config?.merge_strategy ?? "weighted");
 
   const queryLayerMap = useMemo(() => {
     const m = new Map<string, QueryLayerRow>();
@@ -485,24 +518,24 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               sub: `${pausedCount} paused`,
             },
             {
-              value: "2.3K",
-              label: "QUERIES/MO",
-              sub: mergeStrategyLabel(agent),
+              value: mergeStr,
+              label: "MERGE",
+              sub: "strategy",
             },
             {
-              value: "0.89",
-              label: "CONFIDENCE",
-              sub: "avg synthesis",
+              value: avgLayerHealthScore != null ? avgLayerHealthScore.toFixed(2) : "—",
+              label: "LAYER HEALTH",
+              sub: "avg score",
             },
             {
-              value: "4.2K",
-              label: "TOKENS/QUERY",
-              sub: "avg context",
+              value: lastQuery?.tokens_used != null && lastQuery.tokens_used > 0 ? String(lastQuery.tokens_used) : "—",
+              label: "LAST QUERY",
+              sub: "tokens",
             },
             {
-              value: "1.85s",
-              label: "AVG LATENCY",
-              sub: "parallel retrieval",
+              value: lastQuery?.synthesized ? "yes" : lastQuery ? "no" : "—",
+              label: "SYNTHESIS",
+              sub: lastQuery?.synthesis_model ? String(lastQuery.synthesis_model).slice(0, 24) : "final pass",
             },
           ].map((k) => (
             <div
@@ -590,7 +623,13 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                       else if (row?.error) right = `✕ ${row.error.slice(0, 48)}`;
                       else if (row?.message) right = `✓ retrieved`;
                       const entriesHint =
-                        row?.tokens_used != null ? `${row.tokens_used} tok` : row?.message ? "has text" : "";
+                        row?.tokens_used != null
+                          ? `${row.tokens_used} tok`
+                          : row?.message
+                            ? "has text"
+                            : "";
+                      const scoreHint =
+                        row?.retrieval_score != null ? ` · r ${row.retrieval_score.toFixed(2)}` : "";
                       return (
                         <li
                           key={l.instance_id}
@@ -604,14 +643,20 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                           <div className="shrink-0 text-right text-[11px] text-muted">
                             <span className="text-ink">{right}</span>
                             {entriesHint ? <span className="ml-1 text-subtle">{entriesHint}</span> : null}
+                            {scoreHint ? <span className="text-subtle">{scoreHint}</span> : null}
                           </div>
                         </li>
                       );
                     })}
                   </ul>
                   <p className="mt-3 border-t border-border pt-3 text-[11px] text-subtle">
-                    Strategy: {mergeStrategyLabel(agent)} · {synthesisModelLabel(agent)}
+                    {lastQuery?.merge_strategy
+                      ? `Merge: ${lastQuery.merge_strategy}`
+                      : `Strategy: ${mergeStrategyLabel(agent)}`}
+                    {lastQuery?.max_context_tokens != null ? ` · max ${lastQuery.max_context_tokens} ctx tok` : ""} ·{" "}
+                    {synthesisModelLabel(agent)}
                     {lastQuery ? ` · ${lastQuery.tokens_used || 0} tokens` : ""}
+                    {lastQuery?.synthesized != null ? ` · synthesized: ${lastQuery.synthesized ? "yes" : "no"}` : ""}
                   </p>
                 </section>
               </div>
@@ -643,7 +688,8 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                       })}
                     </ul>
                     <p className="mt-4 text-[11px] text-subtle">
-                      {lastQuery.tokens_used || 0} tokens · unified merge
+                      {lastQuery.tokens_used || 0} tokens · merge {lastQuery.merge_strategy ?? "—"}
+                      {lastQuery.layers_used?.length ? ` · used: ${lastQuery.layers_used.join(", ")}` : ""}
                     </p>
                   </>
                 ) : (
@@ -659,6 +705,8 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                 const dot = memoryDot(l.memory_type);
                 const w = defaultWeightForLayer(l.memory_type);
                 const faded = !l.enabled;
+                const layerHealth = healthByInstance.get(l.instance_id);
+                const healthScore = layerHealth?.score;
                 return (
                   <div
                     key={l.instance_id}
@@ -702,12 +750,18 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                         {l.enabled ? (
                           <>
                             <span className="text-[12px] font-medium text-[#3b6d11]">
-                              health {(0.94 - idx * 0.03).toFixed(2)}
+                              {typeof healthScore === "number" ? healthScore.toFixed(2) : "—"}
                             </span>
-                            <span className="text-[11px] text-subtle">{12 + idx * 17} q/day</span>
+                            <span className="text-[11px] text-subtle">
+                              {layerHealth?.error
+                                ? layerHealth.error.slice(0, 40)
+                                : agentHealth
+                                  ? "score from metrics"
+                                  : "open Health tab to refresh"}
+                            </span>
                           </>
                         ) : (
-                          <span className="text-[11px] text-subtle">0 q/day</span>
+                          <span className="text-[11px] text-subtle">paused</span>
                         )}
                         <div className="flex items-center gap-2">
                           <LayerToggle on={l.enabled} disabled={busy} onToggle={() => void toggleLayer(l, !l.enabled)} />
@@ -779,33 +833,63 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           {tab === "health" ? (
             <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
               <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="text-[12px] text-subtle">
+                    {agentHealth?.summary ?? "Metrics are loaded from each layer instance (RAG, Wiki, Episodic, …)."}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void load()}
+                    className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                  >
+                    Refresh
+                  </button>
+                </div>
                 <section className="rounded-xl border border-border bg-bg p-5 shadow-sm">
                   <h3 className="mb-4 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Layer health</h3>
-                  <ul className="space-y-3">
-                    {sortedLayers.map((l, i) => {
+                  <ul className="space-y-4">
+                    {sortedLayers.map((l) => {
                       const dot = memoryDot(l.memory_type);
-                      const score = l.enabled ? 0.94 - i * 0.03 : 0;
+                      const h = healthByInstance.get(l.instance_id);
+                      const sc = typeof h?.score === "number" ? h.score : null;
+                      const barPct = sc != null ? Math.min(100, Math.max(0, sc * 100)) : 0;
                       return (
-                        <li key={l.instance_id} className="flex items-center gap-3 text-[12px]">
-                          <div className="min-w-0 flex-1">
-                            <div className="mb-1 flex items-center gap-1.5">
-                              <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dot.col }} />
-                              <span className="font-medium capitalize text-ink">{l.memory_type}</span>
-                              <span className="text-subtle">- {l.role}</span>
-                            </div>
-                            {l.enabled ? (
-                              <div className="h-2 w-full overflow-hidden rounded-full bg-bg2">
+                        <li key={l.instance_id} className="border-b border-border pb-4 text-[12px] last:border-0 last:pb-0">
+                          <div className="mb-2 flex items-center gap-1.5">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: dot.col }} />
+                            <span className="font-medium capitalize text-ink">{l.memory_type}</span>
+                            <span className="text-subtle">· {l.role}</span>
+                            {!l.enabled ? (
+                              <span className="ml-1 rounded bg-bg2 px-1.5 py-0.5 text-[10px] text-subtle">paused</span>
+                            ) : null}
+                          </div>
+                          {h?.error ? (
+                            <p className="text-[11px] text-[#a32d2d]">{h.error}</p>
+                          ) : l.enabled ? (
+                            <div className="flex items-center gap-3">
+                              <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-bg2">
                                 <div
-                                  className="h-full rounded-full bg-[#639922]"
-                                  style={{ width: `${Math.min(100, score * 100)}%` }}
+                                  className={clsx("h-full rounded-full", h?.ok ? "bg-[#639922]" : "bg-border2")}
+                                  style={{ width: `${barPct}%` }}
                                 />
                               </div>
-                            ) : (
-                              <span className="text-[11px] text-subtle">— paused</span>
-                            )}
-                          </div>
-                          {l.enabled ? (
-                            <span className="shrink-0 font-mono text-[12px] text-[#3b6d11]">{score.toFixed(2)}</span>
+                              <span className="shrink-0 font-mono text-[12px] text-[#3b6d11]">
+                                {sc != null ? sc.toFixed(2) : "—"}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-subtle">Layer disabled — not queried.</span>
+                          )}
+                          {h?.detail && Object.keys(h.detail).length > 0 ? (
+                            <details className="mt-2">
+                              <summary className="cursor-pointer text-[11px] text-accent underline-offset-2 hover:underline">
+                                Raw metrics
+                              </summary>
+                              <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-bg2 p-2 text-[10px] leading-snug text-ink">
+                                {JSON.stringify(h.detail, null, 2)}
+                              </pre>
+                            </details>
                           ) : null}
                         </li>
                       );
@@ -820,7 +904,10 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                       ["Model", synthesisModelLabel(agent)],
                       ["Strategy", (agent.config?.merge_strategy as string) || "weighted"],
                       ["Max context", `${(agent.config?.max_context_tokens as number) || 8000} tokens`],
-                      ["Avg latency", "1.85s"],
+                      [
+                        "Final synthesize",
+                        String((agent.config?.final_synthesize as boolean) ?? (agent.config?.finalSynthesize as boolean) ?? true),
+                      ],
                     ].map(([k, v]) => (
                       <div key={k as string} className="flex justify-between gap-3 py-2.5">
                         <dt className="text-subtle">{k}</dt>
@@ -832,25 +919,22 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               </div>
 
               <section className="rounded-xl border border-border bg-bg p-5 shadow-sm">
-                <h3 className="mb-4 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Query performance — 7 days</h3>
-                <ul className="space-y-2">
-                  {HEALTH_DAYS.map((day, i) => {
-                    const v = HEALTH_QUERY_STATS[i] ?? 0;
-                    const pct = (v / maxChart) * 100;
-                    return (
-                      <li key={day} className="flex items-center gap-3 text-[12px]">
-                        <span className="w-8 shrink-0 text-subtle">{day}</span>
-                        <div className="h-2 flex-1 overflow-hidden rounded-full bg-bg2">
-                          <div className="h-full rounded-full bg-ink/80" style={{ width: `${pct}%` }} />
-                        </div>
-                        <span className="w-9 shrink-0 text-right font-mono text-[11px] text-ink">{v}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <p className="mt-4 border-t border-border pt-3 text-[11px] text-subtle">
-                  Total 2,895 queries · avg 1.85s · 0.89 confidence
+                <h3 className="mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">About these scores</h3>
+                <p className="text-[12px] leading-relaxed text-subtle">
+                  Each score is a heuristic 0–1 snapshot from the underlying instance: RAG chunk coverage, Wiki purity ×
+                  stale ratio, episodic volume, graph average confidence (penalized for repair/disputed), working key
+                  mass, reflective average intensity. They are meant for quick comparison between layers, not a formal
+                  SLA.
                 </p>
+                <p className="mt-4 text-[12px] leading-relaxed text-subtle">
+                  Aggregated query counts and latency histograms for agents are not stored yet; use per-instance usage logs
+                  if you need historical throughput.
+                </p>
+                {avgLayerHealthScore != null ? (
+                  <p className="mt-4 border-t border-border pt-3 text-[12px] font-medium text-ink">
+                    Average enabled-layer score: {avgLayerHealthScore.toFixed(2)}
+                  </p>
+                ) : null}
               </section>
             </div>
           ) : null}

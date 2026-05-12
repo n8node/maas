@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -92,7 +90,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, des
 		return uuid.Nil, fmt.Errorf("name required")
 	}
 	if len(configJSON) == 0 {
-		configJSON = []byte(`{"merge_strategy":"all","max_context_tokens":8000}`)
+		configJSON = []byte(`{"merge_strategy":"weighted","max_context_tokens":8000,"final_synthesize":true}`)
 	}
 	var id uuid.UUID
 	err := s.pool.QueryRow(ctx, `
@@ -301,134 +299,6 @@ func (s *Service) ownerAgentInTx(ctx context.Context, tx pgx.Tx, agentID uuid.UU
 	return err
 }
 
-type UnifiedQueryLayer struct {
-	InstanceID uuid.UUID `json:"instance_id"`
-	MemoryType string    `json:"memory_type"`
-	Role       string    `json:"role"`
-	Message    string    `json:"message"`
-	TokensUsed int64     `json:"tokens_used"`
-	Error      string    `json:"error,omitempty"`
-}
-
-type UnifiedQueryResult struct {
-	Query       string               `json:"query"`
-	Message     string               `json:"message"`
-	Layers      []UnifiedQueryLayer  `json:"layers"`
-	LayersUsed  []string             `json:"layers_used"`
-	LayersSkip  []string             `json:"layers_skipped"`
-	TotalTokens int64                `json:"tokens_used"`
-}
-
-func (s *Service) UnifiedQuery(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, q string, topK int, userScope *string, sessScope *string) (*UnifiedQueryResult, error) {
-	_, layers, err := s.GetWithLayers(ctx, agentID, userID)
-	if err != nil {
-		return nil, err
-	}
-	q = strings.TrimSpace(q)
-	if q == "" {
-		return nil, memory.ErrEmptyQuery
-	}
-
-	var wg sync.WaitGroup
-	var skipped []string
-
-	type job struct {
-		d LayerDetail
-	}
-	active := make([]job, 0)
-	for _, d := range layers {
-		if !d.Enabled {
-			skipped = append(skipped, strings.ToLower(d.MemoryType)+":"+d.InstanceID.String())
-			continue
-		}
-		active = append(active, job{d: d})
-	}
-	sort.Slice(active, func(i, j int) bool {
-		pi := active[i].d.Priority
-		pj := active[j].d.Priority
-		if pi != pj {
-			return pi < pj
-		}
-		return active[i].d.MemoryType < active[j].d.MemoryType
-	})
-
-	out := make([]UnifiedQueryLayer, len(active))
-	for idx, j := range active {
-		idx, j := idx, j
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d := j.d
-			mt := strings.ToLower(strings.TrimSpace(d.MemoryType))
-			ul := UnifiedQueryLayer{InstanceID: d.InstanceID, MemoryType: d.MemoryType, Role: d.Role}
-			if mt == "reflective" {
-				ul.Error = "memory type query not implemented on platform"
-				out[idx] = ul
-				return
-			}
-			if mt != "working" {
-				res, err := s.mem.Query(ctx, userID, d.InstanceID, memory.QueryInput{
-					Query:        q,
-					TopK:         topK,
-					UserScope:    userScope,
-					SessionScope: sessScope,
-				})
-				if err != nil {
-					ul.Error = err.Error()
-					out[idx] = ul
-					return
-				}
-				ul.Message = res.Message
-				ul.TokensUsed = res.TokensUsed
-				out[idx] = ul
-				return
-			}
-			ul.Message = fmt.Sprintf(`Working layer "%s": use PUT /instances/{instance_id}/working/sessions/{{session}}/keys/{{key}} to read/write; text query API does not apply.`, strings.TrimSpace(d.Role))
-			ul.TokensUsed = 0
-			out[idx] = ul
-		}()
-	}
-	wg.Wait()
-
-	var used []string
-	var total int64
-	var parts []string
-	for _, l := range out {
-		if strings.TrimSpace(l.Error) != "" {
-			skipped = append(skipped, l.MemoryType+":"+l.InstanceID.String()+" (error)")
-			continue
-		}
-		if strings.TrimSpace(l.Message) == "" {
-			continue
-		}
-		used = append(used, l.MemoryType+":"+l.InstanceID.String())
-		total += l.TokensUsed
-		label := l.MemoryType
-		if len(label) > 0 {
-			label = strings.ToUpper(label[:1]) + label[1:]
-		}
-		parts = append(parts, fmt.Sprintf("[%s] %s", label, l.Message))
-	}
-	msg := strings.Join(parts, "\n")
-	if strings.TrimSpace(msg) == "" {
-		msg = "No layer returned a substantive answer."
-		for _, l := range out {
-			if l.Error != "" {
-				skipped = append(skipped, l.MemoryType+" (error)")
-			}
-		}
-	}
-
-	return &UnifiedQueryResult{
-		Query:       q,
-		Message:     msg,
-		Layers:      out,
-		LayersUsed:  used,
-		LayersSkip:  skipped,
-		TotalTokens: total,
-	}, nil
-}
-
 type UnifiedIngestInput struct {
 	TargetMemoryType string
 	Text             string
@@ -482,7 +352,7 @@ func (s *Service) UnifiedIngest(ctx context.Context, agentID uuid.UUID, userID u
 			return nil, *tgt, err
 		}
 		return &memory.IngestResult{ChunksAdded: 1}, *tgt, nil
-	case "rag", "wiki", "episodic", "graph":
+	case "rag", "wiki", "episodic", "graph", "reflective":
 		res, err := s.mem.Ingest(ctx, userID, *tgt, memory.IngestInput{
 			Text:         in.Text,
 			UserScope:    in.UserScope,
