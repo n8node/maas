@@ -133,12 +133,12 @@ func (h *Agents) Get(w http.ResponseWriter, r *http.Request) {
 	layersOut := make([]map[string]any, 0, len(layers))
 	for _, d := range layers {
 		layersOut = append(layersOut, map[string]any{
-			"instance_id":   d.InstanceID.String(),
-			"memory_type":   d.MemoryType,
-			"name":          d.Name,
-			"role":          d.Role,
-			"priority":      d.Priority,
-			"enabled":       d.Enabled,
+			"instance_id": d.InstanceID.String(),
+			"memory_type": d.MemoryType,
+			"name":        d.Name,
+			"role":        d.Role,
+			"priority":    d.Priority,
+			"enabled":     d.Enabled,
 		})
 	}
 	data := agentRow(*a)
@@ -392,16 +392,16 @@ func (h *Agents) Query(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"query":               res.Query,
-			"message":             res.Message,
-			"layers":              layers,
-			"layers_used":         res.LayersUsed,
-			"layers_skipped":      res.LayersSkip,
-			"tokens_used":         res.TotalTokens,
-			"merge_strategy":      res.MergeStrategy,
-			"synthesized":         res.Synthesized,
-			"synthesis_model":     res.SynthesisModel,
-			"max_context_tokens":  res.MaxContextTokens,
+			"query":              res.Query,
+			"message":            res.Message,
+			"layers":             layers,
+			"layers_used":        res.LayersUsed,
+			"layers_skipped":     res.LayersSkip,
+			"tokens_used":        res.TotalTokens,
+			"merge_strategy":     res.MergeStrategy,
+			"synthesized":        res.Synthesized,
+			"synthesis_model":    res.SynthesisModel,
+			"max_context_tokens": res.MaxContextTokens,
 		},
 	})
 }
@@ -450,11 +450,11 @@ func (h *Agents) Health(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"agent_id":           rep.AgentID.String(),
-			"summary":            rep.Summary,
-			"layers":             layers,
-			"queries_last_24h":   rep.QueriesLast24h,
-			"queries_last_7d":    rep.QueriesLast7d,
+			"agent_id":         rep.AgentID.String(),
+			"summary":          rep.Summary,
+			"layers":           layers,
+			"queries_last_24h": rep.QueriesLast24h,
+			"queries_last_7d":  rep.QueriesLast7d,
 		},
 	})
 }
@@ -658,9 +658,10 @@ func (h *Agents) ListChatMessages(w http.ResponseWriter, r *http.Request) {
 }
 
 type postAgentChatMessageBody struct {
-	Content   string  `json:"content"`
-	TopK      int     `json:"top_k"`
-	UserScope *string `json:"user_id"`
+	Content     string  `json:"content"`
+	TopK        int     `json:"top_k"`
+	UserScope   *string `json:"user_id"`
+	UserStarred bool    `json:"user_starred"`
 }
 
 func (h *Agents) PostChatMessage(w http.ResponseWriter, r *http.Request) {
@@ -688,7 +689,7 @@ func (h *Agents) PostChatMessage(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	res, err := h.svc.PostAgentChatTurn(r.Context(), aid, p.UserID, cid, body.Content, body.TopK, body.UserScope)
+	res, err := h.svc.PostAgentChatTurn(r.Context(), aid, p.UserID, cid, body.Content, body.TopK, body.UserScope, body.UserStarred)
 	if errors.Is(err, agent.ErrChatNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chat not found")
 		return
@@ -775,11 +776,11 @@ func (h *Agents) Ingest(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"instance_id":            iid.String(),
-			"chunks_added":           res.ChunksAdded,
-			"tokens_consumed":        res.TokensConsumed,
-			"wiki_concepts_added":    res.WikiConceptsAdded,
-			"wiki_extraction_note":   res.WikiExtractionNote,
+			"instance_id":          iid.String(),
+			"chunks_added":         res.ChunksAdded,
+			"tokens_consumed":      res.TokensConsumed,
+			"wiki_concepts_added":  res.WikiConceptsAdded,
+			"wiki_extraction_note": res.WikiExtractionNote,
 		},
 	})
 }

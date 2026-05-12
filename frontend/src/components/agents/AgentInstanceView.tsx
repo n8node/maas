@@ -249,6 +249,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [chatMessages, setChatMessages] = useState<AgentChatMessageDTO[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatUserScope, setChatUserScope] = useState("");
+  const [chatStarredForEpisode, setChatStarredForEpisode] = useState(false);
 
   const [attachId, setAttachId] = useState("");
   const [attachRole, setAttachRole] = useState("knowledge_base");
@@ -527,8 +528,10 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
         content: chatInput.trim(),
         top_k: 5,
         user_id: chatUserScope.trim() || undefined,
+        user_starred: chatStarredForEpisode,
       });
       setChatInput("");
+      setChatStarredForEpisode(false);
       await loadChatMessages(chatId);
       await loadChats();
     } catch (e) {
@@ -975,6 +978,14 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                           <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">
                             {m.role}
                           </div>
+                          {m.role === "user" &&
+                          m.meta &&
+                          typeof m.meta === "object" &&
+                          (m.meta as Record<string, unknown>).starred_for_episode === true ? (
+                            <div className="mb-1.5 inline-flex items-center gap-1 rounded bg-[#faeeda] px-2 py-0.5 text-[10px] font-medium text-[#854f0b]">
+                              ⭐ Saved to episodic (manual star)
+                            </div>
+                          ) : null}
                           {m.role === "assistant" ? (
                             <div>{renderRichMessage(m.content)}</div>
                           ) : (
@@ -998,7 +1009,23 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                         }}
                       />
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-muted">Ctrl+Enter to send</span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-muted">Ctrl+Enter to send</span>
+                          <button
+                            type="button"
+                            disabled={busy || !chatId}
+                            onClick={() => setChatStarredForEpisode((v) => !v)}
+                            className={clsx(
+                              "rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-50",
+                              chatStarredForEpisode
+                                ? "border-[#d5b468] bg-[#faeeda] text-[#854f0b]"
+                                : "border-border2 bg-bg text-subtle hover:bg-bg2",
+                            )}
+                            title="Mark this message as important for episodic memory"
+                          >
+                            ⭐ Save episode
+                          </button>
+                        </div>
                         <button
                           type="button"
                           disabled={busy || !chatInput.trim()}

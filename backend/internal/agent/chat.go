@@ -350,7 +350,7 @@ func (s *Service) maybeSetChatTitle(ctx context.Context, chatID uuid.UUID, first
 	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET title = $2, updated_at = now() WHERE id = $1`, chatID, t)
 }
 
-func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UUID, layers []LayerDetail, userText, assistantText string, scope *string, chatID uuid.UUID) []map[string]any {
+func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UUID, layers []LayerDetail, userText, assistantText string, scope *string, chatID uuid.UUID, userStarred bool) []map[string]any {
 	sessionStr := chatID.String()
 	writes := make([]map[string]any, 0, 2)
 
@@ -376,13 +376,14 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 			}
 		}
 		signals := scoreEpisodeTurn(userText, assistantText, isDup, policy)
-		save, reason := shouldSaveEpisode(captureCfg.Mode, signals, userText)
+		save, reason := shouldSaveEpisode(captureCfg.Mode, signals, userText, userStarred)
 		w := map[string]any{
 			"memory_type":    "episodic",
 			"instance_id":    d.InstanceID.String(),
 			"action":         "ingest",
 			"capture_mode":   captureCfg.Mode,
 			"capture_reason": reason,
+			"user_starred":   userStarred,
 			"importance":     signals.Total,
 			"signals": map[string]any{
 				"decision":   signals.Decision,
@@ -464,7 +465,7 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 }
 
 // PostAgentChatTurn stores the user message, retrieves memory, runs the chat model, stores the assistant message, and writes episodic/working when configured.
-func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID uuid.UUID, userText string, topK int, scopeOverride *string) (*ChatTurnResult, error) {
+func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID uuid.UUID, userText string, topK int, scopeOverride *string, userStarred bool) (*ChatTurnResult, error) {
 	a, err := s.ownerAgent(ctx, agentID, userID)
 	if err != nil {
 		return nil, err
@@ -498,12 +499,16 @@ func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID
 		topK = 5
 	}
 
+	userMetaJSON := `{}`
+	if userStarred {
+		userMetaJSON = `{"starred_for_episode":true}`
+	}
 	var userMsgID int64
 	err = s.pool.QueryRow(ctx, `
 		INSERT INTO agent_chat_messages (chat_id, role, content, meta)
-		VALUES ($1, 'user', $2, '{}'::jsonb)
+		VALUES ($1, 'user', $2, $3::jsonb)
 		RETURNING id`,
-		chatID, userText,
+		chatID, userText, userMetaJSON,
 	).Scan(&userMsgID)
 	if err != nil {
 		return nil, err
@@ -552,7 +557,7 @@ func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID
 	}
 
 	layerTrace := buildChatLayerTrace(layers, slots)
-	writes := writeAfterChatTurn(ctx, s, agentID, userID, layers, userText, assistant, scopePtr, chatID)
+	writes := writeAfterChatTurn(ctx, s, agentID, userID, layers, userText, assistant, scopePtr, chatID, userStarred)
 
 	metaObj := map[string]any{
 		"layers":     layerTrace,

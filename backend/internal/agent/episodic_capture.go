@@ -186,7 +186,7 @@ func scoreEpisodeTurn(userText, assistantText string, isDuplicate bool, policy m
 	return s
 }
 
-func shouldSaveEpisode(mode string, score episodeSignalScores, userText string) (bool, string) {
+func shouldSaveEpisode(mode string, score episodeSignalScores, userText string, userStarred bool) (bool, string) {
 	switch normalizeCaptureMode(mode) {
 	case episodeCaptureAllTurns:
 		return true, "mode all_turns stores every chat turn"
@@ -196,6 +196,9 @@ func shouldSaveEpisode(mode string, score episodeSignalScores, userText string) 
 		}
 		return false, "main_only threshold not reached"
 	case episodeCaptureUserStarred:
+		if userStarred {
+			return true, "user_starred was set in chat UI"
+		}
 		if isStarredTurn(userText) {
 			return true, "user_starred marker found"
 		}

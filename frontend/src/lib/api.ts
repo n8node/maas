@@ -797,7 +797,7 @@ export async function postAgentChatMessage(
   token: string,
   agentId: string,
   chatId: string,
-  body: { content: string; top_k?: number; user_id?: string },
+  body: { content: string; top_k?: number; user_id?: string; user_starred?: boolean },
 ): Promise<AgentChatTurnDTO> {
   const res = await fetch(
     `${API_BASE}/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/messages`,
