@@ -93,6 +93,43 @@ const EPISODIC_STEP_HINTS = [
   "user_id & session_id",
   "Confirm and launch",
 ] as const;
+type EpisodeCaptureMode = "auto_balanced" | "main_only" | "all_turns" | "user_starred";
+const EPISODE_CAPTURE_MODES: Array<{ value: EpisodeCaptureMode; label: string; description: string }> = [
+  {
+    value: "auto_balanced",
+    label: "Auto (balanced)",
+    description: "Scores each turn with weighted signals and penalties, then stores only important episodes.",
+  },
+  {
+    value: "main_only",
+    label: "Main thoughts only",
+    description: "Saves only high-importance turns with a strict threshold.",
+  },
+  {
+    value: "all_turns",
+    label: "All turns",
+    description: "Stores every user + assistant turn.",
+  },
+  {
+    value: "user_starred",
+    label: "Only user-starred",
+    description: "Stores only turns explicitly marked by the user (⭐ / #save / !save).",
+  },
+];
+
+function compilePersonalEpisodePolicy(prompt: string): Record<string, unknown> {
+  const p = prompt.trim().toLowerCase();
+  if (!p) return {};
+  const has = (...words: string[]) => words.some((w) => p.includes(w));
+  return {
+    prefer_decisions: has("решил", "решили", "итог", "выбрали", "decision", "final"),
+    prefer_preferences: has("мне важно", "предпочита", "люблю", "prefer"),
+    prefer_constraints: has("дедлайн", "бюджет", "запрет", "ошибк", "риск", "limit", "deadline"),
+    prefer_continuity: has("следующ", "дальше", "план", "next step", "todo"),
+    ignore_smalltalk: has("болтов", "small talk", "привет", "greeting"),
+    strict_mode: has("только", "only", "исключительно"),
+  };
+}
 
 /** Default model ids stored in instance config; runtime follows server settings. */
 const DEFAULT_INSTANCE_MODEL_REFS = {
@@ -440,6 +477,8 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   const [episodicRetention, setEpisodicRetention] = useState<(typeof EPISODIC_RETENTION_OPTIONS)[number]["value"]>(
     "never",
   );
+  const [episodeCaptureMode, setEpisodeCaptureMode] = useState<EpisodeCaptureMode>("auto_balanced");
+  const [episodePersonalPrompt, setEpisodePersonalPrompt] = useState("");
   const [conceptPick, setConceptPick] = useState(defaultConcepts);
   const [wikiCustomTypes, setWikiCustomTypes] = useState<WikiCustomConceptRow[]>([]);
   const [gardenerEnabled, setGardenerEnabled] = useState(true);
@@ -489,6 +528,10 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
       };
     });
   }, [decayRateDaily]);
+  const episodePolicyPreview = useMemo(
+    () => compilePersonalEpisodePolicy(episodePersonalPrompt),
+    [episodePersonalPrompt],
+  );
 
   useEffect(() => {
     const t = searchParams.get("type");
@@ -555,6 +598,11 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
         retention: {
           max_age_days: episodicRetention === "never" ? null : Number(episodicRetention),
         },
+        episode_capture: {
+          mode: episodeCaptureMode,
+          personal_prompt: episodePersonalPrompt.trim(),
+          personal_policy: episodePolicyPreview,
+        },
       };
     }
     if (memoryType === "wiki") {
@@ -591,6 +639,9 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     decaySchedule,
     decayWorkerEnabled,
     episodicDescription,
+    episodeCaptureMode,
+    episodePersonalPrompt,
+    episodePolicyPreview,
     episodicRetention,
     gardenerEnabled,
     gardenerSchedule,
@@ -1083,6 +1134,63 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                   </div>
                 </section>
 
+                <section className="mt-6">
+                  <h2 className={EPISODIC_SECTION_TITLE}>Episode capture</h2>
+                  <p className="mb-2 text-[12px] text-muted">
+                    Choose how the instance decides which turns become episodic entries.
+                  </p>
+                  <div className="space-y-2.5">
+                    {EPISODE_CAPTURE_MODES.map((m) => (
+                      <label key={m.value} className="block rounded-[10px] border border-border bg-bg2/50 px-3 py-2.5 text-[12px]">
+                        <div className="flex items-start gap-2">
+                          <input
+                            type="radio"
+                            name="wiz-episode-capture-mode"
+                            value={m.value}
+                            checked={episodeCaptureMode === m.value}
+                            onChange={() => setEpisodeCaptureMode(m.value)}
+                            className="mt-0.5 h-3.5 w-3.5 accent-[#3b6d11]"
+                          />
+                          <div>
+                            <div className="font-medium text-ink">{m.label}</div>
+                            <div className="text-subtle">{m.description}</div>
+                            {m.value === "auto_balanced" ? (
+                              <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-subtle">
+                                <li>Decision signal: “решили”, “давай так”, “итог”, “выбрали” (+вес)</li>
+                                <li>User preference/profile: “мне важно…”, “я предпочитаю…” (+вес)</li>
+                                <li>Constraint/risk: дедлайн, бюджет, запрет, ошибка (+вес)</li>
+                                <li>Task continuity: влияет на будущие шаги (+вес)</li>
+                                <li>Novelty: новое относительно уже сохраненного (+вес)</li>
+                                <li>Redundancy penalty: почти дубль (-вес)</li>
+                                <li>Small-talk penalty: приветствия/бытовая болтовня (-вес)</li>
+                              </ul>
+                            ) : null}
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="mt-4">
+                    <label className="mb-1.5 block text-[12px] text-muted" htmlFor="episode-personal-prompt">
+                      Personal rule prompt
+                    </label>
+                    <textarea
+                      id="episode-personal-prompt"
+                      className="min-h-[70px] w-full resize-y rounded-lg border border-border2 bg-bg px-2.5 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-[#3b6d11]"
+                      value={episodePersonalPrompt}
+                      onChange={(e) => setEpisodePersonalPrompt(e.target.value)}
+                      placeholder="Example: Save only decisions about deadlines, budget and explicit user preferences. Ignore greetings."
+                    />
+                    <div className="mt-2 text-[11px] text-subtle">
+                      Your prompt is compiled into algorithm flags shown below.
+                    </div>
+                    <pre className="mt-2 max-h-[120px] overflow-auto rounded-lg border border-border bg-bg2 p-2 text-[10px] text-subtle">
+{JSON.stringify(episodePolicyPreview, null, 2)}
+                    </pre>
+                  </div>
+                </section>
+
                 <div className="mt-6 flex gap-2.5 rounded-[12px] border border-[#e8d4b8] bg-[#faeeda] px-3.5 py-3 text-[12px] leading-snug text-[#633806]">
                   <span className="mt-0.5 shrink-0 text-[#ba7517]" aria-hidden>
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1504,6 +1612,14 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       [
                         "Retention policy",
                         EPISODIC_RETENTION_OPTIONS.find((x) => x.value === episodicRetention)?.label ?? "—",
+                      ],
+                      [
+                        "Episode capture",
+                        EPISODE_CAPTURE_MODES.find((x) => x.value === episodeCaptureMode)?.label ?? "Auto (balanced)",
+                      ],
+                      [
+                        "Personal capture prompt",
+                        episodePersonalPrompt.trim() ? "Configured" : "Not set",
                       ],
                     ] as const
                   ).map(([k, v]) => (
