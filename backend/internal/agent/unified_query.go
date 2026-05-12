@@ -267,15 +267,15 @@ func mergedConcatMessage(selected []layerSlot) string {
 	return strings.Join(parts, "\n")
 }
 
-// UnifiedQuery runs parallel memory.Query per layer, merges per agent config, optionally synthesizes one answer.
-func (s *Service) UnifiedQuery(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, q string, topK int, userScope *string, sessScope *string) (*UnifiedQueryResult, error) {
+// retrieveAgentLayerSlots runs parallel memory.Query for enabled layers (unified query retrieval phase).
+func (s *Service) retrieveAgentLayerSlots(ctx context.Context, agentID, userID uuid.UUID, q string, topK int, userScope, sessScope *string) (agentQueryRuntimeConfig, []layerSlot, []string, error) {
 	a, layers, err := s.GetWithLayers(ctx, agentID, userID)
 	if err != nil {
-		return nil, err
+		return agentQueryRuntimeConfig{}, nil, nil, err
 	}
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return nil, memory.ErrEmptyQuery
+		return agentQueryRuntimeConfig{}, nil, nil, memory.ErrEmptyQuery
 	}
 	cfg := parseAgentRuntimeConfig(a.Config)
 
@@ -335,6 +335,16 @@ func (s *Service) UnifiedQuery(ctx context.Context, agentID uuid.UUID, userID uu
 		}()
 	}
 	wg.Wait()
+	return cfg, slots, skipped, nil
+}
+
+// UnifiedQuery runs parallel memory.Query per layer, merges per agent config, optionally synthesizes one answer.
+func (s *Service) UnifiedQuery(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, q string, topK int, userScope *string, sessScope *string) (*UnifiedQueryResult, error) {
+	cfg, slots, skipped, err := s.retrieveAgentLayerSlots(ctx, agentID, userID, q, topK, userScope, sessScope)
+	if err != nil {
+		return nil, err
+	}
+	q = strings.TrimSpace(q)
 
 	out := make([]UnifiedQueryLayer, len(slots))
 	for i := range slots {

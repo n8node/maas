@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -454,6 +455,267 @@ func (h *Agents) Health(w http.ResponseWriter, r *http.Request) {
 			"layers":             layers,
 			"queries_last_24h":   rep.QueriesLast24h,
 			"queries_last_7d":    rep.QueriesLast7d,
+		},
+	})
+}
+
+type createAgentChatBody struct {
+	Title       string  `json:"title"`
+	ScopeUserID *string `json:"scope_user_id"`
+}
+
+func (h *Agents) ListChats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	list, err := h.svc.ListAgentChats(r.Context(), aid, p.UserID)
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	rows := make([]map[string]any, 0, len(list))
+	for _, c := range list {
+		m := map[string]any{
+			"id":         c.ID.String(),
+			"agent_id":   c.AgentID.String(),
+			"title":      c.Title,
+			"created_at": c.CreatedAt,
+			"updated_at": c.UpdatedAt,
+		}
+		if c.ScopeUserID != nil {
+			m["scope_user_id"] = *c.ScopeUserID
+		}
+		rows = append(rows, m)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"chats": rows}})
+}
+
+func (h *Agents) CreateChat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	var body createAgentChatBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	id, err := h.svc.CreateAgentChat(r.Context(), aid, p.UserID, body.Title, body.ScopeUserID)
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"id": id.String()}})
+}
+
+func (h *Agents) DeleteChat(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	cid, err := uuid.Parse(chi.URLParam(r, "chatId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid chat id")
+		return
+	}
+	err = h.svc.DeleteAgentChat(r.Context(), aid, p.UserID, cid)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chat not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Agents) ClearChatMessages(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	cid, err := uuid.Parse(chi.URLParam(r, "chatId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid chat id")
+		return
+	}
+	err = h.svc.ClearAgentChatMessages(r.Context(), aid, p.UserID, cid)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chat not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Agents) ListChatMessages(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	cid, err := uuid.Parse(chi.URLParam(r, "chatId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid chat id")
+		return
+	}
+	limit := 200
+	if v := strings.TrimSpace(r.URL.Query().Get("limit")); v != "" {
+		var n int
+		_, _ = fmt.Sscanf(v, "%d", &n)
+		if n > 0 {
+			limit = n
+		}
+	}
+	list, err := h.svc.ListAgentChatMessages(r.Context(), aid, p.UserID, cid, limit)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chat not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	rows := make([]map[string]any, 0, len(list))
+	for _, m := range list {
+		row := map[string]any{
+			"id":         m.ID,
+			"role":       m.Role,
+			"content":    m.Content,
+			"created_at": m.CreatedAt,
+		}
+		if len(m.Meta) > 0 {
+			var raw any
+			if json.Unmarshal(m.Meta, &raw) == nil {
+				row["meta"] = raw
+			}
+		}
+		rows = append(rows, row)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"messages": rows}})
+}
+
+type postAgentChatMessageBody struct {
+	Content   string  `json:"content"`
+	TopK      int     `json:"top_k"`
+	UserScope *string `json:"user_id"`
+}
+
+func (h *Agents) PostChatMessage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	cid, err := uuid.Parse(chi.URLParam(r, "chatId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid chat id")
+		return
+	}
+	var body postAgentChatMessageBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	res, err := h.svc.PostAgentChatTurn(r.Context(), aid, p.UserID, cid, body.Content, body.TopK, body.UserScope)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chat not found")
+		return
+	}
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if errors.Is(err, memory.ErrEmptyQuery) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	var meta any
+	if len(res.AssistantMeta) > 0 {
+		_ = json.Unmarshal(res.AssistantMeta, &meta)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"user_message_id":      res.UserMessageID,
+			"assistant_message_id": res.AssistantMessageID,
+			"assistant":            res.Assistant,
+			"meta":                 meta,
+			"tokens_llm":           res.TokensLLM,
 		},
 	})
 }

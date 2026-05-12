@@ -666,6 +666,165 @@ export async function agentQuery(
   return data.data;
 }
 
+export type AgentChatDTO = {
+  id: string;
+  agent_id: string;
+  title: string;
+  scope_user_id?: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AgentChatMessageDTO = {
+  id: number;
+  role: string;
+  content: string;
+  created_at: string;
+  meta?: unknown;
+};
+
+export async function listAgentChats(token: string, agentId: string): Promise<AgentChatDTO[]> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/chats`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { chats?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load chats");
+  }
+  const raw = data.data?.chats;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((row) => {
+    const r = row as Record<string, unknown>;
+    return {
+      id: String(r.id ?? ""),
+      agent_id: String(r.agent_id ?? ""),
+      title: String(r.title ?? ""),
+      scope_user_id: typeof r.scope_user_id === "string" ? r.scope_user_id : undefined,
+      created_at: String(r.created_at ?? ""),
+      updated_at: String(r.updated_at ?? ""),
+    };
+  });
+}
+
+export async function createAgentChat(
+  token: string,
+  agentId: string,
+  body: { title?: string; scope_user_id?: string },
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/chats`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { id?: string } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not create chat");
+  }
+  const id = data.data?.id;
+  if (!id) throw new Error("Invalid chat response");
+  return id;
+}
+
+export async function deleteAgentChat(token: string, agentId: string, chatId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not delete chat");
+  }
+}
+
+export async function clearAgentChatMessages(token: string, agentId: string, chatId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/clear`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+    },
+  );
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not clear chat");
+  }
+}
+
+export async function listAgentChatMessages(
+  token: string,
+  agentId: string,
+  chatId: string,
+  limit?: number,
+): Promise<AgentChatMessageDTO[]> {
+  const q = limit != null && limit > 0 ? `?limit=${encodeURIComponent(String(limit))}` : "";
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/messages${q}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { messages?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load messages");
+  }
+  const raw = data.data?.messages;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((row) => {
+    const r = row as Record<string, unknown>;
+    return {
+      id: typeof r.id === "number" ? r.id : Number(r.id ?? 0),
+      role: String(r.role ?? ""),
+      content: String(r.content ?? ""),
+      created_at: String(r.created_at ?? ""),
+      meta: r.meta,
+    };
+  });
+}
+
+export type AgentChatTurnDTO = {
+  user_message_id: number;
+  assistant_message_id: number;
+  assistant: string;
+  meta: unknown;
+  tokens_llm: number;
+};
+
+export async function postAgentChatMessage(
+  token: string,
+  agentId: string,
+  chatId: string,
+  body: { content: string; top_k?: number; user_id?: string },
+): Promise<AgentChatTurnDTO> {
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/messages`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Message failed");
+  }
+  const d = data.data;
+  if (!d || typeof d !== "object") throw new Error("Invalid chat turn response");
+  return {
+    user_message_id: Number(d.user_message_id ?? 0),
+    assistant_message_id: Number(d.assistant_message_id ?? 0),
+    assistant: String(d.assistant ?? ""),
+    meta: d.meta,
+    tokens_llm: typeof d.tokens_llm === "number" ? d.tokens_llm : 0,
+  };
+}
+
 export async function ingestViaAgent(
   token: string,
   agentId: string,

@@ -151,6 +151,12 @@ func New(opts Options) http.Handler {
 			r.Post("/{id}/query", agentsH.Query)
 			r.Get("/{id}/health", agentsH.Health)
 			r.Post("/{id}/ingest", agentsH.Ingest)
+			r.Get("/{id}/chats", agentsH.ListChats)
+			r.Post("/{id}/chats", agentsH.CreateChat)
+			r.Delete("/{id}/chats/{chatId}", agentsH.DeleteChat)
+			r.Post("/{id}/chats/{chatId}/clear", agentsH.ClearChatMessages)
+			r.Get("/{id}/chats/{chatId}/messages", agentsH.ListChatMessages)
+			r.Post("/{id}/chats/{chatId}/messages", agentsH.PostChatMessage)
 		})
 
 		r.With(authRoute).Route("/instances", func(r chi.Router) {

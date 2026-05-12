@@ -58,6 +58,12 @@ type ChatUsage struct {
 	TotalTokens      int64
 }
 
+// ChatMessage is one role/content pair for multi-turn chat completions.
+type ChatMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 type chatReq struct {
 	Model       string              `json:"model"`
 	Messages    []map[string]string `json:"messages"`
@@ -105,6 +111,77 @@ func (c *ChatClient) CompleteWithModel(ctx context.Context, model, system, user 
 			{"role": "user", "content": user},
 		},
 		Temperature: 0.2,
+	})
+	if err != nil {
+		return "", u, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return "", u, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.setAuthHeaders(req)
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", u, err
+	}
+	defer res.Body.Close()
+	raw, _ := io.ReadAll(res.Body)
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", u, fmt.Errorf("chat http %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var out chatResp
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", u, err
+	}
+	if out.Error != nil && out.Error.Message != "" {
+		return "", u, fmt.Errorf("chat: %s", out.Error.Message)
+	}
+	if len(out.Choices) == 0 {
+		return "", u, fmt.Errorf("chat: empty choices")
+	}
+	text := strings.TrimSpace(out.Choices[0].Message.Content)
+	u.PromptTokens = int64(out.Usage.PromptTokens)
+	u.CompletionTokens = int64(out.Usage.CompletionTokens)
+	u.TotalTokens = int64(out.Usage.TotalTokens)
+	if u.TotalTokens == 0 {
+		u.TotalTokens = u.PromptTokens + u.CompletionTokens
+	}
+	return text, u, nil
+}
+
+// CompleteMessages runs a multi-turn chat (OpenAI-compatible message list).
+func (c *ChatClient) CompleteMessages(ctx context.Context, model string, messages []ChatMessage, temperature float64) (string, ChatUsage, error) {
+	var u ChatUsage
+	if c.APIKey == "" {
+		return "", u, fmt.Errorf("openrouter: missing API key")
+	}
+	if len(messages) == 0 {
+		return "", u, fmt.Errorf("openrouter: no messages")
+	}
+	m := strings.TrimSpace(model)
+	if m == "" {
+		m = c.Model
+	}
+	if m == "" {
+		return "", u, fmt.Errorf("openrouter: missing chat model")
+	}
+	payload := make([]map[string]string, 0, len(messages))
+	for _, msg := range messages {
+		r := strings.TrimSpace(msg.Role)
+		if r != "system" && r != "user" && r != "assistant" {
+			return "", u, fmt.Errorf("openrouter: invalid message role %q", msg.Role)
+		}
+		payload = append(payload, map[string]string{"role": r, "content": msg.Content})
+	}
+	temp := temperature
+	if temp <= 0 {
+		temp = 0.3
+	}
+	body, err := json.Marshal(chatReq{
+		Model:       m,
+		Messages:    payload,
+		Temperature: temp,
 	})
 	if err != nil {
 		return "", u, err

@@ -11,14 +11,22 @@ import {
   addAgentLayer,
   agentQuery,
   billingMeRequest,
+  clearAgentChatMessages,
+  createAgentChat,
   deleteAgent,
+  deleteAgentChat,
   getAgent,
   getAgentHealth,
+  listAgentChats,
+  listAgentChatMessages,
   listAgents,
   listInstances,
   patchAgent,
   patchAgentLayer,
+  postAgentChatMessage,
   removeAgentLayer,
+  type AgentChatDTO,
+  type AgentChatMessageDTO,
   type AgentDTO,
   type AgentHealthDTO,
   type AgentHealthLayerDTO,
@@ -28,7 +36,7 @@ import {
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
-type TabId = "playground" | "layers" | "health" | "settings";
+type TabId = "playground" | "chat" | "layers" | "health" | "settings";
 
 type QueryLayerRow = {
   instance_id: string;
@@ -208,6 +216,12 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [sessionScope, setSessionScope] = useState("");
   const [lastQuery, setLastQuery] = useState<QueryResult | null>(null);
 
+  const [chats, setChats] = useState<AgentChatDTO[]>([]);
+  const [chatId, setChatId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<AgentChatMessageDTO[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatUserScope, setChatUserScope] = useState("");
+
   const [attachId, setAttachId] = useState("");
   const [attachRole, setAttachRole] = useState("knowledge_base");
   const [attachPriority, setAttachPriority] = useState(1);
@@ -353,6 +367,131 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     }
   }
 
+  const loadChats = useCallback(async () => {
+    if (!token || !agentId) return;
+    const list = await listAgentChats(token, agentId);
+    setChats(list);
+  }, [token, agentId]);
+
+  const loadChatMessages = useCallback(
+    async (cid: string) => {
+      if (!token || !agentId) return;
+      const msgs = await listAgentChatMessages(token, agentId, cid, 300);
+      setChatMessages(msgs);
+    },
+    [token, agentId],
+  );
+
+  useEffect(() => {
+    if (tab !== "chat" || !token || !agentId) return;
+    setErr(null);
+    loadChats().catch(() => setErr("Could not load chats"));
+  }, [tab, token, agentId, loadChats]);
+
+  useEffect(() => {
+    if (!chatId || tab !== "chat" || !token || !agentId) return;
+    loadChatMessages(chatId).catch(() => setErr("Could not load messages"));
+  }, [chatId, tab, token, agentId, loadChatMessages]);
+
+  const chatTurnTrace = useMemo(() => {
+    for (let i = chatMessages.length - 1; i >= 0; i--) {
+      const m = chatMessages[i];
+      if (m.role === "assistant" && m.meta != null && typeof m.meta === "object") {
+        return m.meta as Record<string, unknown>;
+      }
+    }
+    return null;
+  }, [chatMessages]);
+
+  const chatLayerTraceRows = useMemo(() => {
+    const layers = chatTurnTrace?.layers;
+    if (!Array.isArray(layers)) return [];
+    return layers as Record<string, unknown>[];
+  }, [chatTurnTrace]);
+
+  const chatWriteRows = useMemo(() => {
+    const w = chatTurnTrace?.writes;
+    if (!Array.isArray(w)) return [];
+    return w as Record<string, unknown>[];
+  }, [chatTurnTrace]);
+
+  function selectChatRow(cid: string) {
+    setChatId(cid);
+    const c = chats.find((x) => x.id === cid);
+    setChatUserScope(c?.scope_user_id ?? "");
+  }
+
+  async function handleNewChat() {
+    if (!token || !agent) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const id = await createAgentChat(token, agent.id, { title: "" });
+      await loadChats();
+      setChatId(id);
+      setChatMessages([]);
+      setChatInput("");
+      setChatUserScope("");
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not create chat");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteChat(cid: string) {
+    if (!token || !agent || !window.confirm("Delete this chat and all messages?")) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await deleteAgentChat(token, agent.id, cid);
+      if (chatId === cid) {
+        setChatId(null);
+        setChatMessages([]);
+      }
+      await loadChats();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Delete failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleClearChat() {
+    if (!token || !agent || !chatId || !window.confirm("Clear all messages in this chat?")) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await clearAgentChatMessages(token, agent.id, chatId);
+      setChatMessages([]);
+      await loadChats();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Clear failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendChat() {
+    if (!token || !agent || !chatId || !chatInput.trim()) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await postAgentChatMessage(token, agent.id, chatId, {
+        content: chatInput.trim(),
+        top_k: 5,
+        user_id: chatUserScope.trim() || undefined,
+      });
+      setChatInput("");
+      await loadChatMessages(chatId);
+      await loadChats();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Send failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runQuery() {
     if (!token || !agent || !q.trim()) return;
     setBusy(true);
@@ -436,6 +575,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
   const tabs: { id: TabId; label: string }[] = [
     { id: "playground", label: "Playground" },
+    { id: "chat", label: "Chat" },
     { id: "layers", label: "Layers" },
     { id: "health", label: "Health" },
     { id: "settings", label: "Settings" },
@@ -693,6 +833,208 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                   </>
                 ) : (
                   <p className="text-[13px] text-subtle">Run a query to see the merged answer from all enabled layers.</p>
+                )}
+              </section>
+            </div>
+          ) : null}
+
+          {tab === "chat" ? (
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+              <section className="rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-3">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Chats</h3>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleNewChat()}
+                    className="rounded-lg bg-ink px-2.5 py-1 text-[11px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                  >
+                    New
+                  </button>
+                </div>
+                <ul className="max-h-[420px] space-y-1 overflow-y-auto">
+                  {chats.length === 0 ? (
+                    <li className="text-[12px] text-subtle">No chats yet.</li>
+                  ) : (
+                    chats.map((c) => (
+                      <li key={c.id}>
+                        <div className="flex items-start gap-1">
+                          <button
+                            type="button"
+                            onClick={() => selectChatRow(c.id)}
+                            className={clsx(
+                              "min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-left text-[12px] transition-colors",
+                              chatId === c.id
+                                ? "border-ink bg-bg2 font-medium text-ink"
+                                : "border-border text-ink hover:bg-bg2",
+                            )}
+                          >
+                            <span className="line-clamp-2">{c.title?.trim() ? c.title : "Untitled chat"}</span>
+                            <span className="mt-0.5 block text-[10px] text-muted">
+                              {formatAgentDate(c.updated_at || c.created_at)}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            title="Delete chat"
+                            disabled={busy}
+                            onClick={() => void handleDeleteChat(c.id)}
+                            className="shrink-0 rounded border border-border2 px-1.5 py-1 text-[11px] text-error hover:bg-error-bg disabled:opacity-50"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              </section>
+
+              <section className="flex min-h-[420px] flex-col rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+                  <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Thread</h3>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      className="h-[32px] w-[140px] rounded-lg border border-border2 bg-bg px-2 font-mono text-[11px] outline-none focus:border-ink"
+                      placeholder="scope user_id"
+                      value={chatUserScope}
+                      onChange={(e) => setChatUserScope(e.target.value)}
+                      disabled={!chatId || busy}
+                    />
+                    <button
+                      type="button"
+                      disabled={!chatId || busy}
+                      onClick={() => void handleClearChat()}
+                      className="rounded-lg border border-border2 bg-bg px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+                {!chatId ? (
+                  <p className="text-[13px] text-subtle">Create or select a chat to start.</p>
+                ) : (
+                  <>
+                    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+                      {chatMessages.map((m) => (
+                        <div
+                          key={m.id}
+                          className={clsx(
+                            "rounded-lg border px-3 py-2 text-[13px] leading-relaxed",
+                            m.role === "user"
+                              ? "ml-6 border-border bg-bg2 text-ink"
+                              : "mr-6 border-border bg-bg text-ink",
+                          )}
+                        >
+                          <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">
+                            {m.role}
+                          </div>
+                          {m.role === "assistant" ? (
+                            <div>{renderRichMessage(m.content)}</div>
+                          ) : (
+                            <div className="whitespace-pre-wrap">{m.content}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-3 border-t border-border pt-3">
+                      <textarea
+                        className="mb-2 min-h-[88px] w-full resize-y rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] text-ink outline-none focus:border-ink"
+                        placeholder="Message…"
+                        value={chatInput}
+                        onChange={(e) => setChatInput(e.target.value)}
+                        disabled={busy}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                            e.preventDefault();
+                            void handleSendChat();
+                          }
+                        }}
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10px] text-muted">Ctrl+Enter to send</span>
+                        <button
+                          type="button"
+                          disabled={busy || !chatInput.trim()}
+                          onClick={() => void handleSendChat()}
+                          className="rounded-lg bg-ink px-4 py-1.5 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </section>
+
+              <section className="rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-4">
+                <h3 className="mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Memory trace · last turn</h3>
+                {!chatTurnTrace ? (
+                  <p className="text-[12px] text-subtle">Send a message to see layer retrieval and writes.</p>
+                ) : (
+                  <div className="space-y-4">
+                    <div>
+                      <div className="mb-2 text-[10px] font-medium uppercase text-muted">Layers</div>
+                      <ul className="space-y-2">
+                        {chatLayerTraceRows.map((row, idx) => {
+                          const mt = String(row.memory_type ?? "");
+                          const dot = memoryDot(mt);
+                          const st = String(row.status ?? "");
+                          return (
+                            <li
+                              key={`${String(row.instance_id ?? idx)}-${idx}`}
+                              className="flex items-start gap-2 rounded-lg border border-border bg-bg2/50 px-2 py-1.5 text-[12px]"
+                            >
+                              <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dot.col }} />
+                              <div className="min-w-0 flex-1">
+                                <div className="font-medium capitalize text-ink">{mt || "—"}</div>
+                                <div className="text-[11px] text-subtle">
+                                  <span
+                                    className={clsx(
+                                      st === "ok" && "text-[#3b6d11]",
+                                      st === "error" && "text-error",
+                                      st === "empty" && "text-muted",
+                                      st === "off" && "text-muted",
+                                      st === "info" && "text-[#185fa5]",
+                                    )}
+                                  >
+                                    {st}
+                                  </span>
+                                  {typeof row.detail === "string" && row.detail ? ` · ${row.detail}` : ""}
+                                  {typeof row.tokens_used === "number" ? ` · ${row.tokens_used} tok` : ""}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                    {chatWriteRows.length > 0 ? (
+                      <div>
+                        <div className="mb-2 text-[10px] font-medium uppercase text-muted">Writes</div>
+                        <ul className="space-y-1.5 text-[12px]">
+                          {chatWriteRows.map((w, i) => (
+                            <li key={i} className="text-subtle">
+                              <span className="font-medium text-ink">{String(w.memory_type ?? "")}</span>
+                              {w.ok === false ? (
+                                <span className="text-error"> · failed</span>
+                              ) : (
+                                <span className="text-[#3b6d11]"> · ok</span>
+                              )}
+                              {typeof w.error === "string" && w.error ? (
+                                <span className="block text-[11px] text-error">{w.error}</span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {typeof chatTurnTrace.tokens_llm === "number" ? (
+                      <p className="text-[11px] text-muted">
+                        Chat model tokens (this turn): {chatTurnTrace.tokens_llm}
+                      </p>
+                    ) : null}
+                  </div>
                 )}
               </section>
             </div>
