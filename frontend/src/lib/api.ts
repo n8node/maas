@@ -1525,6 +1525,8 @@ export type ReflectiveReactionDTO = {
   topic_tags?: string[];
   observed_cues?: string[];
   features?: Record<string, number>;
+  content_preview?: string;
+  reaction_summary?: string;
   created_at: string;
 };
 
@@ -1573,6 +1575,8 @@ export async function listReflectiveReactions(
           r.features && typeof r.features === "object" && !Array.isArray(r.features)
             ? (r.features as Record<string, number>)
             : undefined,
+        content_preview: typeof r.content_preview === "string" ? r.content_preview : undefined,
+        reaction_summary: typeof r.reaction_summary === "string" ? r.reaction_summary : undefined,
         created_at: typeof r.created_at === "string" ? r.created_at : new Date(0).toISOString(),
       };
     })

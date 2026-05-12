@@ -37,6 +37,8 @@ type ReflectiveReaction struct {
 	TopicTags       []string  `json:"topic_tags,omitempty"`
 	ObservedCues    []string  `json:"observed_cues,omitempty"`
 	Features        any       `json:"features,omitempty"`
+	ContentPreview  string    `json:"content_preview,omitempty"`
+	ReactionSummary string    `json:"reaction_summary,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -293,6 +295,54 @@ func uniqueStrings(items []string, max int) []string {
 	return out
 }
 
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func fallbackReflectiveSummary(sig reflectiveSignals) string {
+	ep := "inferred from context"
+	if sig.Epistemic == "explicit" {
+		ep = "explicitly stated by user"
+	}
+	cues := "general conversational cues"
+	if len(sig.ObservedCues) > 0 {
+		cues = strings.Join(sig.ObservedCues[:minInt(2, len(sig.ObservedCues))], ", ")
+	}
+	return fmt.Sprintf("Detected %s (%s, confidence %.2f, intensity %.2f) based on %s.", sig.State, ep, sig.Confidence, sig.Intensity, cues)
+}
+
+func (s *Service) rewriteReflectiveSummary(ctx context.Context, userID uuid.UUID, text string, sig reflectiveSignals) (string, int64, error) {
+	chat := s.chatForUser(ctx, userID)
+	if chat == nil {
+		return fallbackReflectiveSummary(sig), 0, nil
+	}
+	system := "Write one concise, empathetic analytical summary for a detected user reaction. Return plain text only, one sentence, no markdown."
+	user := fmt.Sprintf(
+		"Reaction state: %s\nEpistemic: %s\nConfidence: %.2f\nIntensity: %.2f\nValence: %s\nObserved cues: %s\nTopic tags: %s\nMessage snippet: %s\n\nWrite a human-readable summary (max 190 chars) for dashboard.",
+		sig.State,
+		sig.Epistemic,
+		sig.Confidence,
+		sig.Intensity,
+		sig.Valence,
+		strings.Join(sig.ObservedCues, ", "),
+		strings.Join(sig.TopicTags, ", "),
+		reflectivePreview(text, 320),
+	)
+	out, usage, err := chat.Complete(ctx, system, user)
+	if err != nil {
+		return fallbackReflectiveSummary(sig), 0, err
+	}
+	summary := strings.TrimSpace(strings.Trim(out, `"'`))
+	if summary == "" {
+		summary = fallbackReflectiveSummary(sig)
+	}
+	summary = reflectivePreview(summary, 190)
+	return summary, usage.TotalTokens, nil
+}
+
 func topTagsFromRows(rows [][]string, max int) []string {
 	m := map[string]int{}
 	for _, rr := range rows {
@@ -362,6 +412,7 @@ func (s *Service) ingestReflective(
 	featuresBytes, _ := json.Marshal(inferred.Features)
 	cuesBytes, _ := json.Marshal(inferred.ObservedCues)
 	tags := inferred.TopicTags
+	summary, summaryTok, summaryErr := s.rewriteReflectiveSummary(ctx, userID, text, inferred)
 	uid := ""
 	if in.UserScope != nil {
 		uid = strings.TrimSpace(*in.UserScope)
@@ -369,6 +420,9 @@ func (s *Service) ingestReflective(
 	preview := reflectivePreview(text, 400)
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	tokCost := estimateTokens(text)
+	if summaryTok > 0 {
+		tokCost += summaryTok
+	}
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
 		Operation:  "ingest",
@@ -386,9 +440,9 @@ func (s *Service) ingestReflective(
 	var reactionID int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO reflective_reactions (
-			instance_id, scope_user_id, reaction_state, epistemic_status, intensity, valence, content_preview, confidence, topic_tags, observed_cues, features
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb) RETURNING id`,
-		instanceID, uid, state, epistemic, intensity, valence, preview, confidence, tags, string(cuesBytes), string(featuresBytes),
+			instance_id, scope_user_id, reaction_state, epistemic_status, intensity, valence, content_preview, confidence, topic_tags, observed_cues, features, reaction_summary
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12) RETURNING id`,
+		instanceID, uid, state, epistemic, intensity, valence, preview, confidence, tags, string(cuesBytes), string(featuresBytes), summary,
 	).Scan(&reactionID)
 	if err != nil {
 		return nil, err
@@ -404,6 +458,10 @@ func (s *Service) ingestReflective(
 		"topic_tags":       tags,
 		"observed_cues":    inferred.ObservedCues,
 		"features":         inferred.Features,
+		"reaction_summary": summary,
+	}
+	if summaryErr != nil {
+		payload["summary_error"] = summaryErr.Error()
 	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -534,7 +592,7 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 	if userScope != nil && strings.TrimSpace(*userScope) != "" {
 		u := strings.TrimSpace(*userScope)
 		rows, err = s.pool.Query(ctx, `
-			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, confidence, valence, COALESCE(topic_tags,'{}'::text[]), COALESCE(observed_cues,'[]'::jsonb), COALESCE(features,'{}'::jsonb), created_at
+			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, confidence, valence, COALESCE(topic_tags,'{}'::text[]), COALESCE(observed_cues,'[]'::jsonb), COALESCE(features,'{}'::jsonb), content_preview, reaction_summary, created_at
 			FROM reflective_reactions
 			WHERE instance_id = $1 AND scope_user_id = $2
 			ORDER BY created_at DESC
@@ -542,7 +600,7 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 			instanceID, u, limit)
 	} else {
 		rows, err = s.pool.Query(ctx, `
-			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, confidence, valence, COALESCE(topic_tags,'{}'::text[]), COALESCE(observed_cues,'[]'::jsonb), COALESCE(features,'{}'::jsonb), created_at
+			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, confidence, valence, COALESCE(topic_tags,'{}'::text[]), COALESCE(observed_cues,'[]'::jsonb), COALESCE(features,'{}'::jsonb), content_preview, reaction_summary, created_at
 			FROM reflective_reactions
 			WHERE instance_id = $1
 			ORDER BY created_at DESC
@@ -559,7 +617,7 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 		var r ReflectiveReaction
 		var cuesBytes []byte
 		var featuresBytes []byte
-		if err := rows.Scan(&rid, &r.ReactionState, &r.EpistemicStatus, &r.ScopeUserID, &r.Intensity, &r.Confidence, &r.Valence, &r.TopicTags, &cuesBytes, &featuresBytes, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&rid, &r.ReactionState, &r.EpistemicStatus, &r.ScopeUserID, &r.Intensity, &r.Confidence, &r.Valence, &r.TopicTags, &cuesBytes, &featuresBytes, &r.ContentPreview, &r.ReactionSummary, &r.CreatedAt); err != nil {
 			return nil, err
 		}
 		if len(cuesBytes) > 0 {

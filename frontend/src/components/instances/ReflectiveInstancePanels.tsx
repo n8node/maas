@@ -394,8 +394,18 @@ export function ReflectiveInstancePanels({
                         </div>
                         <div className="text-right text-[12px] text-muted">{formatReactionAge(row.created_at)}</div>
                         </div>
-                        {(row.topic_tags?.length || row.observed_cues?.length) ? (
-                          <div className="mt-2 space-y-1">
+                        {(row.reaction_summary || row.content_preview || row.topic_tags?.length || row.observed_cues?.length) ? (
+                          <div className="mt-2 space-y-1.5">
+                            {row.reaction_summary ? (
+                              <div className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[11px] text-ink">
+                                {row.reaction_summary}
+                              </div>
+                            ) : null}
+                            {row.content_preview ? (
+                              <div className="text-[11px] text-subtle">
+                                Context snippet: &quot;{row.content_preview}&quot;
+                              </div>
+                            ) : null}
                             {row.topic_tags?.length ? (
                               <div className="flex flex-wrap gap-1.5">
                                 {row.topic_tags.slice(0, 4).map((t) => (
@@ -407,7 +417,7 @@ export function ReflectiveInstancePanels({
                             ) : null}
                             {row.observed_cues?.length ? (
                               <div className="text-[11px] text-subtle">
-                                Why detected: {row.observed_cues.slice(0, 2).join(", ")}
+                                Why detected: {row.observed_cues.slice(0, 3).join(", ")}
                               </div>
                             ) : null}
                           </div>
