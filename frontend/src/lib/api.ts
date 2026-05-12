@@ -1520,7 +1520,11 @@ export type ReflectiveReactionDTO = {
   epistemic: string;
   user_id: string;
   intensity: number;
+  confidence?: number;
   valence?: string;
+  topic_tags?: string[];
+  observed_cues?: string[];
+  features?: Record<string, number>;
   created_at: string;
 };
 
@@ -1557,7 +1561,18 @@ export async function listReflectiveReactions(
         epistemic: ep,
         user_id: typeof r.user_id === "string" ? r.user_id : "",
         intensity,
+        confidence: typeof r.confidence === "number" && !Number.isNaN(r.confidence) ? r.confidence : undefined,
         valence: typeof r.valence === "string" ? r.valence : undefined,
+        topic_tags: Array.isArray(r.topic_tags)
+          ? r.topic_tags.filter((x): x is string => typeof x === "string")
+          : undefined,
+        observed_cues: Array.isArray(r.observed_cues)
+          ? r.observed_cues.filter((x): x is string => typeof x === "string")
+          : undefined,
+        features:
+          r.features && typeof r.features === "object" && !Array.isArray(r.features)
+            ? (r.features as Record<string, number>)
+            : undefined,
         created_at: typeof r.created_at === "string" ? r.created_at : new Date(0).toISOString(),
       };
     })
@@ -1574,6 +1589,9 @@ export type ReflectivePatternDTO = {
   title: string;
   summary: string;
   confidence: number;
+  evidence?: string[];
+  top_tags?: string[];
+  recommended_action?: string;
 };
 
 export async function listReflectivePatterns(
@@ -1608,6 +1626,9 @@ export async function listReflectivePatterns(
         title: typeof r.title === "string" ? r.title : "",
         summary: typeof r.summary === "string" ? r.summary : "",
         confidence: typeof r.confidence === "number" && !Number.isNaN(r.confidence) ? r.confidence : 0,
+        evidence: Array.isArray(r.evidence) ? r.evidence.filter((x): x is string => typeof x === "string") : undefined,
+        top_tags: Array.isArray(r.top_tags) ? r.top_tags.filter((x): x is string => typeof x === "string") : undefined,
+        recommended_action: typeof r.recommended_action === "string" ? r.recommended_action : undefined,
       };
     })
     .filter((x): x is ReflectivePatternDTO => x != null && x.id.length > 0);
@@ -1622,6 +1643,10 @@ export type ReflectiveTensionDTO = {
   positive_count: number;
   status: string;
   last_seen: string;
+  confidence?: number;
+  evidence?: string[];
+  top_tags?: string[];
+  recommended_action?: string;
 };
 
 export async function listReflectiveTensions(
@@ -1655,6 +1680,10 @@ export async function listReflectiveTensions(
         positive_count: typeof r.positive_count === "number" && !Number.isNaN(r.positive_count) ? r.positive_count : 0,
         status: typeof r.status === "string" ? r.status : "",
         last_seen: typeof r.last_seen === "string" ? r.last_seen : new Date(0).toISOString(),
+        confidence: typeof r.confidence === "number" && !Number.isNaN(r.confidence) ? r.confidence : undefined,
+        evidence: Array.isArray(r.evidence) ? r.evidence.filter((x): x is string => typeof x === "string") : undefined,
+        top_tags: Array.isArray(r.top_tags) ? r.top_tags.filter((x): x is string => typeof x === "string") : undefined,
+        recommended_action: typeof r.recommended_action === "string" ? r.recommended_action : undefined,
       };
     })
     .filter((x): x is ReflectiveTensionDTO => x != null && x.id.length > 0);

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -31,7 +32,11 @@ type ReflectiveReaction struct {
 	EpistemicStatus string    `json:"epistemic"`
 	ScopeUserID     string    `json:"user_id"`
 	Intensity       float64   `json:"intensity"`
+	Confidence      float64   `json:"confidence"`
 	Valence         string    `json:"valence,omitempty"`
+	TopicTags       []string  `json:"topic_tags,omitempty"`
+	ObservedCues    []string  `json:"observed_cues,omitempty"`
+	Features        any       `json:"features,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -53,27 +58,34 @@ type ReflectiveStats struct {
 
 // ReflectivePattern is a cross-episode aggregate: same reaction_state for one user_id at least 3 times.
 type ReflectivePattern struct {
-	ID              string    `json:"id"`
-	UserID          string    `json:"user_id"`
-	ReactionState   string    `json:"reaction_state"`
-	EpisodeCount    int       `json:"episode_count"`
-	FirstSeen       time.Time `json:"first_seen"`
-	LastSeen        time.Time `json:"last_seen"`
-	Title           string    `json:"title"`
-	Summary         string    `json:"summary"`
-	Confidence      float64   `json:"confidence"`
+	ID                string    `json:"id"`
+	UserID            string    `json:"user_id"`
+	ReactionState     string    `json:"reaction_state"`
+	EpisodeCount      int       `json:"episode_count"`
+	FirstSeen         time.Time `json:"first_seen"`
+	LastSeen          time.Time `json:"last_seen"`
+	Title             string    `json:"title"`
+	Summary           string    `json:"summary"`
+	Confidence        float64   `json:"confidence"`
+	Evidence          []string  `json:"evidence,omitempty"`
+	TopTags           []string  `json:"top_tags,omitempty"`
+	RecommendedAction string    `json:"recommended_action,omitempty"`
 }
 
 // ReflectiveTension flags a scope where both stressful and uplifting states appear often (heuristic).
 type ReflectiveTension struct {
-	ID              string    `json:"id"`
-	UserID          string    `json:"user_id"`
-	Title           string    `json:"title"`
-	Summary         string    `json:"summary"`
-	NegativeCount   int       `json:"negative_count"`
-	PositiveCount   int       `json:"positive_count"`
-	Status          string    `json:"status"`
-	LastSeen        time.Time `json:"last_seen"`
+	ID                string    `json:"id"`
+	UserID            string    `json:"user_id"`
+	Title             string    `json:"title"`
+	Summary           string    `json:"summary"`
+	NegativeCount     int       `json:"negative_count"`
+	PositiveCount     int       `json:"positive_count"`
+	Status            string    `json:"status"`
+	LastSeen          time.Time `json:"last_seen"`
+	Confidence        float64   `json:"confidence"`
+	Evidence          []string  `json:"evidence,omitempty"`
+	TopTags           []string  `json:"top_tags,omitempty"`
+	RecommendedAction string    `json:"recommended_action,omitempty"`
 }
 
 // ReflectiveActionLogEntry mirrors wiki-style audit rows for ingest and future tools.
@@ -111,6 +123,203 @@ func reflectiveConsentRequired(inst *models.MemoryInstance) bool {
 	return ok && v
 }
 
+type reflectiveSignals struct {
+	State        string
+	Epistemic    string
+	Intensity    float64
+	Valence      string
+	Confidence   float64
+	TopicTags    []string
+	ObservedCues []string
+	Features     map[string]float64
+}
+
+func inferReflectiveSignals(text string) reflectiveSignals {
+	lower := strings.ToLower(strings.TrimSpace(text))
+	score := map[string]float64{
+		"neutral": 0.2,
+	}
+	inc := func(state string, v float64, cue string, cues *[]string) {
+		score[state] += v
+		if cue != "" {
+			*cues = append(*cues, cue)
+		}
+	}
+
+	cues := make([]string, 0, 8)
+	topics := make(map[string]int)
+	addTopic := func(t string) { topics[t]++ }
+
+	if strings.Contains(lower, "дедлайн") || strings.Contains(lower, "deadline") || strings.Contains(lower, "срок") {
+		inc("anxiety", 0.7, "deadline pressure", &cues)
+		addTopic("deadlines")
+	}
+	if strings.Contains(lower, "бюджет") || strings.Contains(lower, "budget") || strings.Contains(lower, "cost") {
+		inc("anxiety", 0.35, "budget pressure", &cues)
+		addTopic("budget")
+	}
+	if strings.Contains(lower, "ошиб") || strings.Contains(lower, "bug") || strings.Contains(lower, "сломал") {
+		inc("frustration", 0.65, "error/failure event", &cues)
+		addTopic("incidents")
+	}
+	if strings.Contains(lower, "не понимаю") || strings.Contains(lower, "confus") || strings.Contains(lower, "неясно") {
+		inc("confusion", 0.8, "understanding gap", &cues)
+		addTopic("learning")
+	}
+	if strings.Contains(lower, "устал") || strings.Contains(lower, "выгор") || strings.Contains(lower, "tired") {
+		inc("exhaustion", 0.8, "fatigue marker", &cues)
+		addTopic("energy")
+	}
+	if strings.Contains(lower, "перегруз") || strings.Contains(lower, "overwhelm") {
+		inc("overwhelmed", 0.85, "overload marker", &cues)
+		addTopic("load")
+	}
+	if strings.Contains(lower, "понял") || strings.Contains(lower, "ясно") || strings.Contains(lower, "clarity") {
+		inc("clarity", 0.65, "clarity statement", &cues)
+		addTopic("understanding")
+	}
+	if strings.Contains(lower, "идея") || strings.Contains(lower, "inspir") || strings.Contains(lower, "вдохнов") {
+		inc("inspiration", 0.75, "creative spark", &cues)
+		addTopic("ideas")
+	}
+	if strings.Contains(lower, "рад") || strings.Contains(lower, "happy") || strings.Contains(lower, "классно") {
+		inc("joy", 0.7, "positive affect", &cues)
+		addTopic("wellbeing")
+	}
+	if strings.Contains(lower, "смогу") || strings.Contains(lower, "сделаю") || strings.Contains(lower, "determ") {
+		inc("determination", 0.7, "commitment language", &cues)
+		addTopic("execution")
+	}
+	if strings.Contains(lower, "инсайт") || strings.Contains(lower, "осознал") {
+		inc("insight", 0.8, "insight marker", &cues)
+		addTopic("insights")
+	}
+
+	explicit := strings.Contains(lower, "я чувствую") || strings.Contains(lower, "i feel") || strings.Contains(lower, "мне тревожно") || strings.Contains(lower, "i am anxious")
+	epistemic := "inferred"
+	if explicit {
+		epistemic = "explicit"
+	}
+
+	intensity := 0.42
+	if strings.Contains(text, "!") {
+		intensity += 0.15
+	}
+	if strings.Contains(lower, "очень") || strings.Contains(lower, "really") || strings.Contains(lower, "extremely") {
+		intensity += 0.15
+	}
+	if strings.Contains(lower, "немного") || strings.Contains(lower, "slightly") {
+		intensity -= 0.08
+	}
+	intensity = clamp01(intensity)
+
+	type pair struct {
+		state string
+		score float64
+	}
+	best := pair{state: "neutral", score: 0}
+	for st, sc := range score {
+		if sc > best.score {
+			best = pair{state: st, score: sc}
+		}
+	}
+
+	valence := "neutral"
+	switch best.state {
+	case "clarity", "inspiration", "joy", "determination", "insight":
+		valence = "positive"
+	case "frustration", "anxiety", "exhaustion", "confusion", "overwhelmed":
+		valence = "negative"
+	}
+
+	conf := 0.35 + best.score*0.25
+	if explicit {
+		conf += 0.2
+	}
+	conf = clamp01(conf)
+
+	tagPairs := make([]pair, 0, len(topics))
+	for t, c := range topics {
+		tagPairs = append(tagPairs, pair{state: t, score: float64(c)})
+	}
+	sort.Slice(tagPairs, func(i, j int) bool { return tagPairs[i].score > tagPairs[j].score })
+	tags := make([]string, 0, 4)
+	for i := 0; i < len(tagPairs) && i < 4; i++ {
+		tags = append(tags, tagPairs[i].state)
+	}
+
+	features := map[string]float64{
+		"affect":    intensity,
+		"certainty": map[bool]float64{true: 0.8, false: 0.45}[explicit],
+		"arousal":   clamp01(intensity + map[string]float64{"overwhelmed": 0.15, "anxiety": 0.1, "frustration": 0.08}[best.state]),
+		"control":   map[string]float64{"determination": 0.8, "clarity": 0.75, "insight": 0.7, "overwhelmed": 0.2, "anxiety": 0.3, "confusion": 0.25}[best.state],
+		"time_horizon": map[string]float64{
+			"anxiety": 0.8, "determination": 0.7, "clarity": 0.6, "neutral": 0.5,
+		}[best.state],
+	}
+
+	return reflectiveSignals{
+		State:        best.state,
+		Epistemic:    epistemic,
+		Intensity:    intensity,
+		Valence:      valence,
+		Confidence:   conf,
+		TopicTags:    tags,
+		ObservedCues: uniqueStrings(cues, 6),
+		Features:     features,
+	}
+}
+
+func uniqueStrings(items []string, max int) []string {
+	if max < 1 {
+		max = len(items)
+	}
+	seen := make(map[string]struct{}, len(items))
+	out := make([]string, 0, max)
+	for _, it := range items {
+		it = strings.TrimSpace(it)
+		if it == "" {
+			continue
+		}
+		if _, ok := seen[it]; ok {
+			continue
+		}
+		seen[it] = struct{}{}
+		out = append(out, it)
+		if len(out) >= max {
+			break
+		}
+	}
+	return out
+}
+
+func topTagsFromRows(rows [][]string, max int) []string {
+	m := map[string]int{}
+	for _, rr := range rows {
+		for _, t := range rr {
+			t = strings.TrimSpace(t)
+			if t == "" {
+				continue
+			}
+			m[t]++
+		}
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	pairs := make([]kv, 0, len(m))
+	for k, v := range m {
+		pairs = append(pairs, kv{k: k, v: v})
+	}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].v > pairs[j].v })
+	out := make([]string, 0, max)
+	for i := 0; i < len(pairs) && i < max; i++ {
+		out = append(out, pairs[i].k)
+	}
+	return out
+}
+
 func (s *Service) ingestReflective(
 	ctx context.Context,
 	userID, instanceID uuid.UUID,
@@ -126,25 +335,33 @@ func (s *Service) ingestReflective(
 			return nil, fmt.Errorf("consent required: set consent to true for this reflective instance")
 		}
 	}
+	inferred := inferReflectiveSignals(text)
 	state := strings.ToLower(strings.TrimSpace(ptrStr(in.ReactionState)))
 	if state == "" {
-		state = "neutral"
+		state = inferred.State
 	}
 	if _, ok := reflectiveAllowedStates[state]; !ok {
 		return nil, fmt.Errorf("invalid reaction_state")
 	}
 	epistemic := strings.ToLower(strings.TrimSpace(ptrStr(in.Epistemic)))
 	if epistemic != "explicit" && epistemic != "inferred" {
-		epistemic = "inferred"
+		epistemic = inferred.Epistemic
 	}
-	intensity := 0.5
+	intensity := inferred.Intensity
 	if in.Intensity != nil {
 		intensity = clamp01(*in.Intensity)
 	}
 	valence := strings.ToLower(strings.TrimSpace(ptrStr(in.Valence)))
 	if valence != "positive" && valence != "negative" && valence != "neutral" {
-		valence = "neutral"
+		valence = inferred.Valence
 	}
+	confidence := inferred.Confidence
+	if in.ReactionState != nil || in.Intensity != nil || in.Valence != nil || in.Epistemic != nil {
+		confidence = clamp01(confidence + 0.12)
+	}
+	featuresBytes, _ := json.Marshal(inferred.Features)
+	cuesBytes, _ := json.Marshal(inferred.ObservedCues)
+	tags := inferred.TopicTags
 	uid := ""
 	if in.UserScope != nil {
 		uid = strings.TrimSpace(*in.UserScope)
@@ -169,20 +386,24 @@ func (s *Service) ingestReflective(
 	var reactionID int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO reflective_reactions (
-			instance_id, scope_user_id, reaction_state, epistemic_status, intensity, valence, content_preview
-		) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-		instanceID, uid, state, epistemic, intensity, valence, preview,
+			instance_id, scope_user_id, reaction_state, epistemic_status, intensity, valence, content_preview, confidence, topic_tags, observed_cues, features
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb) RETURNING id`,
+		instanceID, uid, state, epistemic, intensity, valence, preview, confidence, tags, string(cuesBytes), string(featuresBytes),
 	).Scan(&reactionID)
 	if err != nil {
 		return nil, err
 	}
 	payload := map[string]any{
-		"reaction_id":     reactionID,
-		"reaction_state":  state,
+		"reaction_id":      reactionID,
+		"reaction_state":   state,
 		"epistemic_status": epistemic,
-		"scope_user_id":   uid,
-		"intensity":       intensity,
-		"valence":         valence,
+		"scope_user_id":    uid,
+		"intensity":        intensity,
+		"valence":          valence,
+		"confidence":       confidence,
+		"topic_tags":       tags,
+		"observed_cues":    inferred.ObservedCues,
+		"features":         inferred.Features,
 	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -229,9 +450,9 @@ func (s *Service) ReflectiveStats(ctx context.Context, userID, instanceID uuid.U
 		SELECT
 			COUNT(*)::int,
 			COUNT(DISTINCT NULLIF(TRIM(scope_user_id), ''))::int,
-			COALESCE(AVG(intensity)::float8, 0),
+			COALESCE(AVG(confidence)::float8, 0),
 			COUNT(*) FILTER (WHERE epistemic_status = 'inferred')::int,
-			COUNT(*) FILTER (WHERE intensity < 0.25)::int
+			COUNT(*) FILTER (WHERE confidence < 0.35)::int
 		FROM reflective_reactions
 		WHERE instance_id = $1`,
 		instanceID,
@@ -290,7 +511,7 @@ func (s *Service) ReflectiveStats(ctx context.Context, userID, instanceID uuid.U
 		PctInferred:      pct,
 		AvgConfidenceSub: fmt.Sprintf("%d%% inferred", pct),
 		RepairQueue:      repair,
-		RepairQueueSub:   "intensity < 0.25",
+		RepairQueueSub:   "confidence < 0.35",
 	}, nil
 }
 
@@ -313,7 +534,7 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 	if userScope != nil && strings.TrimSpace(*userScope) != "" {
 		u := strings.TrimSpace(*userScope)
 		rows, err = s.pool.Query(ctx, `
-			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, valence, created_at
+			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, confidence, valence, COALESCE(topic_tags,'{}'::text[]), COALESCE(observed_cues,'[]'::jsonb), COALESCE(features,'{}'::jsonb), created_at
 			FROM reflective_reactions
 			WHERE instance_id = $1 AND scope_user_id = $2
 			ORDER BY created_at DESC
@@ -321,7 +542,7 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 			instanceID, u, limit)
 	} else {
 		rows, err = s.pool.Query(ctx, `
-			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, valence, created_at
+			SELECT id, reaction_state, epistemic_status, scope_user_id, intensity, confidence, valence, COALESCE(topic_tags,'{}'::text[]), COALESCE(observed_cues,'[]'::jsonb), COALESCE(features,'{}'::jsonb), created_at
 			FROM reflective_reactions
 			WHERE instance_id = $1
 			ORDER BY created_at DESC
@@ -336,8 +557,18 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 	for rows.Next() {
 		var rid int64
 		var r ReflectiveReaction
-		if err := rows.Scan(&rid, &r.ReactionState, &r.EpistemicStatus, &r.ScopeUserID, &r.Intensity, &r.Valence, &r.CreatedAt); err != nil {
+		var cuesBytes []byte
+		var featuresBytes []byte
+		if err := rows.Scan(&rid, &r.ReactionState, &r.EpistemicStatus, &r.ScopeUserID, &r.Intensity, &r.Confidence, &r.Valence, &r.TopicTags, &cuesBytes, &featuresBytes, &r.CreatedAt); err != nil {
 			return nil, err
+		}
+		if len(cuesBytes) > 0 {
+			_ = json.Unmarshal(cuesBytes, &r.ObservedCues)
+		}
+		if len(featuresBytes) > 0 {
+			var f map[string]float64
+			_ = json.Unmarshal(featuresBytes, &f)
+			r.Features = f
 		}
 		r.ID = strconv.FormatInt(rid, 10)
 		out = append(out, r)
@@ -376,7 +607,10 @@ func (s *Service) ListReflectivePatterns(ctx context.Context, userID, instanceID
 			reaction_state,
 			COUNT(*)::int,
 			MIN(created_at),
-			MAX(created_at)
+			MAX(created_at),
+			COALESCE(AVG(confidence)::float8, 0),
+			COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]),
+			COALESCE(array_agg(topic_tags ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[][])
 		FROM reflective_reactions
 		WHERE instance_id = $1
 		GROUP BY 1, reaction_state
@@ -394,27 +628,41 @@ func (s *Service) ListReflectivePatterns(ctx context.Context, userID, instanceID
 		var userKey, st string
 		var n int
 		var first, last time.Time
-		if err := rows.Scan(&userKey, &st, &n, &first, &last); err != nil {
+		var avgConf float64
+		var previews []string
+		var topicRows [][]string
+		if err := rows.Scan(&userKey, &st, &n, &first, &last, &avgConf, &previews, &topicRows); err != nil {
 			return nil, err
 		}
 		displayUser := userKey
 		if displayUser == "" {
 			displayUser = "(no user_id)"
 		}
-		conf := float64(n) / 10
+		conf := clamp01(avgConf*0.7 + (float64(n)/10)*0.3)
 		if conf > 1 {
 			conf = 1
 		}
+		evidence := make([]string, 0, 2)
+		for i := 0; i < len(previews) && i < 2; i++ {
+			p := strings.TrimSpace(previews[i])
+			if p != "" {
+				evidence = append(evidence, reflectivePreview(p, 160))
+			}
+		}
+		topTags := topTagsFromRows(topicRows, 3)
 		out = append(out, ReflectivePattern{
-			ID:            reflectivePatternStableID(instanceID, userKey, st),
-			UserID:        userKey,
-			ReactionState: st,
-			EpisodeCount:  n,
-			FirstSeen:     first,
-			LastSeen:      last,
-			Title:         fmt.Sprintf("Repeated %s", st),
-			Summary:       fmt.Sprintf("%d episodes for %s (first %s → last %s)", n, displayUser, first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339)),
-			Confidence:    conf,
+			ID:                reflectivePatternStableID(instanceID, userKey, st),
+			UserID:            userKey,
+			ReactionState:     st,
+			EpisodeCount:      n,
+			FirstSeen:         first,
+			LastSeen:          last,
+			Title:             fmt.Sprintf("Repeated %s", st),
+			Summary:           fmt.Sprintf("%d episodes for %s (first %s → last %s).", n, displayUser, first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339)),
+			Confidence:        conf,
+			Evidence:          evidence,
+			TopTags:           topTags,
+			RecommendedAction: "Use this pattern to personalize tone and next-step planning; keep collecting confirming episodes.",
 		})
 	}
 	return out, rows.Err()
@@ -440,7 +688,10 @@ func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID
 			COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
 			COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed'))::int,
 			COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination'))::int,
-			MAX(created_at)
+			MAX(created_at),
+			COALESCE(AVG(confidence)::float8, 0),
+			COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]),
+			COALESCE(array_agg(topic_tags ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[][])
 		FROM reflective_reactions
 		WHERE instance_id = $1
 		GROUP BY 1
@@ -462,7 +713,10 @@ func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID
 		var userKey string
 		var negN, posN int
 		var last time.Time
-		if err := rows.Scan(&userKey, &negN, &posN, &last); err != nil {
+		var avgConf float64
+		var previews []string
+		var topicRows [][]string
+		if err := rows.Scan(&userKey, &negN, &posN, &last, &avgConf, &previews, &topicRows); err != nil {
 			return nil, err
 		}
 		displayUser := userKey
@@ -473,15 +727,28 @@ func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID
 		if time.Since(last) < 7*24*time.Hour {
 			status = "monitoring"
 		}
+		evidence := make([]string, 0, 2)
+		for i := 0; i < len(previews) && i < 2; i++ {
+			p := strings.TrimSpace(previews[i])
+			if p != "" {
+				evidence = append(evidence, reflectivePreview(p, 160))
+			}
+		}
+		topTags := topTagsFromRows(topicRows, 3)
+		conf := clamp01(avgConf*0.75 + 0.25*clamp01(float64(negN+posN)/10))
 		out = append(out, ReflectiveTension{
-			ID:            reflectiveTensionStableID(instanceID, userKey),
-			UserID:        userKey,
-			Title:         "Mixed emotional signals",
-			Summary:       fmt.Sprintf("For %s: %d stressful-type vs %d uplifting-type rows (latest %s).", displayUser, negN, posN, last.UTC().Format(time.RFC3339)),
-			NegativeCount: negN,
-			PositiveCount: posN,
-			Status:        status,
-			LastSeen:      last,
+			ID:                reflectiveTensionStableID(instanceID, userKey),
+			UserID:            userKey,
+			Title:             "Mixed emotional signals",
+			Summary:           fmt.Sprintf("For %s: %d stressful-type vs %d uplifting-type rows (latest %s).", displayUser, negN, posN, last.UTC().Format(time.RFC3339)),
+			NegativeCount:     negN,
+			PositiveCount:     posN,
+			Status:            status,
+			LastSeen:          last,
+			Confidence:        conf,
+			Evidence:          evidence,
+			TopTags:           topTags,
+			RecommendedAction: "Add a clarifying prompt to separate context triggers before giving advice.",
 		})
 	}
 	return out, rows.Err()
@@ -596,7 +863,7 @@ func (s *Service) queryReflective(
 		limitFetch = 12
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, reaction_state, content_preview, intensity::float8, created_at
+		SELECT id, reaction_state, content_preview, intensity::float8, confidence::float8, COALESCE(topic_tags,'{}'::text[]), created_at
 		FROM reflective_reactions
 		WHERE instance_id = $1
 		  AND ($2::text IS NULL OR TRIM(scope_user_id) = '' OR scope_user_id = $2)
@@ -633,9 +900,10 @@ func (s *Service) queryReflective(
 	for rows.Next() {
 		var id int64
 		var state, preview string
-		var intensity float64
+		var intensity, confidence float64
+		var tags []string
 		var createdAt time.Time
-		if err := rows.Scan(&id, &state, &preview, &intensity, &createdAt); err != nil {
+		if err := rows.Scan(&id, &state, &preview, &intensity, &confidence, &tags, &createdAt); err != nil {
 			return nil, err
 		}
 		ageDays := now.Sub(createdAt).Hours() / 24
@@ -643,7 +911,10 @@ func (s *Service) queryReflective(
 			ageDays = 0
 		}
 		decay := math.Exp(-0.03 * ageDays)
-		score := clamp01(intensity*0.55 + 0.45*decay)
+		score := clamp01(intensity*0.4 + confidence*0.35 + 0.25*decay)
+		if len(tags) > 0 && strings.Contains(strings.ToLower(strings.Join(tags, " ")), strings.ToLower(q)) {
+			score = clamp01(score + 0.08)
+		}
 		items = append(items, rowItem{id, state, preview, intensity, createdAt, score})
 	}
 	if err := rows.Err(); err != nil {

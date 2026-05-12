@@ -357,7 +357,7 @@ export function ReflectiveInstancePanels({
                     <div>Reaction state</div>
                     <div>Episodes</div>
                     <div>Type</div>
-                    <div>Intensity</div>
+                    <div>Intensity / confidence</div>
                     <div className="text-right">Age</div>
                   </div>
                   {filteredReactions.length === 0 ? (
@@ -370,10 +370,8 @@ export function ReflectiveInstancePanels({
                     </div>
                   ) : (
                     filteredReactions.map((row) => (
-                      <div
-                        key={row.id}
-                        className="grid w-full grid-cols-[minmax(0,2fr)_88px_100px_minmax(140px,1fr)_72px] items-center gap-3 border-b border-border px-4 py-3 text-[13px] last:border-0"
-                      >
+                      <div key={row.id} className="border-b border-border px-4 py-3 text-[13px] last:border-0">
+                        <div className="grid w-full grid-cols-[minmax(0,2fr)_88px_100px_minmax(140px,1fr)_72px] items-center gap-3">
                         <div className="flex min-w-0 items-center gap-2 font-medium text-ink">
                           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: COL }} aria-hidden />
                           <span className="truncate lowercase">{row.reaction_state}</span>
@@ -389,9 +387,31 @@ export function ReflectiveInstancePanels({
                               style={{ width: `${Math.round(row.intensity * 100)}%`, backgroundColor: COL }}
                             />
                           </span>
-                          <span className="w-10 shrink-0 tabular-nums text-[12px] text-muted">{row.intensity.toFixed(2)}</span>
+                          <span className="w-[42px] shrink-0 tabular-nums text-[12px] text-muted">{row.intensity.toFixed(2)}</span>
+                          <span className="rounded bg-bg2 px-1.5 py-0.5 text-[10px] text-subtle">
+                            conf {(row.confidence ?? row.intensity).toFixed(2)}
+                          </span>
                         </div>
                         <div className="text-right text-[12px] text-muted">{formatReactionAge(row.created_at)}</div>
+                        </div>
+                        {(row.topic_tags?.length || row.observed_cues?.length) ? (
+                          <div className="mt-2 space-y-1">
+                            {row.topic_tags?.length ? (
+                              <div className="flex flex-wrap gap-1.5">
+                                {row.topic_tags.slice(0, 4).map((t) => (
+                                  <span key={t} className="rounded bg-[#fbeaf0] px-1.5 py-0.5 text-[10px]" style={{ color: COL }}>
+                                    {t}
+                                  </span>
+                                ))}
+                              </div>
+                            ) : null}
+                            {row.observed_cues?.length ? (
+                              <div className="text-[11px] text-subtle">
+                                Why detected: {row.observed_cues.slice(0, 2).join(", ")}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : null}
                       </div>
                     ))
                   )}
@@ -439,6 +459,23 @@ export function ReflectiveInstancePanels({
                       </span>
                     </div>
                     <p className="mt-2 text-[12px] leading-snug text-muted">{row.summary}</p>
+                    {row.top_tags?.length ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {row.top_tags.map((t) => (
+                          <span key={t} className="rounded bg-[#fbeaf0] px-1.5 py-0.5 text-[10px]" style={{ color: COL }}>
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {row.evidence?.length ? (
+                      <div className="mt-2 rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[11px] text-subtle">
+                        Evidence: {row.evidence[0]}
+                      </div>
+                    ) : null}
+                    {row.recommended_action ? (
+                      <p className="mt-2 text-[11px] text-muted">Recommendation: {row.recommended_action}</p>
+                    ) : null}
                   </div>
                 ))}
               </div>
@@ -486,6 +523,26 @@ export function ReflectiveInstancePanels({
                       </span>
                     </div>
                     <p className="mt-2 text-[12px] leading-snug text-muted">{row.summary}</p>
+                    {typeof row.confidence === "number" ? (
+                      <div className="mt-2 text-[11px] text-subtle">Confidence: {row.confidence.toFixed(2)}</div>
+                    ) : null}
+                    {row.top_tags?.length ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {row.top_tags.map((t) => (
+                          <span key={t} className="rounded bg-[#fbeaf0] px-1.5 py-0.5 text-[10px]" style={{ color: COL }}>
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    {row.evidence?.length ? (
+                      <div className="mt-2 rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[11px] text-subtle">
+                        Evidence: {row.evidence[0]}
+                      </div>
+                    ) : null}
+                    {row.recommended_action ? (
+                      <p className="mt-2 text-[11px] text-muted">Recommendation: {row.recommended_action}</p>
+                    ) : null}
                     <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-subtle">
                       <span>
                         Stressful-type rows:{" "}

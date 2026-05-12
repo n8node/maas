@@ -813,6 +813,30 @@ export function ReflectiveMemoryWizardStep({
         </section>
 
         <section className="mt-6">
+          <h2 className={FS_T}>What the algorithm actually reads</h2>
+          <div className="rounded-xl border border-border bg-bg px-4 py-3.5">
+            <p className="text-[12px] leading-relaxed text-muted">
+              Reflective v2 first extracts structured signals from each episode, then infers reaction + confidence:
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] text-subtle">
+              <div className="rounded-lg bg-bg2 px-2.5 py-2">
+                affect / arousal / certainty
+                <br />
+                control / time_horizon / intent
+              </div>
+              <div className="rounded-lg bg-bg2 px-2.5 py-2">
+                observed cues (deadline pressure, failure, confusion)
+                <br />
+                topic tags (budget, learning, incidents, ideas)
+              </div>
+            </div>
+            <p className="mt-2 text-[11px] text-subtle">
+              In chat passport users see <strong className="text-ink">why</strong> a reflective row was detected (cues/tags) instead of a black-box label.
+            </p>
+          </div>
+        </section>
+
+        <section className="mt-6">
           <h2 className={FS_T}>Language models &amp; embeddings</h2>
           <div className="rounded-xl border border-border bg-bg px-4 py-3.5 text-[12px] leading-relaxed text-muted">
             <p>
