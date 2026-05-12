@@ -53,6 +53,13 @@ type ChatTurnResult struct {
 	TokensLLM          int64           `json:"tokens_llm"`
 }
 
+type ManualEpisodeSaveResult struct {
+	AssistantMessageID int64  `json:"assistant_message_id"`
+	UserMessageID      int64  `json:"user_message_id"`
+	InstanceID         string `json:"instance_id"`
+	Saved              bool   `json:"saved"`
+}
+
 func agentSystemPromptFromConfig(raw json.RawMessage) string {
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
@@ -264,6 +271,93 @@ func (s *Service) ClearAgentChatMessages(ctx context.Context, agentID, userID, c
 	}
 	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1`, chatID)
 	return nil
+}
+
+// SaveChatTurnToEpisode manually saves an existing completed turn (user+assistant) to episodic memory.
+func (s *Service) SaveChatTurnToEpisode(ctx context.Context, agentID, userID, chatID uuid.UUID, assistantMessageID int64, scopeOverride *string) (*ManualEpisodeSaveResult, error) {
+	chatScope, err := s.ownerChat(ctx, chatID, agentID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if assistantMessageID <= 0 {
+		return nil, fmt.Errorf("invalid assistant message id")
+	}
+
+	var assistantText string
+	err = s.pool.QueryRow(ctx, `
+		SELECT content
+		FROM agent_chat_messages
+		WHERE chat_id = $1 AND id = $2 AND role = 'assistant'`,
+		chatID, assistantMessageID,
+	).Scan(&assistantText)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("assistant message not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var userMsgID int64
+	var userText string
+	err = s.pool.QueryRow(ctx, `
+		SELECT id, content
+		FROM agent_chat_messages
+		WHERE chat_id = $1 AND role = 'user' AND id < $2
+		ORDER BY id DESC
+		LIMIT 1`,
+		chatID, assistantMessageID,
+	).Scan(&userMsgID, &userText)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("no user message paired with assistant message")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	effectiveScope := chatScope
+	if scopeOverride != nil && strings.TrimSpace(*scopeOverride) != "" {
+		v := strings.TrimSpace(*scopeOverride)
+		effectiveScope = &v
+	}
+	var scopePtr *string
+	if effectiveScope != nil && strings.TrimSpace(*effectiveScope) != "" {
+		scopePtr = effectiveScope
+	}
+
+	sessionScope := chatID.String()
+	text := fmt.Sprintf("User: %s\nAssistant: %s", strings.TrimSpace(userText), strings.TrimSpace(assistantText))
+	_, iid, err := s.UnifiedIngest(ctx, agentID, userID, UnifiedIngestInput{
+		TargetMemoryType: "episodic",
+		Text:             text,
+		UserScope:        scopePtr,
+		SessionScope:     &sessionScope,
+		SourceLabel:      "agent_dashboard_chat_manual_save",
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC().Format(rfc3339Nano)
+	_, _ = s.pool.Exec(ctx, `
+		UPDATE agent_chat_messages
+		SET meta = jsonb_set(
+			jsonb_set(
+				jsonb_set(COALESCE(meta, '{}'::jsonb), '{manual_episode_saved}', 'true'::jsonb, true),
+				'{manual_episode_saved_user_message_id}', to_jsonb($3::bigint), true
+			),
+			'{manual_episode_saved_at}', to_jsonb($4::text), true
+		)
+		WHERE chat_id = $1 AND id = $2`,
+		chatID, assistantMessageID, userMsgID, now,
+	)
+	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1`, chatID)
+
+	return &ManualEpisodeSaveResult{
+		AssistantMessageID: assistantMessageID,
+		UserMessageID:      userMsgID,
+		InstanceID:         iid.String(),
+		Saved:              true,
+	}, nil
 }
 
 // ListAgentChatMessages returns up to limit messages in chronological order.

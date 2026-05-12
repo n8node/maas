@@ -825,6 +825,38 @@ export async function postAgentChatMessage(
   };
 }
 
+export async function saveAgentChatTurnEpisode(
+  token: string,
+  agentId: string,
+  chatId: string,
+  messageId: number,
+  body?: { user_id?: string },
+): Promise<{ saved: boolean; instance_id: string; assistant_message_id: number; user_message_id: number }> {
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(String(messageId))}/save-episode`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body ?? {}),
+    },
+  );
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not save episode for turn");
+  }
+  const d = data.data;
+  if (!d || typeof d !== "object") throw new Error("Invalid save-episode response");
+  return {
+    saved: d.saved === true,
+    instance_id: typeof d.instance_id === "string" ? d.instance_id : "",
+    assistant_message_id: Number(d.assistant_message_id ?? 0),
+    user_message_id: Number(d.user_message_id ?? 0),
+  };
+}
+
 export async function ingestViaAgent(
   token: string,
   agentId: string,

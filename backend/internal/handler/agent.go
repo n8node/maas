@@ -721,6 +721,55 @@ func (h *Agents) PostChatMessage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type saveChatTurnEpisodeBody struct {
+	UserScope *string `json:"user_id"`
+}
+
+func (h *Agents) SaveChatTurnEpisode(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	cid, err := uuid.Parse(chi.URLParam(r, "chatId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid chat id")
+		return
+	}
+	var msgID int64
+	if _, err := fmt.Sscanf(strings.TrimSpace(chi.URLParam(r, "messageId")), "%d", &msgID); err != nil || msgID <= 0 {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid message id")
+		return
+	}
+	var body saveChatTurnEpisodeBody
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+	}
+	res, err := h.svc.SaveChatTurnToEpisode(r.Context(), aid, p.UserID, cid, msgID, body.UserScope)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chat not found")
+		return
+	}
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": res})
+}
+
 type agentIngestBody struct {
 	TargetMemoryType string          `json:"target_memory_type"`
 	Text             string          `json:"text"`

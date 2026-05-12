@@ -157,6 +157,7 @@ func New(opts Options) http.Handler {
 			r.Post("/{id}/chats/{chatId}/clear", agentsH.ClearChatMessages)
 			r.Get("/{id}/chats/{chatId}/messages", agentsH.ListChatMessages)
 			r.Post("/{id}/chats/{chatId}/messages", agentsH.PostChatMessage)
+			r.Post("/{id}/chats/{chatId}/messages/{messageId}/save-episode", agentsH.SaveChatTurnEpisode)
 		})
 
 		r.With(authRoute).Route("/instances", func(r chi.Router) {

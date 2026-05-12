@@ -24,6 +24,7 @@ import {
   patchAgent,
   patchAgentLayer,
   postAgentChatMessage,
+  saveAgentChatTurnEpisode,
   removeAgentLayer,
   type AgentChatDTO,
   type AgentChatMessageDTO,
@@ -249,7 +250,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [chatMessages, setChatMessages] = useState<AgentChatMessageDTO[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [chatUserScope, setChatUserScope] = useState("");
-  const [chatStarredForEpisode, setChatStarredForEpisode] = useState(false);
 
   const [attachId, setAttachId] = useState("");
   const [attachRole, setAttachRole] = useState("knowledge_base");
@@ -432,6 +432,28 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     return null;
   }, [chatMessages]);
 
+  const lastCompletedTurn = useMemo(() => {
+    for (let i = chatMessages.length - 1; i >= 0; i--) {
+      const asst = chatMessages[i];
+      if (asst.role !== "assistant") continue;
+      let userMsg: AgentChatMessageDTO | null = null;
+      for (let j = i - 1; j >= 0; j--) {
+        if (chatMessages[j].role === "user") {
+          userMsg = chatMessages[j];
+          break;
+        }
+      }
+      if (!userMsg) continue;
+      const meta = asst.meta && typeof asst.meta === "object" ? (asst.meta as Record<string, unknown>) : null;
+      return {
+        assistantMessageId: asst.id,
+        userMessageId: userMsg.id,
+        saved: meta?.manual_episode_saved === true,
+      };
+    }
+    return null;
+  }, [chatMessages]);
+
   const chatLayerTraceRows = useMemo(() => {
     const layers = chatTurnTrace?.layers;
     if (!Array.isArray(layers)) return [];
@@ -528,14 +550,29 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
         content: chatInput.trim(),
         top_k: 5,
         user_id: chatUserScope.trim() || undefined,
-        user_starred: chatStarredForEpisode,
       });
       setChatInput("");
-      setChatStarredForEpisode(false);
       await loadChatMessages(chatId);
       await loadChats();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Send failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleManualSaveEpisodeTurn() {
+    if (!token || !agent || !chatId || !lastCompletedTurn) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await saveAgentChatTurnEpisode(token, agent.id, chatId, lastCompletedTurn.assistantMessageId, {
+        user_id: chatUserScope.trim() || undefined,
+      });
+      await loadChatMessages(chatId);
+      await loadChats();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not save this turn to episodes");
     } finally {
       setBusy(false);
     }
@@ -1011,20 +1048,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <span className="text-[10px] text-muted">Ctrl+Enter to send</span>
-                          <button
-                            type="button"
-                            disabled={busy || !chatId}
-                            onClick={() => setChatStarredForEpisode((v) => !v)}
-                            className={clsx(
-                              "rounded-lg border px-2 py-1 text-[11px] font-medium disabled:opacity-50",
-                              chatStarredForEpisode
-                                ? "border-[#d5b468] bg-[#faeeda] text-[#854f0b]"
-                                : "border-border2 bg-bg text-subtle hover:bg-bg2",
-                            )}
-                            title="Mark this message as important for episodic memory"
-                          >
-                            ⭐ Save episode
-                          </button>
                         </div>
                         <button
                           type="button"
@@ -1049,6 +1072,26 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                   <p className="text-[12px] text-subtle">Send a message to see an answer passport for that turn.</p>
                 ) : (
                   <div className="space-y-4">
+                    <div className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2">
+                      <div className="mb-1 text-[10px] font-medium uppercase text-muted">Episode capture control</div>
+                      <p className="mb-2 text-[11px] text-subtle">
+                        Saves the last completed user + assistant turn as one episodic entry.
+                      </p>
+                      <button
+                        type="button"
+                        disabled={busy || !chatId || !lastCompletedTurn || lastCompletedTurn.saved}
+                        onClick={() => void handleManualSaveEpisodeTurn()}
+                        className={clsx(
+                          "rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50",
+                          lastCompletedTurn?.saved
+                            ? "border-[#b9d7a6] bg-[#eaf3de] text-[#3b6d11]"
+                            : "border-[#d5b468] bg-[#faeeda] text-[#854f0b] hover:opacity-90",
+                        )}
+                      >
+                        {lastCompletedTurn?.saved ? "✅ Last turn saved" : "⭐ Save last turn to episodes"}
+                      </button>
+                    </div>
+
                     <div>
                       <div className="mb-2 text-[10px] font-medium uppercase text-muted">Why this answer</div>
                       {chatWhyRows.length === 0 ? (
