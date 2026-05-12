@@ -1072,26 +1072,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                   <p className="text-[12px] text-subtle">Send a message to see an answer passport for that turn.</p>
                 ) : (
                   <div className="space-y-4">
-                    <div className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2">
-                      <div className="mb-1 text-[10px] font-medium uppercase text-muted">Episode capture control</div>
-                      <p className="mb-2 text-[11px] text-subtle">
-                        Saves the last completed user + assistant turn as one episodic entry.
-                      </p>
-                      <button
-                        type="button"
-                        disabled={busy || !chatId || !lastCompletedTurn || lastCompletedTurn.saved}
-                        onClick={() => void handleManualSaveEpisodeTurn()}
-                        className={clsx(
-                          "rounded-lg border px-2.5 py-1 text-[11px] font-medium disabled:opacity-50",
-                          lastCompletedTurn?.saved
-                            ? "border-[#b9d7a6] bg-[#eaf3de] text-[#3b6d11]"
-                            : "border-[#d5b468] bg-[#faeeda] text-[#854f0b] hover:opacity-90",
-                        )}
-                      >
-                        {lastCompletedTurn?.saved ? "✅ Last turn saved" : "⭐ Save last turn to episodes"}
-                      </button>
-                    </div>
-
                     <div>
                       <div className="mb-2 text-[10px] font-medium uppercase text-muted">Why this answer</div>
                       {chatWhyRows.length === 0 ? (
@@ -1138,9 +1118,18 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                           {chatWriteRows.map((w, i) => {
                             const mt = String(w.memory_type ?? "");
                             const action = String(w.action ?? "");
+                            const isEpisodic = mt.toLowerCase() === "episodic";
+                            const manuallySaved = isEpisodic && lastCompletedTurn?.saved === true;
                             const ok = w.ok !== false;
+                            const effectiveAction = manuallySaved ? "manual_save" : action;
+                            const effectiveOk = manuallySaved ? true : ok;
                             const preview = typeof w.preview === "string" ? w.preview : "";
-                            const summary = typeof w.summary === "string" ? w.summary : "";
+                            const summary =
+                              manuallySaved
+                                ? "Saved manually from Response Passport as one completed user + assistant turn."
+                                : typeof w.summary === "string"
+                                  ? w.summary
+                                  : "";
                             const where = typeof w.where_to_view === "string" ? w.where_to_view : "";
                             const iid = typeof w.instance_id === "string" ? w.instance_id : "";
                             const key = typeof w.key === "string" ? w.key : "";
@@ -1148,9 +1137,9 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                               <li key={i} className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px]">
                                 <div className="mb-1 flex items-center gap-2">
                                   <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
-                                  {action === "skip" ? (
+                                  {effectiveAction === "skip" ? (
                                     <span className="text-[11px] font-medium text-[#854f0b]">Skipped</span>
-                                  ) : ok ? (
+                                  ) : effectiveOk ? (
                                     <span className="text-[11px] font-medium text-[#3b6d11]">Saved</span>
                                   ) : (
                                     <span className="text-[11px] font-medium text-error">Failed</span>
@@ -1160,6 +1149,18 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                                 {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
                                 {typeof w.error === "string" && w.error ? (
                                   <p className="mt-1 text-[11px] text-error">{w.error}</p>
+                                ) : null}
+                                {isEpisodic && effectiveAction === "skip" ? (
+                                  <div className="mt-2">
+                                    <button
+                                      type="button"
+                                      disabled={busy || !chatId || !lastCompletedTurn}
+                                      onClick={() => void handleManualSaveEpisodeTurn()}
+                                      className="rounded border border-[#d5b468] bg-[#faeeda] px-2 py-1 text-[10px] font-medium text-[#854f0b] disabled:opacity-50"
+                                    >
+                                      ⭐ Save this completed turn
+                                    </button>
+                                  </div>
                                 ) : null}
                                 <div className="mt-2 flex flex-wrap items-center gap-2">
                                   {iid ? (
