@@ -610,7 +610,11 @@ func (s *Service) ListReflectivePatterns(ctx context.Context, userID, instanceID
 			MAX(created_at),
 			COALESCE(AVG(confidence)::float8, 0),
 			COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]),
-			COALESCE(array_agg(topic_tags ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[][])
+			COALESCE(
+				array_agg(topic_tags ORDER BY confidence DESC, created_at DESC)
+				FILTER (WHERE COALESCE(array_length(topic_tags, 1), 0) > 0),
+				ARRAY[]::text[][]
+			)
 		FROM reflective_reactions
 		WHERE instance_id = $1
 		GROUP BY 1, reaction_state
@@ -691,7 +695,11 @@ func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID
 			MAX(created_at),
 			COALESCE(AVG(confidence)::float8, 0),
 			COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]),
-			COALESCE(array_agg(topic_tags ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[][])
+			COALESCE(
+				array_agg(topic_tags ORDER BY confidence DESC, created_at DESC)
+				FILTER (WHERE COALESCE(array_length(topic_tags, 1), 0) > 0),
+				ARRAY[]::text[][]
+			)
 		FROM reflective_reactions
 		WHERE instance_id = $1
 		GROUP BY 1

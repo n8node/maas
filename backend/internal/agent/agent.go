@@ -305,6 +305,7 @@ type UnifiedIngestInput struct {
 	UserScope        *string
 	SessionScope     *string
 	SourceLabel      string
+	Consent          *bool
 	// Working-only
 	SessionID    string
 	Key          string
@@ -358,6 +359,7 @@ func (s *Service) UnifiedIngest(ctx context.Context, agentID uuid.UUID, userID u
 			UserScope:    in.UserScope,
 			SessionScope: in.SessionScope,
 			SourceLabel:  in.SourceLabel,
+			Consent:      in.Consent,
 		})
 		return res, *tgt, err
 	default:

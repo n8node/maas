@@ -425,6 +425,38 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 		break
 	}
 
+	// Reflective: first enabled reflective layer
+	for _, d := range layers {
+		if !d.Enabled {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(d.MemoryType)) != "reflective" {
+			continue
+		}
+		text := fmt.Sprintf("User: %s\nAssistant: %s", userText, assistantText)
+		consentTrue := true
+		_, _, err := s.UnifiedIngest(ctx, agentID, userID, UnifiedIngestInput{
+			TargetMemoryType: "reflective",
+			Text:             text,
+			UserScope:        scope,
+			SessionScope:     &sessionStr,
+			SourceLabel:      "agent_dashboard_chat",
+			Consent:          &consentTrue,
+		})
+		w := map[string]any{"memory_type": "reflective", "ok": err == nil}
+		w["instance_id"] = d.InstanceID.String()
+		w["action"] = "ingest"
+		w["session_id"] = sessionStr
+		w["summary"] = "Saved this turn to reflective memory so emotional signals and patterns can be learned over time."
+		w["preview"] = trimRunesChat(text, 200)
+		w["where_to_view"] = "Open this reflective instance and check recent reactions/patterns for the current scope."
+		if err != nil {
+			w["error"] = err.Error()
+		}
+		writes = append(writes, w)
+		break
+	}
+
 	// Working: first enabled working layer
 	for _, d := range layers {
 		if !d.Enabled {
