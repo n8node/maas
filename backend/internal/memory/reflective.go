@@ -343,16 +343,14 @@ func (s *Service) rewriteReflectiveSummary(ctx context.Context, userID uuid.UUID
 	return summary, usage.TotalTokens, nil
 }
 
-func topTagsFromRows(rows [][]string, max int) []string {
+func topTagsFromRows(rows []string, max int) []string {
 	m := map[string]int{}
-	for _, rr := range rows {
-		for _, t := range rr {
-			t = strings.TrimSpace(t)
-			if t == "" {
-				continue
-			}
-			m[t]++
+	for _, t := range rows {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
 		}
+		m[t]++
 	}
 	type kv struct {
 		k string
@@ -660,24 +658,53 @@ func (s *Service) ListReflectivePatterns(ctx context.Context, userID, instanceID
 		limit = 200
 	}
 	rows, err := s.pool.Query(ctx, `
+		WITH base AS (
+			SELECT
+				COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
+				reaction_state,
+				created_at,
+				confidence,
+				content_preview,
+				COALESCE(topic_tags, ARRAY[]::text[]) AS topic_tags
+			FROM reflective_reactions
+			WHERE instance_id = $1
+		),
+		agg AS (
+			SELECT
+				user_key,
+				reaction_state,
+				COUNT(*)::int AS n_rows,
+				MIN(created_at) AS first_seen,
+				MAX(created_at) AS last_seen,
+				COALESCE(AVG(confidence)::float8, 0) AS avg_conf,
+				COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]) AS previews
+			FROM base
+			GROUP BY user_key, reaction_state
+			HAVING COUNT(*) >= 3
+		),
+		tag_agg AS (
+			SELECT
+				b.user_key,
+				b.reaction_state,
+				COALESCE(array_agg(t.tag ORDER BY b.confidence DESC, b.created_at DESC), ARRAY[]::text[]) AS flat_tags
+			FROM base b
+			CROSS JOIN LATERAL unnest(b.topic_tags) AS t(tag)
+			WHERE COALESCE(array_length(b.topic_tags, 1), 0) > 0
+			GROUP BY b.user_key, b.reaction_state
+		)
 		SELECT
-			COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
-			reaction_state,
-			COUNT(*)::int,
-			MIN(created_at),
-			MAX(created_at),
-			COALESCE(AVG(confidence)::float8, 0),
-			COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]),
-			COALESCE(
-				array_agg(topic_tags ORDER BY confidence DESC, created_at DESC)
-				FILTER (WHERE COALESCE(array_length(topic_tags, 1), 0) > 0),
-				ARRAY[]::text[][]
-			)
-		FROM reflective_reactions
-		WHERE instance_id = $1
-		GROUP BY 1, reaction_state
-		HAVING COUNT(*) >= 3
-		ORDER BY COUNT(*) DESC, MAX(created_at) DESC
+			a.user_key,
+			a.reaction_state,
+			a.n_rows,
+			a.first_seen,
+			a.last_seen,
+			a.avg_conf,
+			a.previews,
+			COALESCE(t.flat_tags, ARRAY[]::text[])
+		FROM agg a
+		LEFT JOIN tag_agg t
+			ON t.user_key = a.user_key AND t.reaction_state = a.reaction_state
+		ORDER BY a.n_rows DESC, a.last_seen DESC
 		LIMIT $2`,
 		instanceID, limit,
 	)
@@ -692,7 +719,7 @@ func (s *Service) ListReflectivePatterns(ctx context.Context, userID, instanceID
 		var first, last time.Time
 		var avgConf float64
 		var previews []string
-		var topicRows [][]string
+		var topicRows []string
 		if err := rows.Scan(&userKey, &st, &n, &first, &last, &avgConf, &previews, &topicRows); err != nil {
 			return nil, err
 		}
@@ -746,27 +773,51 @@ func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID
 		limit = 200
 	}
 	rows, err := s.pool.Query(ctx, `
+		WITH base AS (
+			SELECT
+				COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
+				reaction_state,
+				created_at,
+				confidence,
+				content_preview,
+				COALESCE(topic_tags, ARRAY[]::text[]) AS topic_tags
+			FROM reflective_reactions
+			WHERE instance_id = $1
+		),
+		agg AS (
+			SELECT
+				user_key,
+				COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed'))::int AS neg_n,
+				COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination'))::int AS pos_n,
+				MAX(created_at) AS last_seen,
+				COALESCE(AVG(confidence)::float8, 0) AS avg_conf,
+				COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]) AS previews
+			FROM base
+			GROUP BY user_key
+			HAVING COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed')) >= 2
+			   AND COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination')) >= 2
+		),
+		tag_agg AS (
+			SELECT
+				b.user_key,
+				COALESCE(array_agg(t.tag ORDER BY b.confidence DESC, b.created_at DESC), ARRAY[]::text[]) AS flat_tags
+			FROM base b
+			CROSS JOIN LATERAL unnest(b.topic_tags) AS t(tag)
+			WHERE COALESCE(array_length(b.topic_tags, 1), 0) > 0
+			GROUP BY b.user_key
+		)
 		SELECT
-			COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
-			COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed'))::int,
-			COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination'))::int,
-			MAX(created_at),
-			COALESCE(AVG(confidence)::float8, 0),
-			COALESCE(array_agg(content_preview ORDER BY confidence DESC, created_at DESC), ARRAY[]::text[]),
-			COALESCE(
-				array_agg(topic_tags ORDER BY confidence DESC, created_at DESC)
-				FILTER (WHERE COALESCE(array_length(topic_tags, 1), 0) > 0),
-				ARRAY[]::text[][]
-			)
-		FROM reflective_reactions
-		WHERE instance_id = $1
-		GROUP BY 1
-		HAVING COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed')) >= 2
-		   AND COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination')) >= 2
-		ORDER BY (
-			COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed')) +
-			COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination'))
-		) DESC, MAX(created_at) DESC
+			a.user_key,
+			a.neg_n,
+			a.pos_n,
+			a.last_seen,
+			a.avg_conf,
+			a.previews,
+			COALESCE(t.flat_tags, ARRAY[]::text[])
+		FROM agg a
+		LEFT JOIN tag_agg t
+			ON t.user_key = a.user_key
+		ORDER BY (a.neg_n + a.pos_n) DESC, a.last_seen DESC
 		LIMIT $2`,
 		instanceID, limit,
 	)
@@ -781,7 +832,7 @@ func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID
 		var last time.Time
 		var avgConf float64
 		var previews []string
-		var topicRows [][]string
+		var topicRows []string
 		if err := rows.Scan(&userKey, &negN, &posN, &last, &avgConf, &previews, &topicRows); err != nil {
 			return nil, err
 		}
