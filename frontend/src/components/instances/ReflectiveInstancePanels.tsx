@@ -8,10 +8,16 @@ import {
   getReflectiveStats,
   ingestInstance,
   listReflectiveReactions,
+  listReflectivePatterns,
+  listReflectiveTensions,
+  listReflectiveActionLog,
   patchInstance,
   type MemoryInstanceDTO,
   type ReflectiveReactionDTO,
   type ReflectiveStatsDTO,
+  type ReflectivePatternDTO,
+  type ReflectiveTensionDTO,
+  type ReflectiveActionLogDTO,
 } from "@/lib/api";
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { getToken } from "@/lib/token";
@@ -92,6 +98,9 @@ export function ReflectiveInstancePanels({
   const [epistemicFilter, setEpistemicFilter] = useState<"all" | "explicit" | "inferred">("all");
   const [reflectiveStats, setReflectiveStats] = useState<ReflectiveStatsDTO | null>(null);
   const [reflectiveReactions, setReflectiveReactions] = useState<ReflectiveReactionDTO[]>([]);
+  const [reflectivePatterns, setReflectivePatterns] = useState<ReflectivePatternDTO[]>([]);
+  const [reflectiveTensions, setReflectiveTensions] = useState<ReflectiveTensionDTO[]>([]);
+  const [reflectiveActionLog, setReflectiveActionLog] = useState<ReflectiveActionLogDTO[]>([]);
   const [reflectiveLoading, setReflectiveLoading] = useState(false);
   const [reflectiveErr, setReflectiveErr] = useState<string | null>(null);
 
@@ -120,22 +129,34 @@ export function ReflectiveInstancePanels({
     if (!token) {
       setReflectiveStats(null);
       setReflectiveReactions([]);
+      setReflectivePatterns([]);
+      setReflectiveTensions([]);
+      setReflectiveActionLog([]);
       setReflectiveLoading(false);
       return;
     }
     setReflectiveLoading(true);
     setReflectiveErr(null);
     try {
-      const [s, r] = await Promise.all([
+      const [s, r, p, t, a] = await Promise.all([
         getReflectiveStats(token, instanceId),
         listReflectiveReactions(token, instanceId, { limit: 200 }),
+        listReflectivePatterns(token, instanceId, { limit: 80 }),
+        listReflectiveTensions(token, instanceId, { limit: 80 }),
+        listReflectiveActionLog(token, instanceId, { limit: 120 }),
       ]);
       setReflectiveStats(s);
       setReflectiveReactions(r);
+      setReflectivePatterns(p);
+      setReflectiveTensions(t);
+      setReflectiveActionLog(a);
     } catch (e) {
       setReflectiveErr(e instanceof Error ? e.message : "Could not load reflective data");
       setReflectiveStats(null);
       setReflectiveReactions([]);
+      setReflectivePatterns([]);
+      setReflectiveTensions([]);
+      setReflectiveActionLog([]);
     } finally {
       setReflectiveLoading(false);
     }
@@ -378,33 +399,150 @@ export function ReflectiveInstancePanels({
               </div>
             </div>
             <p className="mt-3 text-[11px] text-subtle">
-              KPIs and reactions load from the API. Pattern and tension extracts are not stored yet (it looks like they don&apos;t
-              live in the table).
+              Reactions and KPIs load from the API. Patterns, tensions, and the action log refresh together after ingest.
             </p>
           </div>
         ) : null}
 
         {tab === "patterns" ? (
-          <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
-            No stored patterns for this instance yet.
-            <br />
-            Ingest more reflective data to build cross-episode patterns.
+          <div className="w-full min-w-0">
+            {reflectivePatterns.length === 0 ? (
+              <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
+                {reflectiveLoading
+                  ? "Loading patterns…"
+                  : "No cross-episode patterns yet. Ingest at least three rows with the same user_id and reaction_state."}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {reflectivePatterns.map((row) => (
+                  <div
+                    key={row.id}
+                    className="rounded-xl border border-border bg-bg px-4 py-3 sm:px-5 sm:py-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[13px] font-medium text-ink">{row.title}</div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          user_id:{" "}
+                          <span className="font-mono text-[11px] text-ink">
+                            {row.user_id.trim() ? row.user_id : "(none)"}
+                          </span>
+                          {" · "}
+                          {row.episode_count} episodes · conf {row.confidence.toFixed(2)}
+                        </div>
+                      </div>
+                      <span
+                        className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium capitalize"
+                        style={{ backgroundColor: "#fbeaf0", color: COL }}
+                      >
+                        {row.reaction_state}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-[12px] leading-snug text-muted">{row.summary}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-[11px] text-subtle">
+              A pattern is the same reaction_state repeated at least three times for one user scope (including empty scope as a
+              single anonymous bucket).
+            </p>
           </div>
         ) : null}
 
         {tab === "tensions" ? (
-          <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
-            No stored tensions for this instance yet.
-            <br />
-            Tensions will appear after enough reflective evidence is ingested.
+          <div className="w-full min-w-0">
+            {reflectiveTensions.length === 0 ? (
+              <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
+                {reflectiveLoading
+                  ? "Loading tensions…"
+                  : "No tensions yet. Need both stressful-type states (e.g. anxiety) and uplifting-type states (e.g. clarity) at least twice each for the same user_id."}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {reflectiveTensions.map((row) => (
+                  <div
+                    key={row.id}
+                    className="rounded-xl border border-border bg-bg px-4 py-3 sm:px-5 sm:py-4"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-[13px] font-medium text-ink">{row.title}</div>
+                        <div className="mt-0.5 text-[11px] text-muted">
+                          user_id:{" "}
+                          <span className="font-mono text-[11px] text-ink">
+                            {row.user_id.trim() ? row.user_id : "(none)"}
+                          </span>
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                          row.status === "monitoring"
+                            ? "bg-[#faeeda] text-[#854f0b]"
+                            : "bg-bg2 text-muted"
+                        }`}
+                      >
+                        {row.status}
+                      </span>
+                    </div>
+                    <p className="mt-2 text-[12px] leading-snug text-muted">{row.summary}</p>
+                    <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-subtle">
+                      <span>
+                        Stressful-type rows:{" "}
+                        <span className="font-medium text-ink">{row.negative_count}</span>
+                      </span>
+                      <span>
+                        Uplifting-type rows:{" "}
+                        <span className="font-medium text-ink">{row.positive_count}</span>
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-[11px] text-subtle">
+              Tensions are a lightweight heuristic, not clinical labels — they highlight mixed signal density per user scope.
+            </p>
           </div>
         ) : null}
 
         {tab === "action_log" ? (
-          <div className="rounded-xl border border-border bg-bg px-5 py-8 text-center text-[13px] text-muted">
-            Action log data is not available for Reflective yet.
-            <br />
-            Demo entries were removed to avoid fake history.
+          <div className="w-full min-w-0 overflow-hidden rounded-xl border border-border bg-bg">
+            <div className="w-full overflow-x-auto">
+              <div className="min-w-[640px]">
+                <div className="grid grid-cols-[100px_minmax(0,1fr)_120px] gap-3 border-b border-border bg-bg2 px-4 py-2.5 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">
+                  <div>When</div>
+                  <div>Action</div>
+                  <div>Actor</div>
+                </div>
+                {reflectiveActionLog.length === 0 ? (
+                  <div className="px-4 py-8 text-center text-[13px] text-muted">
+                    {reflectiveLoading ? "Loading action log…" : "No entries yet. Each ingest appends a row after reactions are saved."}
+                  </div>
+                ) : (
+                  reflectiveActionLog.map((e) => (
+                    <div
+                      key={e.id}
+                      className="grid grid-cols-[100px_minmax(0,1fr)_120px] gap-3 border-b border-border px-4 py-3 text-[12px] last:border-0"
+                    >
+                      <div className="text-muted">{formatReactionAge(e.created_at)}</div>
+                      <div className="min-w-0">
+                        <div className="font-medium text-ink">{e.action}</div>
+                        {e.rationale ? (
+                          <div className="mt-1 line-clamp-2 text-[11px] text-muted">{e.rationale}</div>
+                        ) : null}
+                        {Object.keys(e.payload).length > 0 ? (
+                          <pre className="mt-2 max-h-24 overflow-auto rounded-md bg-bg2 p-2 font-mono text-[10px] text-muted">
+                            {JSON.stringify(e.payload)}
+                          </pre>
+                        ) : null}
+                      </div>
+                      <div className="text-muted">{e.actor}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
         ) : null}
 

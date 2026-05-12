@@ -1334,6 +1334,149 @@ export async function listReflectiveReactions(
     .filter((x): x is ReflectiveReactionDTO => x != null && x.id.length > 0);
 }
 
+export type ReflectivePatternDTO = {
+  id: string;
+  user_id: string;
+  reaction_state: string;
+  episode_count: number;
+  first_seen: string;
+  last_seen: string;
+  title: string;
+  summary: string;
+  confidence: number;
+};
+
+export async function listReflectivePatterns(
+  token: string,
+  instanceId: string,
+  opts?: { limit?: number },
+): Promise<ReflectivePatternDTO[]> {
+  const sp = new URLSearchParams();
+  if (typeof opts?.limit === "number" && opts.limit > 0) sp.set("limit", String(Math.floor(opts.limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/reflective/patterns${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { patterns?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load patterns");
+  }
+  const raw = data.data?.patterns;
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .map((row): ReflectivePatternDTO | null => {
+      if (!row || typeof row !== "object") return null;
+      const r = row as Record<string, unknown>;
+      return {
+        id: typeof r.id === "string" ? r.id : String(r.id ?? ""),
+        user_id: typeof r.user_id === "string" ? r.user_id : "",
+        reaction_state: typeof r.reaction_state === "string" ? r.reaction_state : "",
+        episode_count: typeof r.episode_count === "number" && !Number.isNaN(r.episode_count) ? r.episode_count : 0,
+        first_seen: typeof r.first_seen === "string" ? r.first_seen : new Date(0).toISOString(),
+        last_seen: typeof r.last_seen === "string" ? r.last_seen : new Date(0).toISOString(),
+        title: typeof r.title === "string" ? r.title : "",
+        summary: typeof r.summary === "string" ? r.summary : "",
+        confidence: typeof r.confidence === "number" && !Number.isNaN(r.confidence) ? r.confidence : 0,
+      };
+    })
+    .filter((x): x is ReflectivePatternDTO => x != null && x.id.length > 0);
+}
+
+export type ReflectiveTensionDTO = {
+  id: string;
+  user_id: string;
+  title: string;
+  summary: string;
+  negative_count: number;
+  positive_count: number;
+  status: string;
+  last_seen: string;
+};
+
+export async function listReflectiveTensions(
+  token: string,
+  instanceId: string,
+  opts?: { limit?: number },
+): Promise<ReflectiveTensionDTO[]> {
+  const sp = new URLSearchParams();
+  if (typeof opts?.limit === "number" && opts.limit > 0) sp.set("limit", String(Math.floor(opts.limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/reflective/tensions${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { tensions?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load tensions");
+  }
+  const raw = data.data?.tensions;
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .map((row): ReflectiveTensionDTO | null => {
+      if (!row || typeof row !== "object") return null;
+      const r = row as Record<string, unknown>;
+      return {
+        id: typeof r.id === "string" ? r.id : String(r.id ?? ""),
+        user_id: typeof r.user_id === "string" ? r.user_id : "",
+        title: typeof r.title === "string" ? r.title : "",
+        summary: typeof r.summary === "string" ? r.summary : "",
+        negative_count: typeof r.negative_count === "number" && !Number.isNaN(r.negative_count) ? r.negative_count : 0,
+        positive_count: typeof r.positive_count === "number" && !Number.isNaN(r.positive_count) ? r.positive_count : 0,
+        status: typeof r.status === "string" ? r.status : "",
+        last_seen: typeof r.last_seen === "string" ? r.last_seen : new Date(0).toISOString(),
+      };
+    })
+    .filter((x): x is ReflectiveTensionDTO => x != null && x.id.length > 0);
+}
+
+export type ReflectiveActionLogDTO = {
+  id: string;
+  actor: string;
+  action: string;
+  payload: Record<string, unknown>;
+  rationale: string;
+  created_at: string;
+};
+
+export async function listReflectiveActionLog(
+  token: string,
+  instanceId: string,
+  opts?: { limit?: number },
+): Promise<ReflectiveActionLogDTO[]> {
+  const sp = new URLSearchParams();
+  if (typeof opts?.limit === "number" && opts.limit > 0) sp.set("limit", String(Math.floor(opts.limit)));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/instances/${encodeURIComponent(instanceId)}/reflective/action-log${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: { entries?: unknown } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load reflective action log");
+  }
+  const raw = data.data?.entries;
+  const list = Array.isArray(raw) ? raw : [];
+  return list
+    .map((row): ReflectiveActionLogDTO | null => {
+      if (!row || typeof row !== "object") return null;
+      const r = row as Record<string, unknown>;
+      const payload =
+        r.payload && typeof r.payload === "object" && !Array.isArray(r.payload)
+          ? (r.payload as Record<string, unknown>)
+          : {};
+      return {
+        id: typeof r.id === "string" ? r.id : String(r.id ?? ""),
+        actor: typeof r.actor === "string" ? r.actor : "",
+        action: typeof r.action === "string" ? r.action : "",
+        payload,
+        rationale: typeof r.rationale === "string" ? r.rationale : "",
+        created_at: typeof r.created_at === "string" ? r.created_at : new Date(0).toISOString(),
+      };
+    })
+    .filter((x): x is ReflectiveActionLogDTO => x != null && x.id.length > 0);
+}
+
 export type WikiHealthDTO = {
   coverage: number;
   purity: number;

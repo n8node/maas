@@ -622,6 +622,20 @@ export function WikiInstancePanels({
         </div>
       ) : null}
 
+      {pendingProposalCount > 0 ? (
+        <div className="border-b border-border bg-[#faeeda] px-4 py-2.5 text-[12px] leading-snug text-[#633806] sm:px-6 lg:px-7">
+          <span className="font-medium text-ink">Quality queue: </span>
+          {pendingProposalCount} proposal{pendingProposalCount === 1 ? "" : "s"} from triage are waiting for a decision.{" "}
+          <button
+            type="button"
+            onClick={() => setTab("gardener")}
+            className="underline decoration-dotted underline-offset-2 hover:opacity-90"
+          >
+            Open Review
+          </button>
+        </div>
+      ) : null}
+
       <div className="border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Wiki workflow</p>
         <div className="mt-2 flex flex-wrap items-center gap-1 sm:gap-0">

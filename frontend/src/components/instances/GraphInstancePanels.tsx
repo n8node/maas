@@ -320,6 +320,29 @@ export function GraphInstancePanels({
 
   const fmtInt = (n: number) => n.toLocaleString();
 
+  const graphQualityHint = useMemo(() => {
+    if (!stats) return null;
+    if (stats.repair_open_count > 0) {
+      return {
+        kind: "warn" as const,
+        text: `Repair queue has ${fmtInt(stats.repair_open_count)} open item(s). Review disputed or weak extractions before trusting traverse results.`,
+      };
+    }
+    if (stats.entities_count >= 8 && stats.avg_confidence < 0.45) {
+      return {
+        kind: "info" as const,
+        text: "Average entity confidence is low while the graph is already sizeable — consider another ingest pass or cleaning the repair queue.",
+      };
+    }
+    if (stats.disputed_count > 0) {
+      return {
+        kind: "warn" as const,
+        text: `There are ${fmtInt(stats.disputed_count)} disputed nodes or edges. Open Repair queue to resolve or archive them.`,
+      };
+    }
+    return null;
+  }, [stats]);
+
   return (
     <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-bg3">
       <div className="border-b border-border bg-accent-bg px-4 py-3 text-[12px] leading-relaxed text-accent sm:px-6 lg:px-7">
@@ -412,6 +435,27 @@ export function GraphInstancePanels({
           className="lg:border-r-0"
         />
       </div>
+
+      {graphQualityHint ? (
+        <div
+          className={clsx(
+            "border-b px-4 py-2.5 text-[12px] leading-snug sm:px-6 lg:px-7",
+            graphQualityHint.kind === "warn"
+              ? "border-[#f09595] bg-[#faeeda] text-[#633806]"
+              : "border-border bg-[#e6f1fb] text-[#185fa5]",
+          )}
+        >
+          <span className="font-medium text-ink">Graph quality: </span>
+          {graphQualityHint.text}{" "}
+          <button
+            type="button"
+            onClick={() => setTab("repair")}
+            className="ml-1 inline underline decoration-dotted underline-offset-2 hover:opacity-90"
+          >
+            Open repair
+          </button>
+        </div>
+      ) : null}
 
       <div className="border-b border-border bg-bg px-4 sm:px-6 lg:px-7">
         <nav className="flex flex-wrap gap-1 pt-1" aria-label="Graph instance">

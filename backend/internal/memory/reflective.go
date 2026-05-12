@@ -2,6 +2,9 @@ package memory
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -44,6 +47,41 @@ type ReflectiveStats struct {
 	AvgConfidenceSub string  `json:"avg_confidence_sub"`
 	RepairQueue      int     `json:"repair_queue"`
 	RepairQueueSub   string  `json:"repair_queue_sub"`
+}
+
+// ReflectivePattern is a cross-episode aggregate: same reaction_state for one user_id at least 3 times.
+type ReflectivePattern struct {
+	ID              string    `json:"id"`
+	UserID          string    `json:"user_id"`
+	ReactionState   string    `json:"reaction_state"`
+	EpisodeCount    int       `json:"episode_count"`
+	FirstSeen       time.Time `json:"first_seen"`
+	LastSeen        time.Time `json:"last_seen"`
+	Title           string    `json:"title"`
+	Summary         string    `json:"summary"`
+	Confidence      float64   `json:"confidence"`
+}
+
+// ReflectiveTension flags a scope where both stressful and uplifting states appear often (heuristic).
+type ReflectiveTension struct {
+	ID              string    `json:"id"`
+	UserID          string    `json:"user_id"`
+	Title           string    `json:"title"`
+	Summary         string    `json:"summary"`
+	NegativeCount   int       `json:"negative_count"`
+	PositiveCount   int       `json:"positive_count"`
+	Status          string    `json:"status"`
+	LastSeen        time.Time `json:"last_seen"`
+}
+
+// ReflectiveActionLogEntry mirrors wiki-style audit rows for ingest and future tools.
+type ReflectiveActionLogEntry struct {
+	ID        string         `json:"id"`
+	Actor     string         `json:"actor"`
+	Action    string         `json:"action"`
+	Payload   map[string]any `json:"payload"`
+	Rationale string         `json:"rationale"`
+	CreatedAt time.Time      `json:"created_at"`
 }
 
 func reflectivePreview(s string, max int) string {
@@ -120,13 +158,48 @@ func (s *Service) ingestReflective(
 	}); err != nil {
 		return nil, err
 	}
-	_, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var reactionID int64
+	err = tx.QueryRow(ctx, `
 		INSERT INTO reflective_reactions (
 			instance_id, scope_user_id, reaction_state, epistemic_status, intensity, valence, content_preview
-		) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
 		instanceID, uid, state, epistemic, intensity, valence, preview,
+	).Scan(&reactionID)
+	if err != nil {
+		return nil, err
+	}
+	payload := map[string]any{
+		"reaction_id":     reactionID,
+		"reaction_state":  state,
+		"epistemic_status": epistemic,
+		"scope_user_id":   uid,
+		"intensity":       intensity,
+		"valence":         valence,
+	}
+	payloadBytes, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	rationale := preview
+	if len([]rune(rationale)) > 500 {
+		r := []rune(rationale)
+		rationale = string(r[:500]) + "…"
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO reflective_action_log (instance_id, actor, action, target_kind, payload, rationale)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+		instanceID, "ingest", "reaction_ingest", "reaction", string(payloadBytes), rationale,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return &IngestResult{ChunksAdded: 1, TokensConsumed: tokCost}, nil
@@ -139,7 +212,7 @@ func ptrStr(p *string) string {
 	return *p
 }
 
-// ReflectiveStats returns KPI aggregates; patterns/tensions remain 0 until dedicated tables exist.
+// ReflectiveStats returns KPI aggregates including pattern/tension counts derived from reactions.
 func (s *Service) ReflectiveStats(ctx context.Context, userID, instanceID uuid.UUID) (*ReflectiveStats, error) {
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
@@ -148,7 +221,7 @@ func (s *Service) ReflectiveStats(ctx context.Context, userID, instanceID uuid.U
 	if inst.MemoryType != "reflective" {
 		return nil, fmt.Errorf("not a reflective instance")
 	}
-	var reactions, users, repair, inferredN int
+	var reactions, users, repair, inferredN, patN, tenN int
 	var avg float64
 	err = s.pool.QueryRow(ctx, `
 		SELECT
@@ -164,15 +237,50 @@ func (s *Service) ReflectiveStats(ctx context.Context, userID, instanceID uuid.U
 	if err != nil {
 		return nil, err
 	}
+	err = s.pool.QueryRow(ctx, `
+		SELECT COUNT(*)::int FROM (
+			SELECT 1
+			FROM reflective_reactions
+			WHERE instance_id = $1
+			GROUP BY COALESCE(NULLIF(TRIM(scope_user_id), ''), ''), reaction_state
+			HAVING COUNT(*) >= 3
+		) t`,
+		instanceID,
+	).Scan(&patN)
+	if err != nil {
+		return nil, err
+	}
+	err = s.pool.QueryRow(ctx, `
+		SELECT COUNT(*)::int FROM (
+			SELECT 1
+			FROM reflective_reactions
+			WHERE instance_id = $1
+			GROUP BY COALESCE(NULLIF(TRIM(scope_user_id), ''), '')
+			HAVING COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed')) >= 2
+			   AND COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination')) >= 2
+		) u`,
+		instanceID,
+	).Scan(&tenN)
+	if err != nil {
+		return nil, err
+	}
 	pct := 0
 	if reactions > 0 {
 		pct = (inferredN * 100) / reactions
 	}
+	patSub := "≥3 identical states per user"
+	if patN > 0 {
+		patSub = fmt.Sprintf("%d cross-episode aggregates", patN)
+	}
+	tenSub := "stress + uplift both frequent"
+	if tenN == 0 {
+		tenSub = "needs mixed signals per user_id"
+	}
 	return &ReflectiveStats{
-		PatternsCount:    0,
-		PatternsSub:      "≥3 episodes each",
-		TensionsCount:    0,
-		TensionsSub:      "0 unresolved",
+		PatternsCount:    patN,
+		PatternsSub:      patSub,
+		TensionsCount:    tenN,
+		TensionsSub:      tenSub,
 		ReactionsCount:   reactions,
 		UsersTracked:     users,
 		ReactionsSub:     fmt.Sprintf("%d users tracked", users),
@@ -180,7 +288,7 @@ func (s *Service) ReflectiveStats(ctx context.Context, userID, instanceID uuid.U
 		PctInferred:      pct,
 		AvgConfidenceSub: fmt.Sprintf("%d%% inferred", pct),
 		RepairQueue:      repair,
-		RepairQueueSub:   "low intensity",
+		RepairQueueSub:   "intensity < 0.25",
 	}, nil
 }
 
@@ -231,6 +339,203 @@ func (s *Service) ListReflectiveReactions(ctx context.Context, userID, instanceI
 		}
 		r.ID = strconv.FormatInt(rid, 10)
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func reflectivePatternStableID(instanceID uuid.UUID, userKey, reactionState string) string {
+	h := sha256.Sum256([]byte(instanceID.String() + "\x00" + userKey + "\x00" + reactionState))
+	return "pat_" + hex.EncodeToString(h[:10])
+}
+
+func reflectiveTensionStableID(instanceID uuid.UUID, userKey string) string {
+	h := sha256.Sum256([]byte(instanceID.String() + "\x00" + userKey + "\x00" + "tension"))
+	return "ten_" + hex.EncodeToString(h[:10])
+}
+
+// ListReflectivePatterns returns user_id × reaction_state groups with ≥3 rows (cross-episode pattern).
+func (s *Service) ListReflectivePatterns(ctx context.Context, userID, instanceID uuid.UUID, limit int) ([]ReflectivePattern, error) {
+	inst, err := s.Get(ctx, userID, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.MemoryType != "reflective" {
+		return nil, fmt.Errorf("not a reflective instance")
+	}
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
+			reaction_state,
+			COUNT(*)::int,
+			MIN(created_at),
+			MAX(created_at)
+		FROM reflective_reactions
+		WHERE instance_id = $1
+		GROUP BY 1, reaction_state
+		HAVING COUNT(*) >= 3
+		ORDER BY COUNT(*) DESC, MAX(created_at) DESC
+		LIMIT $2`,
+		instanceID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ReflectivePattern, 0)
+	for rows.Next() {
+		var userKey, st string
+		var n int
+		var first, last time.Time
+		if err := rows.Scan(&userKey, &st, &n, &first, &last); err != nil {
+			return nil, err
+		}
+		displayUser := userKey
+		if displayUser == "" {
+			displayUser = "(no user_id)"
+		}
+		conf := float64(n) / 10
+		if conf > 1 {
+			conf = 1
+		}
+		out = append(out, ReflectivePattern{
+			ID:            reflectivePatternStableID(instanceID, userKey, st),
+			UserID:        userKey,
+			ReactionState: st,
+			EpisodeCount:  n,
+			FirstSeen:     first,
+			LastSeen:      last,
+			Title:         fmt.Sprintf("Repeated %s", st),
+			Summary:       fmt.Sprintf("%d episodes for %s (first %s → last %s)", n, displayUser, first.UTC().Format(time.RFC3339), last.UTC().Format(time.RFC3339)),
+			Confidence:    conf,
+		})
+	}
+	return out, rows.Err()
+}
+
+// ListReflectiveTensions lists scope_* buckets where stressful and uplifting states both appear often (heuristic).
+func (s *Service) ListReflectiveTensions(ctx context.Context, userID, instanceID uuid.UUID, limit int) ([]ReflectiveTension, error) {
+	inst, err := s.Get(ctx, userID, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.MemoryType != "reflective" {
+		return nil, fmt.Errorf("not a reflective instance")
+	}
+	if limit < 1 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(TRIM(scope_user_id), ''), '') AS user_key,
+			COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed'))::int,
+			COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination'))::int,
+			MAX(created_at)
+		FROM reflective_reactions
+		WHERE instance_id = $1
+		GROUP BY 1
+		HAVING COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed')) >= 2
+		   AND COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination')) >= 2
+		ORDER BY (
+			COUNT(*) FILTER (WHERE reaction_state IN ('frustration','anxiety','exhaustion','confusion','overwhelmed')) +
+			COUNT(*) FILTER (WHERE reaction_state IN ('clarity','inspiration','joy','insight','determination'))
+		) DESC, MAX(created_at) DESC
+		LIMIT $2`,
+		instanceID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ReflectiveTension, 0)
+	for rows.Next() {
+		var userKey string
+		var negN, posN int
+		var last time.Time
+		if err := rows.Scan(&userKey, &negN, &posN, &last); err != nil {
+			return nil, err
+		}
+		displayUser := userKey
+		if displayUser == "" {
+			displayUser = "(no user_id)"
+		}
+		status := "quiet"
+		if time.Since(last) < 7*24*time.Hour {
+			status = "monitoring"
+		}
+		out = append(out, ReflectiveTension{
+			ID:            reflectiveTensionStableID(instanceID, userKey),
+			UserID:        userKey,
+			Title:         "Mixed emotional signals",
+			Summary:       fmt.Sprintf("For %s: %d stressful-type vs %d uplifting-type rows (latest %s).", displayUser, negN, posN, last.UTC().Format(time.RFC3339)),
+			NegativeCount: negN,
+			PositiveCount: posN,
+			Status:        status,
+			LastSeen:      last,
+		})
+	}
+	return out, rows.Err()
+}
+
+// ListReflectiveActionLog returns recent reflective_action_log rows for the dashboard.
+func (s *Service) ListReflectiveActionLog(ctx context.Context, userID, instanceID uuid.UUID, limit int) ([]ReflectiveActionLogEntry, error) {
+	inst, err := s.Get(ctx, userID, instanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.MemoryType != "reflective" {
+		return nil, fmt.Errorf("not a reflective instance")
+	}
+	if limit < 1 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, actor, action, payload, rationale, created_at
+		FROM reflective_action_log
+		WHERE instance_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2`,
+		instanceID, limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ReflectiveActionLogEntry, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		var actor, action, rationale string
+		var payloadBytes []byte
+		var created time.Time
+		if err := rows.Scan(&id, &actor, &action, &payloadBytes, &rationale, &created); err != nil {
+			return nil, err
+		}
+		var payload map[string]any
+		if len(payloadBytes) > 0 {
+			_ = json.Unmarshal(payloadBytes, &payload)
+		}
+		if payload == nil {
+			payload = map[string]any{}
+		}
+		out = append(out, ReflectiveActionLogEntry{
+			ID:        id.String(),
+			Actor:     actor,
+			Action:    action,
+			Payload:   payload,
+			Rationale: rationale,
+			CreatedAt: created,
+		})
 	}
 	return out, rows.Err()
 }
