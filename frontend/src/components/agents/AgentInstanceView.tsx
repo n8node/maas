@@ -160,6 +160,34 @@ function renderRichMessage(text: string): ReactNode[] {
   return parts.length ? parts : [text];
 }
 
+function impactLabel(v: string): string {
+  const s = v.toLowerCase();
+  if (s === "high") return "High influence";
+  if (s === "medium") return "Medium influence";
+  if (s === "low") return "Low influence";
+  return "No influence";
+}
+
+function impactClass(v: string): string {
+  const s = v.toLowerCase();
+  if (s === "high") return "text-[#3b6d11]";
+  if (s === "medium") return "text-[#185fa5]";
+  if (s === "low") return "text-[#854f0b]";
+  return "text-subtle";
+}
+
+function prettyMemoryName(mt: string): string {
+  if (!mt) return "Memory";
+  const s = mt.toLowerCase();
+  if (s === "rag") return "RAG";
+  if (s === "wiki") return "Wiki";
+  if (s === "working") return "Working";
+  if (s === "episodic") return "Episodic";
+  if (s === "graph") return "Graph";
+  if (s === "reflective") return "Reflective";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 function LayerToggle({
   on,
   disabled,
@@ -414,6 +442,24 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     if (!Array.isArray(w)) return [];
     return w as Record<string, unknown>[];
   }, [chatTurnTrace]);
+
+  const chatWhyRows = useMemo(
+    () =>
+      chatLayerTraceRows.filter((row) => {
+        const st = String(row.status ?? "");
+        return st === "ok" || st === "info";
+      }),
+    [chatLayerTraceRows],
+  );
+
+  const chatNotUsedRows = useMemo(
+    () =>
+      chatLayerTraceRows.filter((row) => {
+        const st = String(row.status ?? "");
+        return st !== "ok" && st !== "info";
+      }),
+    [chatLayerTraceRows],
+  );
 
   function selectChatRow(cid: string) {
     setChatId(cid);
@@ -968,72 +1014,138 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               </section>
 
               <section className="rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-4">
-                <h3 className="mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Memory trace · last turn</h3>
+                <h3 className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Response passport · last turn</h3>
+                <p className="mb-3 text-[11px] text-subtle">
+                  Explains why this answer was generated, what memory got updated, and where you can inspect it.
+                </p>
                 {!chatTurnTrace ? (
-                  <p className="text-[12px] text-subtle">Send a message to see layer retrieval and writes.</p>
+                  <p className="text-[12px] text-subtle">Send a message to see an answer passport for that turn.</p>
                 ) : (
                   <div className="space-y-4">
                     <div>
-                      <div className="mb-2 text-[10px] font-medium uppercase text-muted">Layers</div>
-                      <ul className="space-y-2">
-                        {chatLayerTraceRows.map((row, idx) => {
-                          const mt = String(row.memory_type ?? "");
-                          const dot = memoryDot(mt);
-                          const st = String(row.status ?? "");
-                          return (
-                            <li
-                              key={`${String(row.instance_id ?? idx)}-${idx}`}
-                              className="flex items-start gap-2 rounded-lg border border-border bg-bg2/50 px-2 py-1.5 text-[12px]"
-                            >
-                              <span className="mt-0.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: dot.col }} />
-                              <div className="min-w-0 flex-1">
-                                <div className="font-medium capitalize text-ink">{mt || "—"}</div>
-                                <div className="text-[11px] text-subtle">
-                                  <span
-                                    className={clsx(
-                                      st === "ok" && "text-[#3b6d11]",
-                                      st === "error" && "text-error",
-                                      st === "empty" && "text-muted",
-                                      st === "off" && "text-muted",
-                                      st === "info" && "text-[#185fa5]",
-                                    )}
-                                  >
-                                    {st}
+                      <div className="mb-2 text-[10px] font-medium uppercase text-muted">Why this answer</div>
+                      {chatWhyRows.length === 0 ? (
+                        <p className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px] text-subtle">
+                          No memory layer contributed context in this turn.
+                        </p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {chatWhyRows.map((row, idx) => {
+                            const mt = String(row.memory_type ?? "");
+                            const dot = memoryDot(mt);
+                            const impact = String(row.impact ?? "none");
+                            const preview = typeof row.evidence_preview === "string" ? row.evidence_preview : "";
+                            const summary = typeof row.summary === "string" ? row.summary : "";
+                            return (
+                              <li
+                                key={`${String(row.instance_id ?? idx)}-${idx}`}
+                                className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2"
+                              >
+                                <div className="mb-1 flex items-center gap-2">
+                                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: dot.col }} />
+                                  <span className="font-medium text-[12px] text-ink">{prettyMemoryName(mt)}</span>
+                                  <span className={clsx("ml-auto text-[11px] font-medium", impactClass(impact))}>
+                                    {impactLabel(impact)}
                                   </span>
-                                  {typeof row.detail === "string" && row.detail ? ` · ${row.detail}` : ""}
-                                  {typeof row.tokens_used === "number" ? ` · ${row.tokens_used} tok` : ""}
                                 </div>
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
+                                {summary ? <p className="text-[11px] text-subtle">{summary}</p> : null}
+                                {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
                     </div>
-                    {chatWriteRows.length > 0 ? (
+
+                    <div>
+                      <div className="mb-2 text-[10px] font-medium uppercase text-muted">What was saved after reply</div>
+                      {chatWriteRows.length === 0 ? (
+                        <p className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px] text-subtle">
+                          This turn did not persist any memory updates.
+                        </p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {chatWriteRows.map((w, i) => {
+                            const mt = String(w.memory_type ?? "");
+                            const ok = w.ok !== false;
+                            const preview = typeof w.preview === "string" ? w.preview : "";
+                            const summary = typeof w.summary === "string" ? w.summary : "";
+                            const where = typeof w.where_to_view === "string" ? w.where_to_view : "";
+                            const iid = typeof w.instance_id === "string" ? w.instance_id : "";
+                            const key = typeof w.key === "string" ? w.key : "";
+                            return (
+                              <li key={i} className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px]">
+                                <div className="mb-1 flex items-center gap-2">
+                                  <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
+                                  {ok ? (
+                                    <span className="text-[11px] font-medium text-[#3b6d11]">Saved</span>
+                                  ) : (
+                                    <span className="text-[11px] font-medium text-error">Failed</span>
+                                  )}
+                                </div>
+                                {summary ? <p className="text-[11px] text-subtle">{summary}</p> : null}
+                                {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
+                                {typeof w.error === "string" && w.error ? (
+                                  <p className="mt-1 text-[11px] text-error">{w.error}</p>
+                                ) : null}
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  {iid ? (
+                                    <Link
+                                      href={`/instances/${iid}`}
+                                      className="rounded border border-border2 bg-bg px-2 py-1 text-[10px] font-medium text-ink hover:bg-bg2"
+                                    >
+                                      Open instance
+                                    </Link>
+                                  ) : null}
+                                  {key ? (
+                                    <span className="rounded border border-border2 bg-bg px-2 py-1 font-mono text-[10px] text-subtle">
+                                      key: {key}
+                                    </span>
+                                  ) : null}
+                                  {where ? <span className="text-[10px] text-subtle">{where}</span> : null}
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+
+                    {chatNotUsedRows.length > 0 ? (
                       <div>
-                        <div className="mb-2 text-[10px] font-medium uppercase text-muted">Writes</div>
-                        <ul className="space-y-1.5 text-[12px]">
-                          {chatWriteRows.map((w, i) => (
-                            <li key={i} className="text-subtle">
-                              <span className="font-medium text-ink">{String(w.memory_type ?? "")}</span>
-                              {w.ok === false ? (
-                                <span className="text-error"> · failed</span>
-                              ) : (
-                                <span className="text-[#3b6d11]"> · ok</span>
-                              )}
-                              {typeof w.error === "string" && w.error ? (
-                                <span className="block text-[11px] text-error">{w.error}</span>
-                              ) : null}
-                            </li>
-                          ))}
+                        <div className="mb-2 text-[10px] font-medium uppercase text-muted">Not used this turn</div>
+                        <ul className="space-y-1.5">
+                          {chatNotUsedRows.map((row, idx) => {
+                            const mt = String(row.memory_type ?? "");
+                            const st = String(row.status ?? "");
+                            const summary = typeof row.summary === "string" ? row.summary : "";
+                            return (
+                              <li key={`${mt}-${idx}`} className="text-[11px] text-subtle">
+                                <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
+                                {` · ${st}`}
+                                {summary ? ` · ${summary}` : ""}
+                              </li>
+                            );
+                          })}
                         </ul>
                       </div>
                     ) : null}
-                    {typeof chatTurnTrace.tokens_llm === "number" ? (
-                      <p className="text-[11px] text-muted">
-                        Chat model tokens (this turn): {chatTurnTrace.tokens_llm}
-                      </p>
-                    ) : null}
+
+                    <details className="rounded-lg border border-border bg-bg2/40 px-2.5 py-2">
+                      <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-wide text-subtle">
+                        Technical details
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        {typeof chatTurnTrace.tokens_llm === "number" ? (
+                          <p className="text-[11px] text-subtle">
+                            Chat model tokens (this turn): {chatTurnTrace.tokens_llm}
+                          </p>
+                        ) : null}
+                        <pre className="max-h-40 overflow-auto rounded bg-bg p-2 text-[10px] text-subtle">
+                          {JSON.stringify(chatTurnTrace, null, 2)}
+                        </pre>
+                      </div>
+                    </details>
                   </div>
                 )}
               </section>

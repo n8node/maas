@@ -78,6 +78,35 @@ func buildChatSystemPrompt(basePrompt, retrieved string) string {
 	return b + "\n\n--- RETRIEVED MEMORY ---\n" + r
 }
 
+func layerImpact(score float64) string {
+	switch {
+	case score >= 0.75:
+		return "high"
+	case score >= 0.45:
+		return "medium"
+	case score > 0:
+		return "low"
+	default:
+		return "none"
+	}
+}
+
+func layerEvidencePreview(sl layerSlot) string {
+	if sl.qr != nil {
+		for _, c := range sl.qr.Citations {
+			sn := trimRunesChat(strings.TrimSpace(c.Snippet), 180)
+			if sn != "" {
+				return sn
+			}
+		}
+	}
+	msg := trimRunesChat(strings.TrimSpace(sl.ul.Message), 180)
+	if msg == "" {
+		return ""
+	}
+	return msg
+}
+
 func buildChatLayerTrace(layers []LayerDetail, slots []layerSlot) []map[string]any {
 	byInst := make(map[uuid.UUID]layerSlot)
 	for _, sl := range slots {
@@ -92,12 +121,16 @@ func buildChatLayerTrace(layers []LayerDetail, slots []layerSlot) []map[string]a
 		if !d.Enabled {
 			row["status"] = "off"
 			row["detail"] = "layer disabled"
+			row["summary"] = "This memory layer is paused, so it did not participate in the answer."
+			row["impact"] = "none"
 			out = append(out, row)
 			continue
 		}
 		sl, ok := byInst[d.InstanceID]
 		if !ok {
 			row["status"] = "off"
+			row["summary"] = "This memory layer was not queried in this turn."
+			row["impact"] = "none"
 			out = append(out, row)
 			continue
 		}
@@ -105,24 +138,40 @@ func buildChatLayerTrace(layers []LayerDetail, slots []layerSlot) []map[string]a
 		if mt == "working" {
 			row["status"] = "info"
 			row["detail"] = "session memory; dashboard stores the last turn here when this layer is enabled"
+			row["summary"] = "Working memory keeps the latest session context and is updated after the reply."
+			row["impact"] = "medium"
 			out = append(out, row)
 			continue
 		}
 		if strings.TrimSpace(sl.ul.Error) != "" {
 			row["status"] = "error"
 			row["detail"] = sl.ul.Error
+			row["summary"] = "This layer had an error and was not used for answer grounding."
+			row["impact"] = "none"
 			out = append(out, row)
 			continue
 		}
 		if strings.TrimSpace(sl.ul.Message) == "" && (sl.qr == nil || len(sl.qr.Citations) == 0) {
 			row["status"] = "empty"
 			row["tokens_used"] = sl.ul.TokensUsed
+			row["summary"] = "No relevant context was found in this memory layer for the current message."
+			row["impact"] = "none"
 			out = append(out, row)
 			continue
 		}
 		row["status"] = "ok"
 		row["tokens_used"] = sl.ul.TokensUsed
 		row["detail"] = fmt.Sprintf("retrieval score %.2f", sl.ul.RetrievalScore)
+		row["impact"] = layerImpact(sl.ul.RetrievalScore)
+		row["summary"] = "This memory layer contributed context to the final answer."
+		if p := layerEvidencePreview(sl); p != "" {
+			row["evidence_preview"] = p
+		}
+		row["technical"] = map[string]any{
+			"retrieval_score": sl.ul.RetrievalScore,
+			"tokens_used":     sl.ul.TokensUsed,
+			"status":          row["status"],
+		}
 		out = append(out, row)
 	}
 	return out
@@ -322,6 +371,11 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 			SourceLabel:      "agent_dashboard_chat",
 		})
 		w := map[string]any{"memory_type": "episodic", "ok": err == nil}
+		w["instance_id"] = d.InstanceID.String()
+		w["action"] = "ingest"
+		w["summary"] = "Saved this turn to episodic memory so the agent can recall it in future chats."
+		w["preview"] = trimRunesChat(text, 200)
+		w["where_to_view"] = "Open this episodic instance and check recent entries for the current chat scope."
 		if err != nil {
 			w["error"] = err.Error()
 		}
@@ -351,6 +405,13 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 			UserScope:        scope,
 		})
 		w := map[string]any{"memory_type": "working", "ok": err == nil}
+		w["instance_id"] = d.InstanceID.String()
+		w["action"] = "upsert"
+		w["session_id"] = sessionStr
+		w["key"] = "dashboard_last_turn"
+		w["summary"] = "Updated working memory with the latest user/assistant turn for this chat session."
+		w["preview"] = trimRunesChat(fmt.Sprintf("user: %s | assistant: %s", userText, assistantText), 200)
+		w["where_to_view"] = "Open this working instance and read session key dashboard_last_turn."
 		if err != nil {
 			w["error"] = err.Error()
 		}
