@@ -363,6 +363,49 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 			continue
 		}
 		text := fmt.Sprintf("User: %s\nAssistant: %s", userText, assistantText)
+		instCfg, cfgErr := s.getInstanceConfig(ctx, userID, d.InstanceID)
+		captureCfg := readEpisodeCaptureConfig(instCfg)
+		policy := captureCfg.PersonalPolicy
+		if len(policy) == 0 && captureCfg.PersonalPrompt != "" {
+			policy = compilePersonalPolicy(captureCfg.PersonalPrompt)
+		}
+		isDup := false
+		if cfgErr == nil {
+			if dup, err := s.isLikelyDuplicateEpisode(ctx, d.InstanceID, &sessionStr, text); err == nil {
+				isDup = dup
+			}
+		}
+		signals := scoreEpisodeTurn(userText, assistantText, isDup, policy)
+		save, reason := shouldSaveEpisode(captureCfg.Mode, signals, userText)
+		w := map[string]any{
+			"memory_type":    "episodic",
+			"instance_id":    d.InstanceID.String(),
+			"action":         "ingest",
+			"capture_mode":   captureCfg.Mode,
+			"capture_reason": reason,
+			"importance":     signals.Total,
+			"signals": map[string]any{
+				"decision":   signals.Decision,
+				"preference": signals.Preference,
+				"constraint": signals.Constraint,
+				"continuity": signals.Continuity,
+				"novelty":    signals.Novelty,
+				"redundancy": signals.Redundancy,
+				"small_talk": signals.SmallTalk,
+			},
+		}
+		if cfgErr != nil {
+			w["config_error"] = cfgErr.Error()
+		}
+		if !save {
+			w["ok"] = true
+			w["action"] = "skip"
+			w["summary"] = "Skipped episodic write for this turn because the capture policy classified it as non-essential."
+			w["preview"] = trimRunesChat(text, 200)
+			w["where_to_view"] = "No new episodic row created."
+			writes = append(writes, w)
+			break
+		}
 		_, _, err := s.UnifiedIngest(ctx, agentID, userID, UnifiedIngestInput{
 			TargetMemoryType: "episodic",
 			Text:             text,
@@ -370,9 +413,7 @@ func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UU
 			SessionScope:     &sessionStr,
 			SourceLabel:      "agent_dashboard_chat",
 		})
-		w := map[string]any{"memory_type": "episodic", "ok": err == nil}
-		w["instance_id"] = d.InstanceID.String()
-		w["action"] = "ingest"
+		w["ok"] = err == nil
 		w["summary"] = "Saved this turn to episodic memory so the agent can recall it in future chats."
 		w["preview"] = trimRunesChat(text, 200)
 		w["where_to_view"] = "Open this episodic instance and check recent entries for the current chat scope."

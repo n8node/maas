@@ -22,6 +22,46 @@ import { getToken } from "@/lib/token";
 
 type EpisodicTab = "playground" | "episodes" | "timeline" | "decay" | "settings";
 
+type EpisodeCaptureMode = "auto_balanced" | "main_only" | "all_turns" | "user_starred";
+
+const EPISODE_CAPTURE_MODES: Array<{ value: EpisodeCaptureMode; label: string; description: string }> = [
+  {
+    value: "auto_balanced",
+    label: "Auto (balanced)",
+    description:
+      "Scores each turn using weighted signals and penalties, then stores only important episodes.",
+  },
+  {
+    value: "main_only",
+    label: "Main thoughts only",
+    description: "Saves only high-importance turns (strict threshold).",
+  },
+  {
+    value: "all_turns",
+    label: "All turns",
+    description: "Stores every user+assistant turn in episodic memory.",
+  },
+  {
+    value: "user_starred",
+    label: "Only user-starred",
+    description: "Stores only turns explicitly marked by the user (⭐, #save, !save).",
+  },
+];
+
+function compilePersonalEpisodePolicy(prompt: string): Record<string, unknown> {
+  const p = prompt.trim().toLowerCase();
+  if (!p) return {};
+  const has = (...words: string[]) => words.some((w) => p.includes(w));
+  return {
+    prefer_decisions: has("решил", "решили", "итог", "выбрали", "decision", "final"),
+    prefer_preferences: has("мне важно", "предпочита", "люблю", "prefer"),
+    prefer_constraints: has("дедлайн", "бюджет", "запрет", "ошибк", "риск", "limit", "deadline"),
+    prefer_continuity: has("следующ", "дальше", "план", "next step", "todo"),
+    ignore_smalltalk: has("болтов", "small talk", "привет", "greeting"),
+    strict_mode: has("только", "only", "исключительно"),
+  };
+}
+
 function formatCompactCount(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "0";
   if (n < 1000) return String(Math.floor(n));
@@ -128,6 +168,25 @@ export function EpisodicInstancePanels({
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [decayRunHint, setDecayRunHint] = useState<string | null>(null);
 
+  const episodeCaptureCfg = ((inst.config?.episode_capture ?? {}) as Record<string, unknown>) ?? {};
+  const storedCaptureModeRaw = episodeCaptureCfg.mode;
+  const storedCaptureMode: EpisodeCaptureMode =
+    storedCaptureModeRaw === "main_only" ||
+    storedCaptureModeRaw === "all_turns" ||
+    storedCaptureModeRaw === "user_starred" ||
+    storedCaptureModeRaw === "auto_balanced"
+      ? storedCaptureModeRaw
+      : "auto_balanced";
+  const storedPersonalPrompt =
+    typeof episodeCaptureCfg.personal_prompt === "string" ? episodeCaptureCfg.personal_prompt : "";
+
+  const [captureMode, setCaptureMode] = useState<EpisodeCaptureMode>(storedCaptureMode);
+  const [personalPrompt, setPersonalPrompt] = useState(storedPersonalPrompt);
+  const compiledPolicyPreview = useMemo(
+    () => compilePersonalEpisodePolicy(personalPrompt),
+    [personalPrompt],
+  );
+
   const decayCfg = ((inst.config?.decay ?? {}) as Record<string, unknown>) ?? {};
   const decayDailyStored =
     typeof decayCfg.daily_factor === "number" && Number.isFinite(decayCfg.daily_factor)
@@ -151,6 +210,11 @@ export function EpisodicInstancePanels({
     setDecayDailyFactor(Math.max(0.01, Math.min(0.3, df)));
     setDecayThreshold(th);
   }, [inst.id, decayDailyStored, decayThresholdStored]);
+
+  useEffect(() => {
+    setCaptureMode(storedCaptureMode);
+    setPersonalPrompt(storedPersonalPrompt);
+  }, [inst.id, storedCaptureMode, storedPersonalPrompt]);
 
   const biTemporalOn = useMemo(() => {
     const bt = inst.config?.bi_temporal as Record<string, unknown> | undefined;
@@ -307,6 +371,27 @@ export function EpisodicInstancePanels({
     try {
       await patchInstance(token, instanceId, {
         status: inst.status === "active" ? "paused" : "active",
+      });
+      onRefreshInstance();
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
+  async function onSaveEpisodeCapture() {
+    if (!token) return;
+    setSettingsBusy(true);
+    try {
+      const compiled = compiledPolicyPreview;
+      await patchInstance(token, instanceId, {
+        config: {
+          ...inst.config,
+          episode_capture: {
+            mode: captureMode,
+            personal_prompt: personalPrompt.trim(),
+            personal_policy: compiled,
+          },
+        },
       });
       onRefreshInstance();
     } finally {
@@ -844,6 +929,70 @@ export function EpisodicInstancePanels({
                     <span className="font-mono text-[11px] text-ink">{inst.id}</span>
                   </div>
                 </div>
+              </section>
+              <section className="rounded-[12px] border border-border bg-bg p-4 sm:p-5">
+                <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Episode capture</div>
+                <p className="mb-3 text-[12px] text-muted">
+                  Choose how episodic memory decides what is important enough to store after each chat turn.
+                </p>
+                <div className="space-y-2.5">
+                  {EPISODE_CAPTURE_MODES.map((m) => (
+                    <label key={m.value} className="block rounded-lg border border-border bg-bg2/40 px-3 py-2.5 text-[12px]">
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="radio"
+                          name="episode-capture-mode"
+                          value={m.value}
+                          checked={captureMode === m.value}
+                          onChange={() => setCaptureMode(m.value)}
+                          className="mt-0.5 h-3.5 w-3.5 accent-[#3b6d11]"
+                        />
+                        <div>
+                          <div className="font-medium text-ink">{m.label}</div>
+                          <div className="text-subtle">{m.description}</div>
+                          {m.value === "auto_balanced" ? (
+                            <ul className="mt-2 list-disc space-y-1 pl-4 text-[11px] text-subtle">
+                              <li>Decision signal: “решили”, “давай так”, “итог”, “выбрали” (+weight)</li>
+                              <li>User preference/profile: “мне важно…”, “я предпочитаю…” (+weight)</li>
+                              <li>Constraint/risk: дедлайн, бюджет, запрет, ошибка (+weight)</li>
+                              <li>Task continuity: влияет на будущие шаги (+weight)</li>
+                              <li>Novelty: новое относительно уже сохраненного (+weight)</li>
+                              <li>Redundancy penalty: почти дубль (-weight)</li>
+                              <li>Small-talk penalty: приветствия/бытовая болтовня (-weight)</li>
+                            </ul>
+                          ) : null}
+                        </div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+                <div className="mt-4">
+                  <label className="mb-1 block text-[12px] font-medium text-ink">Personal rule prompt</label>
+                  <p className="mb-2 text-[11px] text-subtle">
+                    Tell the system what should count as a main thought for your case. It will be compiled into algorithm settings.
+                  </p>
+                  <textarea
+                    value={personalPrompt}
+                    onChange={(e) => setPersonalPrompt(e.target.value)}
+                    rows={4}
+                    className="w-full rounded-lg border border-border2 bg-bg3 px-3 py-2 text-[12px] outline-none focus:border-[#888]"
+                    placeholder="Example: Save only decisions about budget, deadlines, and explicit user preferences. Ignore greetings."
+                  />
+                </div>
+                <div className="mt-3">
+                  <div className="mb-1 text-[11px] font-medium text-subtle">Compiled policy preview</div>
+                  <pre className="max-h-32 overflow-auto rounded-lg border border-border bg-bg2 p-2 text-[10px] text-subtle">
+{JSON.stringify(compiledPolicyPreview, null, 2)}
+                  </pre>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void onSaveEpisodeCapture()}
+                  disabled={settingsBusy}
+                  className="mt-3 rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                >
+                  {settingsBusy ? "Saving…" : "Save episode capture settings"}
+                </button>
               </section>
               <section className="rounded-[12px] border border-border bg-bg p-4 sm:p-5">
                 <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Danger zone</div>

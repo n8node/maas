@@ -1067,6 +1067,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                         <ul className="space-y-2">
                           {chatWriteRows.map((w, i) => {
                             const mt = String(w.memory_type ?? "");
+                            const action = String(w.action ?? "");
                             const ok = w.ok !== false;
                             const preview = typeof w.preview === "string" ? w.preview : "";
                             const summary = typeof w.summary === "string" ? w.summary : "";
@@ -1077,7 +1078,9 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                               <li key={i} className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px]">
                                 <div className="mb-1 flex items-center gap-2">
                                   <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
-                                  {ok ? (
+                                  {action === "skip" ? (
+                                    <span className="text-[11px] font-medium text-[#854f0b]">Skipped</span>
+                                  ) : ok ? (
                                     <span className="text-[11px] font-medium text-[#3b6d11]">Saved</span>
                                   ) : (
                                     <span className="text-[11px] font-medium text-error">Failed</span>
