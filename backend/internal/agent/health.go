@@ -26,9 +26,11 @@ type AgentLayerHealth struct {
 
 // UnifiedHealthReport aggregates memory-type-specific stats for each agent layer.
 type UnifiedHealthReport struct {
-	AgentID uuid.UUID          `json:"agent_id"`
-	Layers  []AgentLayerHealth `json:"layers"`
-	Summary string             `json:"summary"`
+	AgentID          uuid.UUID          `json:"agent_id"`
+	Layers           []AgentLayerHealth `json:"layers"`
+	Summary          string             `json:"summary"`
+	QueriesLast24h   int64              `json:"queries_last_24h"`
+	QueriesLast7d    int64              `json:"queries_last_7d"`
 }
 
 func ptrF64Health(v float64) *float64 {
@@ -177,9 +179,15 @@ func (s *Service) UnifiedHealth(ctx context.Context, agentID, userID uuid.UUID) 
 	if badN > 0 {
 		summary = fmt.Sprintf("%d ok, %d failed to load health", okN, badN)
 	}
+	var q24, q7 int64
+	if n24, n7, qerr := s.agentQueryCounts(ctx, userID, agentID); qerr == nil {
+		q24, q7 = n24, n7
+	}
 	return &UnifiedHealthReport{
-		AgentID: a.ID,
-		Layers:  out,
-		Summary: summary,
+		AgentID:        a.ID,
+		Layers:         out,
+		Summary:        summary,
+		QueriesLast24h: q24,
+		QueriesLast7d:  q7,
 	}, nil
 }

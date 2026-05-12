@@ -449,9 +449,11 @@ func (h *Agents) Health(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"agent_id": rep.AgentID.String(),
-			"summary":  rep.Summary,
-			"layers":   layers,
+			"agent_id":           rep.AgentID.String(),
+			"summary":            rep.Summary,
+			"layers":             layers,
+			"queries_last_24h":   rep.QueriesLast24h,
+			"queries_last_7d":    rep.QueriesLast7d,
 		},
 	})
 }

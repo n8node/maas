@@ -90,7 +90,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, des
 		return uuid.Nil, fmt.Errorf("name required")
 	}
 	if len(configJSON) == 0 {
-		configJSON = []byte(`{"merge_strategy":"weighted","max_context_tokens":8000,"final_synthesize":true}`)
+		configJSON = DefaultAgentConfigJSON()
 	}
 	var id uuid.UUID
 	err := s.pool.QueryRow(ctx, `

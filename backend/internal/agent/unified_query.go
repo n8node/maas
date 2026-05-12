@@ -48,11 +48,11 @@ type agentQueryRuntimeConfig struct {
 
 func parseAgentRuntimeConfig(raw json.RawMessage) agentQueryRuntimeConfig {
 	out := agentQueryRuntimeConfig{
-		MergeStrategy:    "weighted",
-		MaxContextTokens: 8000,
+		MergeStrategy:    DefaultMergeStrategy,
+		MaxContextTokens: DefaultMaxContextTokens,
 		SynthesisModel:   "",
 		LayerWeights:     map[string]float64{},
-		FinalSynthesize:  true,
+		FinalSynthesize:  DefaultFinalSynthesize(),
 	}
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
@@ -391,16 +391,18 @@ func (s *Service) UnifiedQuery(ctx context.Context, agentID uuid.UUID, userID uu
 		}
 	}
 
+	s.recordAgentQuery(ctx, userID, agentID, total, cfg.MergeStrategy, synth)
+
 	return &UnifiedQueryResult{
-		Query:           q,
-		Message:         finalMsg,
-		Layers:          out,
-		LayersUsed:      used,
-		LayersSkip:      skipped,
-		TotalTokens:     total,
-		MergeStrategy:   cfg.MergeStrategy,
-		Synthesized:     synth,
-		SynthesisModel:  cfg.SynthesisModel,
+		Query:            q,
+		Message:          finalMsg,
+		Layers:           out,
+		LayersUsed:       used,
+		LayersSkip:       skipped,
+		TotalTokens:      total,
+		MergeStrategy:    cfg.MergeStrategy,
+		Synthesized:      synth,
+		SynthesisModel:   cfg.SynthesisModel,
 		MaxContextTokens: cfg.MaxContextTokens,
 	}, nil
 }

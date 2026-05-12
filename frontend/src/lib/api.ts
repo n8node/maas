@@ -458,6 +458,8 @@ export type AgentHealthDTO = {
   agent_id: string;
   summary: string;
   layers: AgentHealthLayerDTO[];
+  queries_last_24h: number;
+  queries_last_7d: number;
 };
 
 function normalizeAgentHealth(raw: unknown): AgentHealthDTO | null {
@@ -488,7 +490,15 @@ function normalizeAgentHealth(raw: unknown): AgentHealthDTO | null {
         };
       })
     : [];
-  return { agent_id: agentId, summary, layers };
+  const q24 = o.queries_last_24h;
+  const q7 = o.queries_last_7d;
+  return {
+    agent_id: agentId,
+    summary,
+    layers,
+    queries_last_24h: typeof q24 === "number" ? q24 : Number(q24) || 0,
+    queries_last_7d: typeof q7 === "number" ? q7 : Number(q7) || 0,
+  };
 }
 
 export async function getAgentHealth(token: string, agentId: string): Promise<AgentHealthDTO | null> {

@@ -403,7 +403,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
   const pausedCount = sortedLayers.filter((l) => !l.enabled).length;
   const isAgentPaused = agent?.status === "paused";
-  const mergeStr = String(agent?.config?.merge_strategy ?? "weighted");
 
   const queryLayerMap = useMemo(() => {
     const m = new Map<string, QueryLayerRow>();
@@ -518,9 +517,9 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               sub: `${pausedCount} paused`,
             },
             {
-              value: mergeStr,
-              label: "MERGE",
-              sub: "strategy",
+              value: agentHealth != null ? String(agentHealth.queries_last_7d) : "—",
+              label: "QUERIES/7D",
+              sub: "unified POST /query",
             },
             {
               value: avgLayerHealthScore != null ? avgLayerHealthScore.toFixed(2) : "—",
@@ -926,9 +925,19 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                   mass, reflective average intensity. They are meant for quick comparison between layers, not a formal
                   SLA.
                 </p>
+                <dl className="mt-4 divide-y divide-border border-t border-border text-[12px]">
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <dt className="text-subtle">Unified queries (24h)</dt>
+                    <dd className="font-mono font-medium text-ink">{agentHealth?.queries_last_24h ?? "—"}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3 py-2.5">
+                    <dt className="text-subtle">Unified queries (7d)</dt>
+                    <dd className="font-mono font-medium text-ink">{agentHealth?.queries_last_7d ?? "—"}</dd>
+                  </div>
+                </dl>
                 <p className="mt-4 text-[12px] leading-relaxed text-subtle">
-                  Aggregated query counts and latency histograms for agents are not stored yet; use per-instance usage logs
-                  if you need historical throughput.
+                  Each successful <span className="font-mono text-[11px]">POST …/agents/:id/query</span> is recorded for
+                  this agent (tokens and merge strategy at time of call). Latency histograms are not stored yet.
                 </p>
                 {avgLayerHealthScore != null ? (
                   <p className="mt-4 border-t border-border pt-3 text-[12px] font-medium text-ink">
