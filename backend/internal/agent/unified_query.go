@@ -93,6 +93,7 @@ func parseAgentRuntimeConfig(raw json.RawMessage) agentQueryRuntimeConfig {
 			}
 		}
 	}
+	out.SynthesisModel = ResolveSynthesisModel(out.SynthesisModel)
 	return out
 }
 
