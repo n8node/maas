@@ -600,7 +600,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </nav>
         </div>
 
-        <div className={clsx(tab === "chat" ? "px-0 py-0" : "px-5 py-7 md:px-7")}>
+        <div className={clsx(tab === "chat" ? "bg-bg3 px-5 py-5 md:px-6" : "px-5 py-7 md:px-7")}>
           {err ? (
             <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
           ) : null}

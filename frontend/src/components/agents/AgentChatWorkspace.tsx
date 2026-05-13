@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import clsx from "clsx";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { MEMORY_INSTANCE_PILL_SPECS } from "@/components/instances/MemoryTypePillsRow";
 import {
@@ -77,14 +77,14 @@ function memoryTypeFromCitationToken(token: string): string | null {
   return null;
 }
 
-function citationClass(tag: string): string {
+function citationPillClass(tag: string): string {
   const t = tag.toLowerCase();
-  if (t.includes("rag")) return "text-[#185fa5] font-mono text-[11px] cursor-pointer hover:underline";
-  if (t.includes("wiki")) return "text-[#534ab7] font-mono text-[11px] cursor-pointer hover:underline";
-  if (t.includes("ep") || t.includes("episodic")) return "text-[#3b6d11] font-mono text-[11px] cursor-pointer hover:underline";
-  if (t.includes("wk") || t.includes("working")) return "text-[#854f0b] font-mono text-[11px] cursor-pointer hover:underline";
-  if (t.includes("rf") || t.includes("reflective")) return "text-[#993556] font-mono text-[11px] cursor-pointer hover:underline";
-  return "text-accent font-mono text-[11px] cursor-pointer hover:underline";
+  if (t.includes("rag")) return "bg-[#e6f1fb] text-[#185fa5]";
+  if (t.includes("wiki")) return "bg-[#eeedfe] text-[#534ab7]";
+  if (t.includes("ep") || t.includes("episodic")) return "bg-[#eaf3de] text-[#3b6d11]";
+  if (t.includes("wk") || t.includes("working")) return "bg-[#faeeda] text-[#854f0b]";
+  if (t.includes("rf") || t.includes("reflective")) return "bg-[#fbeaf0] text-[#993556]";
+  return "bg-[#e6f1fb] text-[#185fa5]";
 }
 
 function renderRichMessage(
@@ -106,7 +106,10 @@ function renderRichMessage(
       <button
         key={`c-${key++}`}
         type="button"
-        className={citationClass(token)}
+        className={clsx(
+          "mx-0.5 inline align-baseline rounded px-1 py-px font-mono text-[10px] font-medium leading-none hover:opacity-90",
+          citationPillClass(token),
+        )}
         onClick={() => onCitationClick?.(mt ? mt.toLowerCase() : null, token)}
       >
         {token}
@@ -149,6 +152,23 @@ function metaWrites(meta: unknown): Record<string, unknown>[] {
   const w = (meta as Record<string, unknown>).writes;
   if (!Array.isArray(w)) return [];
   return w as Record<string, unknown>[];
+}
+
+/** Badge in inspector rows — matches design/33-agent-chat.html `.cb` */
+function layerBadgeSpec(mt: string): { short: string; bg: string; col: string } {
+  const s = mt.toLowerCase();
+  if (s === "rag") return { short: "RAG", bg: "#e6f1fb", col: "#185fa5" };
+  if (s === "wiki") return { short: "WK", bg: "#eeedfe", col: "#534ab7" };
+  if (s === "episodic") return { short: "Ep", bg: "#eaf3de", col: "#3b6d11" };
+  if (s === "working") return { short: "Wk", bg: "#faeeda", col: "#854f0b" };
+  if (s === "reflective") return { short: "Rf", bg: "#fbeaf0", col: "#993556" };
+  if (s === "graph") return { short: "Gr", bg: "#faece7", col: "#993c1d" };
+  return { short: "•", bg: "#f3f2ef", col: "#888780" };
+}
+
+function pipelineStageLabel(step: string): string {
+  if (step === "Synthesise") return "Synth";
+  return step;
 }
 
 type Props = {
@@ -411,481 +431,559 @@ export function AgentChatWorkspace({ agent, token, sortedLayers }: Props) {
 
   const activeChat = chats.find((c) => c.id === chatId);
 
-  return (
-    <div className="flex min-h-[72vh] flex-col border border-border bg-bg">
-      {/* Top bar — agent + actions */}
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-bg px-4 py-3 md:px-5">
-        <div className="min-w-0">
-          <div className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Agent chat</div>
-          <h2 className="mt-0.5 truncate text-[15px] font-medium text-ink">{agent.name}</h2>
-          <p className="mt-0.5 max-w-xl text-[11px] text-subtle">
-            Scoped thread with inline citations and per-turn memory inspector. Session id is the chat id.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void copySnippet()}
-            className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
-          >
-            {snippetOpen ? "Copied" : "API snippet"}
-          </button>
-          <button
-            type="button"
-            disabled={!chatId || busy}
-            onClick={() => void handleClearChat()}
-            className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
-          >
-            Clear thread
-          </button>
-        </div>
-      </div>
+  function pipelineStageState(i: number): "done" | "active" | "queued" {
+    if (busy) {
+      if (pipelineTick > i) return "done";
+      if (pipelineTick === i) return "active";
+      return "queued";
+    }
+    return inspectMeta ? "done" : "queued";
+  }
 
-      <div className="grid flex-1 grid-cols-1 gap-0 lg:grid-cols-12 lg:divide-x lg:divide-border">
-        {/* Sessions column */}
-        <aside className="flex flex-col border-b border-border lg:col-span-3 lg:border-b-0 lg:bg-bg2/40">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
-            <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Sessions</span>
+  return (
+    <div className="min-h-0 font-sans text-[13px] text-ink antialiased">
+      <div className="overflow-hidden rounded-[12px] border border-[#e8e7e3] bg-white shadow-[0_1px_0_rgba(0,0,0,.03)]">
+        {/* Card header — design/33-agent-chat.html .card-h */}
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#e8e7e3] px-4 py-3.5 md:px-4">
+          <div className="min-w-0 max-w-[min(100%,640px)]">
+            <div className="text-[10px] font-medium uppercase tracking-[0.08em] text-[#888780]">Agent memory chat</div>
+            <h2 className="mt-1 truncate text-[15px] font-medium text-[#1a1a1a]">{agent.name}</h2>
+            <p className="mt-1 text-[11px] leading-[1.45] text-[#5f5e5a]">
+              Scoped thread with inline citations. Session id equals chat id. Use scope for API user_id.
+            </p>
+            <div className="mt-2.5 inline-flex overflow-hidden rounded-lg border border-[#d3d1c7]">
+              <span className="border-r border-[#d3d1c7] bg-[#f8f8f7] px-[13px] py-[5px] text-[12px] text-[#5f5e5a]">
+                Playground
+              </span>
+              <span className="border-r border-[#d3d1c7] bg-[#1a1a1a] px-[13px] py-[5px] text-[12px] font-normal text-white">
+                Chat
+              </span>
+              <span className="bg-[#f8f8f7] px-[13px] py-[5px] text-[12px] text-[#5f5e5a]">Layers</span>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={busy}
-              onClick={() => void handleNewChat()}
-              className="rounded-lg bg-ink px-2.5 py-1 text-[11px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+              onClick={() => void copySnippet()}
+              className="rounded-[5px] border border-[#d3d1c7] bg-transparent px-2.5 py-1 text-[11px] text-[#5f5e5a] hover:bg-[#f8f8f7] disabled:opacity-50"
             >
-              New chat
+              {snippetOpen ? "Copied" : "API snippet"}
+            </button>
+            <button
+              type="button"
+              disabled={!chatId || busy}
+              onClick={() => void handleClearChat()}
+              className="rounded-[5px] border border-[#d3d1c7] bg-transparent px-2.5 py-1 text-[11px] text-[#5f5e5a] hover:bg-[#f8f8f7] disabled:opacity-50"
+            >
+              Clear thread
             </button>
           </div>
-          <div className="max-h-[min(52vh,560px)] flex-1 overflow-y-auto px-2 py-2">
-            {chats.length === 0 ? (
-              <p className="px-2 py-3 text-[12px] text-subtle">No chats yet. Create one to start.</p>
-            ) : (
-              [...groups.entries()].map(([scopeLabel, rows]) => (
-                <div key={scopeLabel} className="mb-4">
-                  <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">
-                    Scope · {scopeLabel}
-                  </div>
-                  <ul className="space-y-1">
-                    {rows.map((c) => (
-                      <li key={c.id}>
-                        <div className="flex items-stretch gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => selectChatRow(c)}
-                            className={clsx(
-                              "min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-left text-[12px] transition-colors",
-                              chatId === c.id
-                                ? "border-ink bg-bg font-medium text-ink shadow-sm"
-                                : "border-border bg-bg text-ink hover:border-border2",
-                            )}
-                          >
-                            <span className="line-clamp-2">{c.title?.trim() ? c.title : "Untitled chat"}</span>
-                            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] text-muted">
-                              <span>{formatAgentDate(c.updated_at || c.created_at)}</span>
-                              <span className="rounded bg-[#e6f1fb] px-1.5 py-px font-medium text-[#185fa5]">
-                                {c.message_count ?? 0} msg
-                              </span>
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete chat"
-                            disabled={busy}
-                            onClick={() => void handleDeleteChat(c.id)}
-                            className="shrink-0 rounded border border-border2 px-1.5 text-[11px] text-error hover:bg-error-bg disabled:opacity-50"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))
-            )}
-          </div>
-        </aside>
+        </div>
 
-        {/* Thread + pipeline */}
-        <section className="flex min-h-[320px] flex-col lg:col-span-5">
-          <div className="border-b border-border px-3 py-2.5 md:px-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Scope</span>
-              <input
-                className="h-[30px] min-w-[160px] flex-1 rounded-lg border border-border2 bg-bg px-2 font-mono text-[11px] outline-none focus:border-ink"
-                placeholder="user_id (API scope)"
-                value={chatUserScope}
-                onChange={(e) => setChatUserScope(e.target.value)}
-                disabled={!chatId || busy}
-              />
-              {activeChat?.id ? (
-                <span className="rounded border border-border2 bg-bg2 px-2 py-0.5 font-mono text-[10px] text-subtle">
-                  session: {activeChat.id.slice(0, 8)}…
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Pipeline */}
-          <div className="border-b border-border bg-bg2/30 px-3 py-2 md:px-4">
-            <div className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Pipeline</div>
-            <div className="flex flex-wrap gap-1.5">
-              {PIPELINE_STEPS.map((step, i) => {
-                const active = busy ? pipelineTick > i : !!inspectMeta;
-                const current = busy && pipelineTick === i;
-                return (
-                  <div
-                    key={step}
-                    className={clsx(
-                      "flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium",
-                      current
-                        ? "border-ink bg-bg text-ink"
-                        : active
-                          ? "border-[#c5deb0] bg-[#eaf3de] text-[#3b6d11]"
-                          : "border-border bg-bg text-subtle",
-                    )}
-                  >
-                    <span className={active ? "text-[#639922]" : "text-text3"}>{active ? "✓" : "○"}</span>
-                    {step}
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-subtle">
-              <span>
-                <span className="font-medium text-ink">{lastTurnMs != null ? `${lastTurnMs} ms` : "—"}</span> round-trip
-              </span>
-              <span>
-                <span className="font-medium text-ink">{whyRows.length}</span> layers used
-              </span>
-              <span>
-                <span className="font-medium text-ink">{tokensLlm || "—"}</span> chat tokens
-              </span>
-            </div>
-          </div>
-
-          {/* Influence bar */}
-          {layerTraceRows.length > 0 ? (
-            <div className="border-b border-border px-3 py-2 md:px-4">
-              <div className="mb-1 text-[10px] font-medium uppercase tracking-[0.08em] text-muted">Influence by layer</div>
-              <div className="flex h-2 w-full overflow-hidden rounded-full bg-border">
-                {layerTraceRows.map((row, idx) => {
-                  const mt = String(row.memory_type ?? "");
-                  const dot = memoryDot(mt);
-                  const imp = String(row.impact ?? "none");
-                  const fl = impactFlex(imp);
-                  const mtl = mt.toLowerCase();
-                  return (
-                    <div
-                      key={`${String(row.instance_id)}-${idx}`}
-                      title={`${prettyMemoryName(mt)} · ${impactLabel(imp)}`}
-                      className="h-full min-w-[3px] shrink transition-opacity"
-                      style={{
-                        flexGrow: fl,
-                        flexBasis: 0,
-                        backgroundColor: dot.col,
-                        opacity:
-                          inspectorLayerFocus != null && inspectorLayerFocus !== mtl ? 0.35 : 1,
-                      }}
-                    />
-                  );
-                })}
-              </div>
-              <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-subtle">
-                {layerTraceRows.map((row, idx) => {
-                  const mt = String(row.memory_type ?? "");
-                  const dot = memoryDot(mt);
-                  return (
-                    <span key={`leg-${idx}`} className="inline-flex items-center gap-1">
-                      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dot.col }} />
-                      {prettyMemoryName(mt)}
-                    </span>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-4">
-            {!chatId ? (
-              <p className="text-[13px] text-subtle">Select or create a chat.</p>
-            ) : (
-              <div className="space-y-3">
-                {chatMessages.map((m) => (
-                  <div key={m.id} className={clsx(m.role === "user" ? "flex justify-end" : "flex justify-start")}>
-                    <div
-                      className={clsx(
-                        "max-w-[min(100%,520px)] rounded-xl border px-3 py-2 text-[13px] leading-relaxed",
-                        m.role === "user"
-                          ? "border-border bg-bg2 text-ink"
-                          : selectedAssistantId === m.id
-                            ? "border-ink bg-bg shadow-sm"
-                            : "border-border bg-bg",
-                      )}
-                    >
-                      {m.role === "assistant" ? (
-                        <button
-                          type="button"
-                          className="mb-1 block w-full text-left text-[10px] font-medium uppercase tracking-wide text-muted hover:text-ink"
-                          onClick={() => {
-                            setSelectedAssistantId(m.id);
-                            setInspectorLayerFocus(null);
-                          }}
-                        >
-                          Assistant · inspect
-                        </button>
-                      ) : (
-                        <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">You</div>
-                      )}
-                      {m.role === "user" &&
-                      m.meta &&
-                      typeof m.meta === "object" &&
-                      (m.meta as Record<string, unknown>).starred_for_episode === true ? (
-                        <div className="mb-1.5 inline-flex items-center gap-1 rounded bg-[#faeeda] px-2 py-0.5 text-[10px] font-medium text-[#854f0b]">
-                          ⭐ Saved to episodic (manual star)
-                        </div>
-                      ) : null}
-                      {m.role === "assistant" ? (
-                        <div>
-                          {renderRichMessage(m.content, (mtype) =>
-                            setInspectorLayerFocus(mtype ?? null),
-                          )}
-                        </div>
-                      ) : (
-                        <div className="whitespace-pre-wrap">{m.content}</div>
-                      )}
-                      {m.role === "assistant" && metaWrites(m.meta).length > 0 ? (
-                        <div className="mt-2 flex flex-wrap gap-1 border-t border-border pt-2">
-                          {metaWrites(m.meta).map((w, i) => {
-                            const mt = String(w.memory_type ?? "");
-                            const ok = w.ok !== false;
-                            const dot = memoryDot(mt);
-                            return (
-                              <span
-                                key={i}
-                                className={clsx(
-                                  "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium",
-                                  ok ? "border-[#c5deb0] bg-[#eaf3de]" : "border-error-border bg-error-bg",
-                                )}
-                                style={{ color: dot.col }}
-                              >
-                                Memory saved · {prettyMemoryName(mt)}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="border-t border-border bg-bg px-3 py-3 md:px-4">
-            <textarea
-              className="mb-2 min-h-[80px] w-full resize-y rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] text-ink outline-none focus:border-ink"
-              placeholder="Message…"
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              disabled={busy || !chatId}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                  e.preventDefault();
-                  void handleSendChat();
-                }
-              }}
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] text-muted">Ctrl+Enter to send · citations focus inspector</span>
+        <div className="grid min-h-[560px] grid-cols-1 lg:grid-cols-[232px_minmax(0,1fr)_308px]">
+          {/* Sessions — left col */}
+          <aside className="flex min-h-[320px] flex-col border-b border-[#e8e7e3] lg:min-h-0 lg:border-b-0 lg:border-r">
+            <div className="flex items-center justify-between border-b border-[#e8e7e3] bg-[#f8f8f7] px-3.5 py-2.5">
+              <span className="text-[11px] font-medium uppercase tracking-[0.05em] text-[#5f5e5a]">Sessions</span>
               <button
                 type="button"
-                disabled={busy || !chatInput.trim() || !chatId}
-                onClick={() => void handleSendChat()}
-                className="rounded-lg bg-ink px-4 py-1.5 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                disabled={busy}
+                onClick={() => void handleNewChat()}
+                className="rounded-[5px] border border-[#1a1a1a] bg-[#1a1a1a] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
               >
-                Send
+                New chat
               </button>
             </div>
-          </div>
-        </section>
-
-        {/* Inspector */}
-        <aside className="flex flex-col border-t border-border bg-bg lg:col-span-4 lg:border-t-0">
-          <div className="border-b border-border px-3 py-2.5 md:px-4">
-            <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Memory inspector</h3>
-            <p className="mt-0.5 text-[11px] text-subtle">
-              Select an assistant message in the thread to view retrieval trace and saves for that reply.
-            </p>
-          </div>
-          <div className="max-h-[min(64vh,640px)] flex-1 overflow-y-auto px-3 py-3 md:px-4">
-            {err ? <div className="mb-3 text-[12px] text-error">{err}</div> : null}
-            {!inspectMeta ? (
-              <p className="text-[12px] text-subtle">Click “Assistant · inspect” on a reply, or send a message first.</p>
-            ) : (
-              <div className="space-y-4">
-                <div>
-                  <div className="mb-2 text-[10px] font-medium uppercase text-muted">Evidence by layer</div>
-                  {whyRows.length === 0 ? (
-                    <p className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px] text-subtle">
-                      No layer contributed grounded context for this reply.
-                    </p>
-                  ) : (
-                    <ul className="space-y-2">
-                      {whyRows.map((row, idx) => {
-                        const mt = String(row.memory_type ?? "");
-                        const dot = memoryDot(mt);
-                        const impact = String(row.impact ?? "none");
-                        const preview = typeof row.evidence_preview === "string" ? row.evidence_preview : "";
-                        const summary = typeof row.summary === "string" ? row.summary : "";
-                        const focused =
-                          inspectorLayerFocus != null && inspectorLayerFocus === mt.toLowerCase();
-                        return (
-                          <li
-                            key={`${String(row.instance_id ?? idx)}-${idx}`}
-                            className={clsx(
-                              "rounded-xl border bg-bg2/50 px-2.5 py-2",
-                              focused ? "border-ink ring-1 ring-ink/20" : "border-border",
-                            )}
-                          >
-                            <details open={focused}>
-                              <summary className="cursor-pointer list-none">
-                                <div className="flex items-center gap-2">
-                                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: dot.col }} />
-                                  <span className="font-medium text-[12px] text-ink">{prettyMemoryName(mt)}</span>
-                                  <span className={clsx("ml-auto text-[11px] font-medium", impactClass(impact))}>
-                                    {impactLabel(impact)}
-                                  </span>
-                                </div>
-                              </summary>
-                              {summary ? <p className="mt-1.5 text-[11px] text-subtle">{summary}</p> : null}
-                              {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
-                            </details>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-
-                <div>
-                  <div className="mb-2 text-[10px] font-medium uppercase text-muted">Saved after this reply</div>
-                  {writeRows.length === 0 ? (
-                    <p className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px] text-subtle">
-                      No automatic memory writes for this turn.
-                    </p>
-                  ) : (
-                    <ul className="space-y-2">
-                      {writeRows.map((w, i) => {
-                        const mt = String(w.memory_type ?? "");
-                        const action = String(w.action ?? "");
-                        const isEpisodic = mt.toLowerCase() === "episodic";
-                        const turn =
-                          selectedAssistantId != null ? completedTurnForAssistant(selectedAssistantId) : null;
-                        const manuallySaved = isEpisodic && turn?.saved === true;
-                        const ok = w.ok !== false;
-                        const effectiveAction = manuallySaved ? "manual_save" : action;
-                        const effectiveOk = manuallySaved ? true : ok;
-                        const preview = typeof w.preview === "string" ? w.preview : "";
-                        const summary =
-                          manuallySaved
-                            ? "Saved manually from inspector as one completed user + assistant turn."
-                            : typeof w.summary === "string"
-                              ? w.summary
-                              : "";
-                        const where = typeof w.where_to_view === "string" ? w.where_to_view : "";
-                        const iid = typeof w.instance_id === "string" ? w.instance_id : "";
-                        const key = typeof w.key === "string" ? w.key : "";
-                        return (
-                          <li key={i} className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px]">
-                            <div className="mb-1 flex items-center gap-2">
-                              <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
-                              {effectiveAction === "skip" ? (
-                                <span className="text-[11px] font-medium text-[#854f0b]">Skipped</span>
-                              ) : effectiveOk ? (
-                                <span className="text-[11px] font-medium text-[#3b6d11]">Saved</span>
-                              ) : (
-                                <span className="text-[11px] font-medium text-error">Failed</span>
-                              )}
-                            </div>
-                            {summary ? <p className="text-[11px] text-subtle">{summary}</p> : null}
-                            {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
-                            {typeof w.error === "string" && w.error ? (
-                              <p className="mt-1 text-[11px] text-error">{w.error}</p>
-                            ) : null}
-                            {isEpisodic && effectiveAction === "skip" ? (
-                              <div className="mt-2">
-                                <button
-                                  type="button"
-                                  disabled={busy || !chatId || !turn}
-                                  onClick={() => void handleManualSaveEpisodeTurn()}
-                                  className="rounded border border-[#d5b468] bg-[#faeeda] px-2 py-1 text-[10px] font-medium text-[#854f0b] disabled:opacity-50"
-                                >
-                                  ⭐ Save this completed turn
-                                </button>
-                              </div>
-                            ) : null}
-                            <div className="mt-2 flex flex-wrap items-center gap-2">
-                              {iid ? (
-                                <Link
-                                  href={`/instances/${iid}`}
-                                  className="rounded border border-border2 bg-bg px-2 py-1 text-[10px] font-medium text-ink hover:bg-bg2"
-                                >
-                                  Open instance
-                                </Link>
-                              ) : null}
-                              {key ? (
-                                <span className="rounded border border-border2 bg-bg px-2 py-1 font-mono text-[10px] text-subtle">
-                                  key: {key}
-                                </span>
-                              ) : null}
-                              {where ? <span className="text-[10px] text-subtle">{where}</span> : null}
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
-
-                {notUsedRows.length > 0 ? (
-                  <div>
-                    <div className="mb-2 text-[10px] font-medium uppercase text-muted">Not used this turn</div>
+            <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f8f7] px-2 py-2">
+              {chats.length === 0 ? (
+                <p className="px-2 py-4 text-[12px] text-[#888780]">No chats yet. Create one to start.</p>
+              ) : (
+                [...groups.entries()].map(([scopeLabel, rows]) => (
+                  <div key={scopeLabel} className="mb-3">
+                    <div className="px-2 py-2 text-[10px] font-medium uppercase tracking-[0.06em] text-[#888780]">
+                      Scope · {scopeLabel}
+                    </div>
                     <ul className="space-y-1.5">
-                      {notUsedRows.map((row, idx) => {
-                        const mt = String(row.memory_type ?? "");
-                        const st = String(row.status ?? "");
-                        const summary = typeof row.summary === "string" ? row.summary : "";
-                        return (
-                          <li key={`${mt}-${idx}`} className="text-[11px] text-subtle">
-                            <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
-                            {` · ${st}`}
-                            {summary ? ` · ${summary}` : ""}
-                          </li>
-                        );
-                      })}
+                      {rows.map((c) => (
+                        <li key={c.id}>
+                          <div className="flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => selectChatRow(c)}
+                              className={clsx(
+                                "min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-left font-sans transition-colors",
+                                chatId === c.id
+                                  ? "border-[#1a1a1a] bg-white font-medium text-[#1a1a1a]"
+                                  : "border-[#e8e7e3] bg-white text-[#1a1a1a] hover:border-[#d3d1c7] hover:bg-[#f8f8f7]",
+                              )}
+                            >
+                              <div className="line-clamp-2 text-[12px] font-medium leading-snug">
+                                {c.title?.trim() ? c.title : "Untitled chat"}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10px] text-[#888780]">
+                                <span>{formatAgentDate(c.updated_at || c.created_at)}</span>
+                                <span className="rounded-[6px] bg-[#e6f1fb] px-1.5 py-px font-medium text-[#185fa5]">
+                                  {c.message_count ?? 0} msg
+                                </span>
+                              </div>
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete chat"
+                              disabled={busy}
+                              onClick={() => void handleDeleteChat(c.id)}
+                              className="flex w-7 shrink-0 items-center justify-center rounded-lg border border-[#d3d1c7] bg-white text-[14px] leading-none text-[#a32d2d] hover:bg-[#fcebeb] disabled:opacity-50"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        </li>
+                      ))}
                     </ul>
                   </div>
+                ))
+              )}
+            </div>
+          </aside>
+
+          {/* Thread center */}
+          <section className="flex min-h-[320px] flex-col border-b border-[#e8e7e3] lg:min-h-0 lg:border-b-0 lg:border-r">
+            <div className="border-b border-[#e8e7e3] bg-white px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">Scope</span>
+                <input
+                  className="h-[30px] min-w-[120px] flex-1 rounded-lg border border-[#d3d1c7] bg-white px-[9px] text-[12px] text-[#1a1a1a] outline-none focus:border-[#888780]"
+                  placeholder="user_id (optional)"
+                  value={chatUserScope}
+                  onChange={(e) => setChatUserScope(e.target.value)}
+                  disabled={!chatId || busy}
+                />
+                {activeChat?.id ? (
+                  <span className="rounded border border-[#d3d1c7] bg-[#f8f8f7] px-2 py-0.5 font-mono text-[10px] text-[#888780]">
+                    session: {activeChat.id.slice(0, 8)}…
+                  </span>
                 ) : null}
-
-                <details className="rounded-lg border border-border bg-bg2/40 px-2.5 py-2">
-                  <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-wide text-subtle">
-                    Technical meta
-                  </summary>
-                  <pre className="mt-2 max-h-48 overflow-auto rounded bg-bg p-2 text-[10px] text-subtle">
-                    {JSON.stringify(inspectMeta, null, 2)}
-                  </pre>
-                </details>
               </div>
-            )}
-          </div>
-        </aside>
-      </div>
+            </div>
 
-      <div className="border-t border-border bg-bg2/30 px-3 py-2 text-[10px] text-subtle">
-        Layers configured: {sortedLayers.filter((l) => l.enabled).length}/{sortedLayers.length} enabled ·{" "}
-        {sortedLayers.map((l) => prettyMemoryName(l.memory_type)).join(", ") || "—"}
+            <div className="border-b border-[#e8e7e3] bg-[#f8f8f7] px-3.5 py-2.5">
+              <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">Query pipeline</div>
+              <div className="mt-2 flex items-center">
+                {PIPELINE_STEPS.map((_, i) => {
+                  const st = pipelineStageState(i);
+                  const segDone = busy ? pipelineTick > i : !!inspectMeta;
+                  return (
+                    <Fragment key={i}>
+                      <div
+                        className={clsx(
+                          "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border text-[8px] leading-none",
+                          st === "done" && "border-[#1a1a1a] bg-[#1a1a1a] text-white",
+                          st === "active" && "border-[#ba7517] bg-[#faeeda] text-transparent",
+                          st === "queued" && "border-[#e8e7e3] bg-white text-transparent",
+                        )}
+                      >
+                        {st === "done" ? "✓" : ""}
+                      </div>
+                      {i < PIPELINE_STEPS.length - 1 ? (
+                        <div
+                          className={clsx(
+                            "mx-0 min-h-px min-w-[4px] flex-1",
+                            segDone ? "bg-[#1a1a1a]" : "bg-[#e8e7e3]",
+                          )}
+                          style={{ height: 1 }}
+                        />
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+              </div>
+              <div className="mt-1 flex justify-between px-0.5">
+                {PIPELINE_STEPS.map((step) => (
+                  <span
+                    key={step}
+                    className="flex-1 text-center text-[8px] text-[#888780]"
+                    title={step}
+                  >
+                    {pipelineStageLabel(step)}
+                  </span>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 pt-2.5 text-[11px] text-[#5f5e5a]">
+                <span>
+                  <span className="font-medium text-[#1a1a1a]">{lastTurnMs != null ? lastTurnMs : "—"}</span> ms
+                  round-trip
+                </span>
+                <span>
+                  <span className="font-medium text-[#1a1a1a]">{whyRows.length}</span> layers used
+                </span>
+                <span>
+                  <span className="font-medium text-[#1a1a1a]">{tokensLlm || "—"}</span> chat tokens
+                </span>
+              </div>
+            </div>
+
+            {layerTraceRows.length > 0 ? (
+              <div className="border-b border-[#e8e7e3] bg-white px-3.5 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">
+                  Influence by layer
+                </div>
+                <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-md bg-[#e8e7e3]">
+                  {layerTraceRows.map((row, idx) => {
+                    const mt = String(row.memory_type ?? "");
+                    const dot = memoryDot(mt);
+                    const imp = String(row.impact ?? "none");
+                    const fl = impactFlex(imp);
+                    const mtl = mt.toLowerCase();
+                    return (
+                      <div
+                        key={`${String(row.instance_id)}-${idx}`}
+                        title={`${prettyMemoryName(mt)} · ${impactLabel(imp)}`}
+                        className="h-full min-w-[3px] shrink-0 transition-opacity"
+                        style={{
+                          flexGrow: fl,
+                          flexBasis: 0,
+                          backgroundColor: dot.col,
+                          opacity:
+                            inspectorLayerFocus != null && inspectorLayerFocus !== mtl ? 0.35 : 1,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-1 text-[10px] text-[#888780]">
+                  {layerTraceRows.map((row, idx) => {
+                    const mt = String(row.memory_type ?? "");
+                    const dot = memoryDot(mt);
+                    return (
+                      <span key={`leg-${idx}`} className="inline-flex items-center gap-1">
+                        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: dot.col }} />
+                        {prettyMemoryName(mt)}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+              {!chatId ? (
+                <p className="text-[12px] text-[#888780]">Select or create a chat.</p>
+              ) : (
+                <div className="space-y-1.5">
+                  {chatMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className={clsx("flex", m.role === "user" ? "justify-end" : "justify-start")}
+                    >
+                      <div
+                        className={clsx(
+                          "max-w-[92%] rounded-[12px] border px-3 py-2.5 text-[12px] leading-[1.6] text-[#1a1a1a]",
+                          m.role === "user" ? "border-[#e8e7e3] bg-[#f8f8f7]" : "border-[#e8e7e3] bg-white",
+                          m.role === "assistant" && selectedAssistantId === m.id && "border-[#1a1a1a] shadow-[0_0_0_1px_rgba(26,26,26,0.06)]",
+                        )}
+                      >
+                        {m.role === "assistant" ? (
+                          <button
+                            type="button"
+                            className="mb-1.5 block w-full cursor-pointer text-left text-[10px] font-medium uppercase tracking-[0.06em] text-[#888780] hover:text-[#1a1a1a]"
+                            onClick={() => {
+                              setSelectedAssistantId(m.id);
+                              setInspectorLayerFocus(null);
+                            }}
+                          >
+                            Assistant
+                          </button>
+                        ) : (
+                          <div className="mb-1.5 text-[10px] font-medium uppercase tracking-[0.06em] text-[#888780]">
+                            You
+                          </div>
+                        )}
+                        {m.role === "user" &&
+                        m.meta &&
+                        typeof m.meta === "object" &&
+                        (m.meta as Record<string, unknown>).starred_for_episode === true ? (
+                          <div className="mb-1.5 inline-flex items-center gap-1 rounded bg-[#faeeda] px-2 py-0.5 text-[10px] font-medium text-[#854f0b]">
+                            ⭐ Saved to episodic (manual star)
+                          </div>
+                        ) : null}
+                        {m.role === "assistant" ? (
+                          <div className="text-[12px] leading-[1.6]">
+                            {renderRichMessage(m.content, (mtype) => setInspectorLayerFocus(mtype ?? null))}
+                          </div>
+                        ) : (
+                          <div className="whitespace-pre-wrap">{m.content}</div>
+                        )}
+                        {m.role === "assistant" && metaWrites(m.meta).length > 0 ? (
+                          <div className="mt-2.5 flex flex-wrap gap-1.5 border-t border-[#e8e7e3] pt-2.5">
+                            {metaWrites(m.meta).map((w, i) => {
+                              const mt = String(w.memory_type ?? "");
+                              const ok = w.ok !== false;
+                              return (
+                                <span
+                                  key={i}
+                                  className={clsx(
+                                    "inline-flex items-center rounded-[10px] border px-2 py-0.5 text-[10px] font-medium",
+                                    ok ? "border-[#c5deb0] bg-[#eaf3de] text-[#3b6d11]" : "border-[#f09595] bg-[#fcebeb] text-[#a32d2d]",
+                                  )}
+                                >
+                                  Memory saved · {prettyMemoryName(mt)}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-[#e8e7e3] bg-white px-3.5 py-3">
+              <textarea
+                className="mb-2 min-h-[88px] w-full resize-y rounded-lg border border-[#d3d1c7] bg-white px-[9px] py-2 text-[12px] leading-[1.5] text-[#1a1a1a] outline-none focus:border-[#888780]"
+                placeholder="Message…"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                disabled={busy || !chatId}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    void handleSendChat();
+                  }
+                }}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-[#888780]">
+                  Ctrl+Enter to send · Citations focus inspector
+                </span>
+                <button
+                  type="button"
+                  disabled={busy || !chatInput.trim() || !chatId}
+                  onClick={() => void handleSendChat()}
+                  className="rounded-lg bg-[#1a1a1a] px-4 py-2 text-[13px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  Send
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Inspector */}
+          <aside className="flex min-h-[280px] flex-col lg:min-h-0">
+            <div className="border-b border-[#e8e7e3] px-3.5 py-3">
+              <h3 className="text-[11px] font-medium uppercase tracking-[0.05em] text-[#5f5e5a]">
+                Memory inspector
+              </h3>
+              <p className="mt-1.5 text-[11px] leading-[1.45] text-[#888780]">
+                Select an assistant turn to inspect retrieval trace and memory writes.
+              </p>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
+              {err ? <div className="mb-3 text-[12px] text-[#a32d2d]">{err}</div> : null}
+              {!inspectMeta ? (
+                <p className="text-[12px] text-[#888780]">
+                  Send a message or click an Assistant bubble to inspect that reply.
+                </p>
+              ) : (
+                <div className="space-y-3.5">
+                  <div>
+                    <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">
+                      Evidence by layer
+                    </div>
+                    {whyRows.length === 0 ? (
+                      <p className="rounded-lg border border-[#e8e7e3] bg-[#f8f8f7] px-2.5 py-2 text-[12px] text-[#888780]">
+                        No layer contributed grounded context for this reply.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {whyRows.map((row, idx) => {
+                          const mt = String(row.memory_type ?? "");
+                          const badge = layerBadgeSpec(mt);
+                          const impact = String(row.impact ?? "none");
+                          const preview =
+                            typeof row.evidence_preview === "string" ? row.evidence_preview : "";
+                          const summary = typeof row.summary === "string" ? row.summary : "";
+                          const focused =
+                            inspectorLayerFocus != null &&
+                            inspectorLayerFocus === mt.toLowerCase();
+                          return (
+                            <li
+                              key={`${String(row.instance_id ?? idx)}-${idx}`}
+                              className={clsx(
+                                "flex gap-2 rounded-lg border bg-white px-2.5 py-2",
+                                focused ? "border-[#1a1a1a]" : "border-[#e8e7e3]",
+                              )}
+                            >
+                              <span
+                                className="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                style={{ backgroundColor: badge.bg, color: badge.col }}
+                              >
+                                {badge.short}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[12px]">
+                                  {prettyMemoryName(mt)} ·{" "}
+                                  <span className={impactClass(impact)}>{impactLabel(impact)}</span>
+                                </div>
+                                {summary ? (
+                                  <p className="mt-1 text-[11px] leading-snug text-[#888780]">{summary}</p>
+                                ) : null}
+                                {preview ? (
+                                  <p className="mt-1 text-[11px] leading-snug text-[#1a1a1a]">
+                                    “{preview}”
+                                  </p>
+                                ) : null}
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div>
+                    <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">
+                      Saved after this reply
+                    </div>
+                    {writeRows.length === 0 ? (
+                      <p className="rounded-lg border border-[#e8e7e3] bg-[#f8f8f7] px-2.5 py-2 text-[12px] text-[#888780]">
+                        No automatic memory writes for this turn.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {writeRows.map((w, i) => {
+                          const mt = String(w.memory_type ?? "");
+                          const badge = layerBadgeSpec(mt);
+                          const action = String(w.action ?? "");
+                          const isEpisodic = mt.toLowerCase() === "episodic";
+                          const turn =
+                            selectedAssistantId != null
+                              ? completedTurnForAssistant(selectedAssistantId)
+                              : null;
+                          const manuallySaved = isEpisodic && turn?.saved === true;
+                          const ok = w.ok !== false;
+                          const effectiveAction = manuallySaved ? "manual_save" : action;
+                          const effectiveOk = manuallySaved ? true : ok;
+                          const preview = typeof w.preview === "string" ? w.preview : "";
+                          const summary =
+                            manuallySaved
+                              ? "Saved manually from inspector as one completed user + assistant turn."
+                              : typeof w.summary === "string"
+                                ? w.summary
+                                : "";
+                          const where = typeof w.where_to_view === "string" ? w.where_to_view : "";
+                          const iid = typeof w.instance_id === "string" ? w.instance_id : "";
+                          const key = typeof w.key === "string" ? w.key : "";
+                          return (
+                            <li
+                              key={i}
+                              className="flex gap-2 rounded-lg border border-[#e8e7e3] bg-white px-2.5 py-2"
+                            >
+                              <span
+                                className="mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium"
+                                style={{ backgroundColor: badge.bg, color: badge.col }}
+                              >
+                                {badge.short}
+                              </span>
+                              <div className="min-w-0 flex-1 text-[12px]">
+                                <div>
+                                  {prettyMemoryName(mt)} ·{" "}
+                                  {effectiveAction === "skip" ? (
+                                    <span className="text-[11px] font-medium text-[#854f0b]">Skipped</span>
+                                  ) : effectiveOk ? (
+                                    <span className="text-[11px] font-medium text-[#3b6d11]">Saved</span>
+                                  ) : (
+                                    <span className="text-[11px] font-medium text-[#a32d2d]">Failed</span>
+                                  )}
+                                </div>
+                                {summary ? (
+                                  <p className="mt-1 text-[11px] text-[#888780]">{summary}</p>
+                                ) : null}
+                                {preview ? (
+                                  <p className="mt-1 text-[11px] text-[#1a1a1a]">“{preview}”</p>
+                                ) : null}
+                                {typeof w.error === "string" && w.error ? (
+                                  <p className="mt-1 text-[11px] text-[#a32d2d]">{w.error}</p>
+                                ) : null}
+                                {isEpisodic && effectiveAction === "skip" ? (
+                                  <div className="mt-2">
+                                    <button
+                                      type="button"
+                                      disabled={busy || !chatId || !turn}
+                                      onClick={() => void handleManualSaveEpisodeTurn()}
+                                      className="rounded border border-[#d5b468] bg-[#faeeda] px-2 py-1 text-[10px] font-medium text-[#854f0b] disabled:opacity-50"
+                                    >
+                                      ⭐ Save this completed turn
+                                    </button>
+                                  </div>
+                                ) : null}
+                                <div className="mt-2 flex flex-wrap items-center gap-2">
+                                  {iid ? (
+                                    <Link
+                                      href={`/instances/${iid}`}
+                                      className="rounded-[5px] border border-[#d3d1c7] bg-white px-2 py-1 text-[10px] font-medium text-[#1a1a1a] hover:bg-[#f8f8f7]"
+                                    >
+                                      Open instance
+                                    </Link>
+                                  ) : null}
+                                  {key ? (
+                                    <span className="rounded border border-[#d3d1c7] bg-[#f8f8f7] px-2 py-1 font-mono text-[10px] text-[#888780]">
+                                      key: {key}
+                                    </span>
+                                  ) : null}
+                                  {where ? <span className="text-[10px] text-[#888780]">{where}</span> : null}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+
+                  {notUsedRows.length > 0 ? (
+                    <div>
+                      <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">
+                        Not used this turn
+                      </div>
+                      <ul className="space-y-1">
+                        {notUsedRows.map((row, idx) => {
+                          const mt = String(row.memory_type ?? "");
+                          const st = String(row.status ?? "");
+                          const summary = typeof row.summary === "string" ? row.summary : "";
+                          return (
+                            <li key={`${mt}-${idx}`} className="text-[11px] text-[#888780]">
+                              <span className="font-medium text-[#1a1a1a]">{prettyMemoryName(mt)}</span>
+                              {` · ${st}`}
+                              {summary ? ` · ${summary}` : ""}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ) : null}
+
+                  <details className="rounded-lg border border-[#e8e7e3] bg-[#f8f8f7] px-2.5 py-2">
+                    <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-[0.05em] text-[#888780]">
+                      Technical meta
+                    </summary>
+                    <pre className="mt-2 max-h-48 overflow-auto rounded bg-white p-2 font-mono text-[10px] text-[#888780]">
+                      {JSON.stringify(inspectMeta, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              )}
+            </div>
+            <div className="border-t border-[#e8e7e3] bg-[#f8f8f7] px-3.5 py-2 text-[10px] text-[#888780]">
+              Layers: {sortedLayers.filter((l) => l.enabled).length}/{sortedLayers.length} enabled ·{" "}
+              {sortedLayers.map((l) => prettyMemoryName(l.memory_type)).join(", ") || "—"}
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
   );
+
 }
