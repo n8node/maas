@@ -18,6 +18,7 @@ import {
   type WebhookDTO,
   type WebhookDeliveryDTO,
 } from "@/lib/api";
+import { WebhookSignatureExamples } from "@/components/webhooks/WebhookSignatureExamples";
 import { getToken } from "@/lib/token";
 
 /** Product cap documented for tenants (enforced server-side may vary). */
@@ -610,6 +611,8 @@ export function WebhooksPageView() {
               </div>
             </div>
           </div>
+
+          <WebhookSignatureExamples />
 
           {err ? (
             <div className="mb-5 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-xs text-error">{err}</div>
