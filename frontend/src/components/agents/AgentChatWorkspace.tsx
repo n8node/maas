@@ -640,11 +640,19 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
                   <div className="border-t border-[#e8e7e3] px-2.5 py-2 text-[11px] text-[#5f5e5a]">
                     {status === "ok" || status === "info" ? (
                       <>
+                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.05em] text-[#888780]">
+                          Used for this answer
+                        </div>
                         {summary ? <div className="mb-1 text-[11px] text-[#888780]">{summary}</div> : null}
-                        <div>{preview || "No snippet"}</div>
+                        <div>{preview || "Context used, snippet unavailable."}</div>
                       </>
                     ) : (
-                      <div>{summary || noMatchText(mt)}</div>
+                      <>
+                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.05em] text-[#888780]">
+                          Not used for this answer
+                        </div>
+                        <div>{summary || noMatchText(mt)}</div>
+                      </>
                     )}
                     {saved ? (
                       <div className="mt-2 border-t border-[#e8e7e3] pt-2">
