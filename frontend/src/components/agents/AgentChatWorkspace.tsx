@@ -161,6 +161,17 @@ function pipelineStageLabel(step: string): string {
   return step;
 }
 
+function noMatchText(memoryType: string): string {
+  const t = memoryType.toLowerCase();
+  if (t === "reflective") return "No matching reflective reactions found.";
+  if (t === "episodic") return "No matching episodes found.";
+  if (t === "wiki") return "No matching wiki segments found.";
+  if (t === "rag") return "No matching RAG chunks found.";
+  if (t === "working") return "No matching working keys found.";
+  if (t === "graph") return "No matching graph entities found.";
+  return "No matching records found.";
+}
+
 type Props = {
   agent: AgentDTO;
   token: string;
@@ -237,6 +248,20 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
     () => layerTraceRows.filter((row) => ["ok", "info"].includes(String(row.status ?? ""))),
     [layerTraceRows],
   );
+  const writeRows = useMemo(() => {
+    const w = inspectMeta?.writes;
+    if (!Array.isArray(w)) return [] as Record<string, unknown>[];
+    return w as Record<string, unknown>[];
+  }, [inspectMeta]);
+  const writeByType = useMemo(() => {
+    const m = new Map<string, Record<string, unknown>>();
+    for (const w of writeRows) {
+      const mt = String(w.memory_type ?? "").toLowerCase();
+      if (!mt) continue;
+      if (!m.has(mt)) m.set(mt, w);
+    }
+    return m;
+  }, [writeRows]);
 
   const tokensLlm = typeof inspectMeta?.tokens_llm === "number" ? inspectMeta.tokens_llm : 0;
 
@@ -595,11 +620,16 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
               <div className="rounded-[6px] border border-[#e8e7e3] bg-[#f8f8f7] px-1 py-1.5 text-center"><div className="text-[14px] font-medium">{tokensLlm || "—"}</div><div className="text-[9px] text-[#888780]">tokens</div></div>
             </div>
 
-            {whyRows.map((row, idx) => {
+            {layerTraceRows.map((row, idx) => {
               const mt = String(row.memory_type ?? "");
               const badge = layerBadgeSpec(mt);
               const impact = String(row.impact ?? "none");
               const preview = typeof row.evidence_preview === "string" ? row.evidence_preview : "";
+              const summary = typeof row.summary === "string" ? row.summary : "";
+              const status = String(row.status ?? "");
+              const saved = writeByType.get(mt.toLowerCase());
+              const savedPreview = typeof saved?.preview === "string" ? String(saved.preview) : "";
+              const savedOk = saved ? saved.ok !== false : null;
               return (
                 <details key={`${idx}-${mt}`} className="mb-2 overflow-hidden rounded-[8px] border border-[#e8e7e3]" open={idx < 2}>
                   <summary className="flex cursor-pointer items-center gap-2 px-2.5 py-2 text-[12px]">
@@ -610,7 +640,25 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
                     </span>
                   </summary>
                   <div className="border-t border-[#e8e7e3] px-2.5 py-2 text-[11px] text-[#5f5e5a]">
-                    {preview || "No snippet"}
+                    {status === "ok" || status === "info" ? (
+                      <>
+                        {summary ? <div className="mb-1 text-[11px] text-[#888780]">{summary}</div> : null}
+                        <div>{preview || "No snippet"}</div>
+                      </>
+                    ) : (
+                      <div>{summary || noMatchText(mt)}</div>
+                    )}
+                    {saved ? (
+                      <div className="mt-2 border-t border-[#e8e7e3] pt-2">
+                        <div className="mb-1 text-[10px] font-semibold uppercase tracking-[0.05em] text-[#888780]">
+                          Saved after this reply
+                        </div>
+                        <div className={clsx("text-[11px]", savedOk ? "text-[#3b6d11]" : "text-[#a32d2d]")}>
+                          {savedOk ? "Saved" : "Failed"}
+                        </div>
+                        <div className="text-[11px] text-[#5f5e5a]">{savedPreview || "Memory updated."}</div>
+                      </div>
+                    ) : null}
                   </div>
                 </details>
               );
