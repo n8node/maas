@@ -61,7 +61,7 @@ export default function WebhooksPage() {
   }
 
   return (
-    <InstancesShell user={user} onLogout={logout} title="Webhooks">
+    <InstancesShell user={user} onLogout={logout} title="" omitHeader>
       <WebhooksPageView />
     </InstancesShell>
   );
