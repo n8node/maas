@@ -483,13 +483,15 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
       />
 
       <div className="min-h-screen">
-        {/* Top pills */}
-        <div className="border-b border-border bg-bg px-7 py-3">
-          <MemoryTypePillsRow activeId="agent" />
-        </div>
+        {tab !== "chat" ? (
+          <>
+            {/* Top pills */}
+            <div className="border-b border-border bg-bg px-7 py-3">
+              <MemoryTypePillsRow activeId="agent" />
+            </div>
 
-        {/* Header */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-7 py-4">
+            {/* Header */}
+            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-7 py-4">
           <div className="text-[12px] text-muted">
             <Link href="/agents" className="hover:text-ink">
               Agents
@@ -536,7 +538,9 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               Unified query
             </button>
           </div>
-        </header>
+            </header>
+          </>
+        ) : null}
 
         {tab !== "chat" ? (
           <div className="grid grid-cols-2 gap-4 border-b border-border bg-bg px-4 py-6 sm:grid-cols-3 md:grid-cols-5 md:gap-0 md:divide-x md:divide-border md:px-0 lg:px-0">
@@ -581,26 +585,27 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </div>
         ) : null}
 
-        {/* Tabs */}
-        <div className="border-b border-border bg-bg px-7">
-          <nav className="-mb-px flex gap-8">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                className={clsx(
-                  "border-b-2 py-3 text-[13px] transition-colors",
-                  tab === t.id ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink",
-                )}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
+        {tab !== "chat" ? (
+          <div className="border-b border-border bg-bg px-7">
+            <nav className="-mb-px flex gap-8">
+              {tabs.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={clsx(
+                    "border-b-2 py-3 text-[13px] transition-colors",
+                    tab === t.id ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink",
+                  )}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </nav>
+          </div>
+        ) : null}
 
-        <div className={clsx(tab === "chat" ? "bg-bg3 px-5 py-5 md:px-6" : "px-5 py-7 md:px-7")}>
+        <div className={clsx(tab === "chat" ? "bg-bg3 px-0 py-0" : "px-5 py-7 md:px-7")}>
           {err ? (
             <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
           ) : null}
@@ -730,7 +735,12 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           ) : null}
 
                     {tab === "chat" ? (
-            <AgentChatWorkspace agent={agent} token={token} sortedLayers={sortedLayers} />
+            <AgentChatWorkspace
+              agent={agent}
+              token={token}
+              sortedLayers={sortedLayers}
+              onNavigateTab={setTab}
+            />
           ) : null}
 
           {tab === "layers" ? (
