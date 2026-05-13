@@ -352,6 +352,8 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
     setErr(null);
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
     try {
+      // Always re-focus inspector on the newest assistant reply after send.
+      setSelectedAssistantId(null);
       await postAgentChatMessage(token, agent.id, chatId, {
         content: chatInput.trim(),
         top_k: 5,
