@@ -217,7 +217,7 @@ export default function LLMSettingsPage() {
 
   if (!user) {
     return (
-      <div className="min-h-screen bg-bg3 pl-[220px]">
+      <div className="min-h-screen bg-bg3">
         <div className="p-8 text-sm text-muted">{loading ? "Loading…" : "Redirecting…"}</div>
       </div>
     );
@@ -225,7 +225,7 @@ export default function LLMSettingsPage() {
 
   if (!draft) {
     return (
-      <div className="min-h-screen bg-bg3 pl-[220px]">
+      <div className="min-h-screen bg-bg3">
         <div className="p-8 text-sm text-muted">Loading…</div>
       </div>
     );
@@ -276,7 +276,7 @@ export default function LLMSettingsPage() {
   })();
 
   return (
-    <div className="llm-page min-h-screen bg-bg3 pl-[220px]">
+    <div className="llm-page min-h-screen bg-bg3">
       <DashboardSidebar
         userEmail={user.email}
         planLabel={planLabel}
