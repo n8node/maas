@@ -1,8 +1,8 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import clsx from "clsx";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import {
@@ -13,10 +13,62 @@ import {
   meRequest,
   patchUserLLMSettings,
   storedFilesOverviewRequest,
+  testUserLLMSettingsConnection,
+  type BillingMeData,
   type UserLLMSettingsDTO,
   type MeUser,
 } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
+
+type DraftSettings = {
+  mode: "platform" | "byok";
+  provider: string;
+  base_url: string;
+  api_key: string;
+  chat_model: string;
+  embedding_model: string;
+  extraction_model: string;
+  gardener_model: string;
+  compilation_model: string;
+  reflective_model: string;
+  audio_model: string;
+  vision_model: string;
+  fallback_to_platform: boolean;
+  alert_on_provider_error: boolean;
+};
+
+type DraftModelKey =
+  | "extraction_model"
+  | "gardener_model"
+  | "compilation_model"
+  | "reflective_model"
+  | "chat_model"
+  | "embedding_model"
+  | "audio_model"
+  | "vision_model";
+
+function toDraft(cfg: UserLLMSettingsDTO): DraftSettings {
+  return {
+    mode: cfg.mode === "byok" ? "byok" : "platform",
+    provider: cfg.provider || "OpenAI-compatible",
+    base_url: cfg.base_url || "",
+    api_key: "",
+    chat_model: cfg.chat_model || "",
+    embedding_model: cfg.embedding_model || "",
+    extraction_model: cfg.extraction_model || cfg.chat_model || "",
+    gardener_model: cfg.gardener_model || cfg.chat_model || "",
+    compilation_model: cfg.compilation_model || cfg.chat_model || "",
+    reflective_model: cfg.reflective_model || cfg.chat_model || "",
+    audio_model: cfg.audio_model || "",
+    vision_model: cfg.vision_model || "",
+    fallback_to_platform: cfg.fallback_to_platform !== false,
+    alert_on_provider_error: cfg.alert_on_provider_error !== false,
+  };
+}
+
+function n(nr: number): string {
+  return new Intl.NumberFormat("en-US").format(Math.max(0, Math.round(nr)));
+}
 
 export default function LLMSettingsPage() {
   const router = useRouter();
@@ -27,16 +79,17 @@ export default function LLMSettingsPage() {
   const [agents, setAgents] = useState(0);
   const [filesCount, setFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
+  const [planSlug, setPlanSlug] = useState("free");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saveOk, setSaveOk] = useState(false);
+  const [billing, setBilling] = useState<BillingMeData | null>(null);
   const [cfg, setCfg] = useState<UserLLMSettingsDTO | null>(null);
-
-  const [mode, setMode] = useState<"platform" | "byok">("platform");
-  const [baseURL, setBaseURL] = useState("");
-  const [chatModel, setChatModel] = useState("");
-  const [embeddingModel, setEmbeddingModel] = useState("");
-  const [apiKey, setApiKey] = useState("");
+  const [draft, setDraft] = useState<DraftSettings | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; latency_ms: number; message: string } | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -50,15 +103,17 @@ export default function LLMSettingsPage() {
         storedFilesOverviewRequest(token).catch(() => null),
       ]);
       setCfg(st);
-      setMode(st.mode === "byok" ? "byok" : "platform");
-      setBaseURL(st.base_url ?? "");
-      setChatModel(st.chat_model ?? "");
-      setEmbeddingModel(st.embedding_model ?? "");
-      setApiKey("");
+      setDraft(toDraft(st));
+      setShowKey(false);
+      setTestResult(null);
       setInstances(Array.isArray(inst) ? inst.length : 0);
       setAgents(Array.isArray(ag) ? ag.length : 0);
       setFilesCount(overview?.total_files ?? null);
-      if (bill?.plan) setPlanLabel(`${bill.plan.name} plan`);
+      setBilling(bill);
+      if (bill?.plan) {
+        setPlanLabel(`${bill.plan.name} plan`);
+        setPlanSlug(bill.plan.slug || "free");
+      }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load settings");
     }
@@ -90,27 +145,70 @@ export default function LLMSettingsPage() {
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!token) return;
+    if (!token || !draft) return;
     setSaving(true);
+    setSaveOk(false);
     setErr(null);
     try {
-      if (mode === "platform") {
+      if (draft.mode === "platform") {
         await patchUserLLMSettings(token, { mode: "platform" });
       } else {
         await patchUserLLMSettings(token, {
           mode: "byok",
-          base_url: baseURL.trim(),
-          chat_model: chatModel.trim(),
-          embedding_model: embeddingModel.trim(),
-          api_key: apiKey.trim() || undefined,
+          provider: draft.provider.trim(),
+          base_url: draft.base_url.trim(),
+          chat_model: draft.chat_model.trim(),
+          embedding_model: draft.embedding_model.trim(),
+          extraction_model: draft.extraction_model.trim(),
+          gardener_model: draft.gardener_model.trim(),
+          compilation_model: draft.compilation_model.trim(),
+          reflective_model: draft.reflective_model.trim(),
+          audio_model: draft.audio_model.trim(),
+          vision_model: draft.vision_model.trim(),
+          fallback_to_platform: draft.fallback_to_platform,
+          alert_on_provider_error: draft.alert_on_provider_error,
+          api_key: draft.api_key.trim() || undefined,
         });
       }
       await load();
+      setSaveOk(true);
+      setTimeout(() => setSaveOk(false), 1600);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Save failed");
     } finally {
       setSaving(false);
     }
+  }
+
+  async function testConnection() {
+    if (!token || !draft) return;
+    setTesting(true);
+    setErr(null);
+    setTestResult(null);
+    try {
+      const res = await testUserLLMSettingsConnection(token, {
+        base_url: draft.base_url.trim(),
+        api_key: draft.api_key.trim() || undefined,
+      });
+      setTestResult({ ok: res.ok, latency_ms: res.latency_ms, message: res.message });
+      await load();
+    } catch (e) {
+      setTestResult({
+        ok: false,
+        latency_ms: 0,
+        message: e instanceof Error ? e.message : "Connection test failed",
+      });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  function discardChanges() {
+    if (!cfg) return;
+    setDraft(toDraft(cfg));
+    setShowKey(false);
+    setErr(null);
+    setSaveOk(false);
   }
 
   function logout() {
@@ -127,12 +225,61 @@ export default function LLMSettingsPage() {
     );
   }
 
-  const secretsOk = cfg?.secrets_key_present ?? false;
+  if (!draft) {
+    return (
+      <div className="min-h-screen bg-bg3 pl-[220px]">
+        <div className="p-8 text-sm text-muted">Loading…</div>
+      </div>
+    );
+  }
 
+  const secretsOk = cfg?.secrets_key_present ?? false;
   const isSuperadmin = user.role === "superadmin";
+  const ownProviderPlanAllowed = planSlug === "pro" || planSlug === "business";
+  const canUseOwnProvider = secretsOk && ownProviderPlanAllowed;
+  const mode = draft.mode;
+  const llmRows = billing?.usage_breakdown_recent?.rows ?? [];
+  const roleTokens = (() => {
+    const out = {
+      extraction: 0,
+      gardener: 0,
+      synthesis: 0,
+      audio: 0,
+      vision: 0,
+      embeddings: 0,
+    };
+    for (const row of llmRows) {
+      const op = `${row.operation || ""}`.toLowerCase();
+      const t = row.tokens || 0;
+      if (op.includes("embed")) {
+        out.embeddings += t;
+      } else if (op.includes("extract")) {
+        out.extraction += t;
+      } else if (op.includes("garden")) {
+        out.gardener += t;
+      } else if (op.includes("audio") || op.includes("transcrib")) {
+        out.audio += t;
+      } else if (op.includes("vision") || op.includes("ocr")) {
+        out.vision += t;
+      } else if (op.includes("synth")) {
+        out.synthesis += t;
+      }
+    }
+    return out;
+  })();
+  const llmTotal = roleTokens.extraction + roleTokens.gardener + roleTokens.synthesis + roleTokens.audio + roleTokens.vision;
+  const embTotal = roleTokens.embeddings;
+  const totalUsed = llmTotal + embTotal;
+  const planMonthly = billing?.plan?.monthly_tokens ?? 0;
+  const progressPct = planMonthly > 0 ? Math.min(100, Math.round((totalUsed / planMonthly) * 100)) : 0;
+  const dirty = (() => {
+    if (!cfg) return false;
+    const base = toDraft(cfg);
+    return JSON.stringify({ ...draft, api_key: draft.api_key ? "__set__" : "" }) !== JSON.stringify({ ...base, api_key: "" });
+  })();
 
   return (
-    <div className="min-h-screen bg-bg3 pl-[220px]">
+    <div className="llm-page min-h-screen bg-bg3 pl-[220px]">
       <DashboardSidebar
         userEmail={user.email}
         planLabel={planLabel}
@@ -142,114 +289,268 @@ export default function LLMSettingsPage() {
         isSuperadmin={isSuperadmin}
         onLogout={logout}
       />
-      <main className="mx-auto max-w-[720px] px-7 py-8">
-        <div className="mb-6 flex flex-wrap items-baseline justify-between gap-3">
-          <div>
-            <h1 className="text-[15px] font-medium text-ink">Language model (LLM) access</h1>
-            <p className="mt-1 max-w-xl text-[13px] text-muted">
-              Use the platform defaults or connect your own OpenAI-compatible endpoint. When you use your own access, usage is billed as{" "}
-              <span className="font-medium text-ink">0</span> against your Mnemoniqa token balance (you pay your provider directly).
-            </p>
+      <div className="main">
+        <div className="topbar">
+          <div className="breadcrumb">
+            <span>Dashboard</span><span className="sep">›</span><span>Settings</span><span className="sep">›</span><span className="cur">LLM Access</span>
           </div>
-          <Link href="/" className="text-[12px] text-accent hover:underline">
-            ← Overview
-          </Link>
+          <div className="token-pill">
+            <span>Tokens</span>
+            <div className="token-bar"><div className="token-fill" style={{ width: `${progressPct}%` }} /></div>
+            <span>{progressPct}%</span>
+          </div>
         </div>
-
-        {!secretsOk ? (
-          <div className="mb-6 space-y-2 rounded-lg border border-warn-border bg-warn-bg px-4 py-3 text-[12px] leading-relaxed text-warn-text">
-            <p className="font-medium text-[#633806]">Personal LLM provider is almost ready — one server setting is missing</p>
-            <p>
-              Your own API key from another provider is supported. It must be stored encrypted in the database, so the{" "}
-              <strong>Mnemoniqa server</strong> needs a one-time encryption secret:{" "}
-              <code className="rounded bg-bg2 px-1 font-mono text-[11px]">USER_LLM_SECRETS_KEY</code>. That is <strong>not</strong> your provider&apos;s key — it is a random key only for this deployment (see{" "}
-              <code className="rounded bg-bg2 px-1 font-mono text-[11px]">.env.example</code>
-              ). Whoever runs this instance (you on a VPS or locally) adds it to <code className="rounded bg-bg2 px-1 font-mono text-[11px]">.env</code> and restarts the backend; then you can save your provider URL and key here.
-            </p>
+        <form className="page-layout" onSubmit={onSave}>
+          <div className="settings-nav">
+            <div className="label">Settings</div>
+            <div className="item">Profile</div>
+            <div className="item">Security</div>
+            <div className="item">Notifications</div>
+            <div className="label">Platform</div>
+            <div className="item active">LLM Access</div>
+            <div className="item">Usage limits</div>
           </div>
-        ) : null}
+          <div className="content">
+            <h1 className="page-title">Language model (LLM) access</h1>
+            <p className="page-desc">
+              Choose how Mnemoniqa accesses language models. Use the platform&apos;s shared access or connect your own OpenAI-compatible provider — then LLM calls are billed directly to your provider and cost <strong>0 tokens</strong> from your Mnemoniqa balance.
+            </p>
 
-        {err ? (
-          <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-[12px] text-error">{err}</div>
-        ) : null}
+            {err ? <div className="status-row sr-err">{err}</div> : null}
+            {!secretsOk ? (
+              <div className="info-box ib-amber">
+                Storing personal provider credentials is disabled on this deployment. Ask your operator to set <code>USER_LLM_SECRETS_KEY</code> on the server.
+              </div>
+            ) : null}
+            {!ownProviderPlanAllowed ? (
+              <div className="pro-gate">Your current plan allows only Platform access. Upgrade to Pro or Business to use your own provider.</div>
+            ) : null}
 
-        <form onSubmit={onSave} className="rounded-xl border border-border bg-bg p-5 shadow-sm">
-          <div className="space-y-4">
-            <div>
-              <label className="block text-[10px] font-medium uppercase tracking-wide text-subtle">Mode</label>
-              <select
-                value={mode}
-                onChange={(e) => setMode(e.target.value as "platform" | "byok")}
-                className="mt-1.5 w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] text-ink outline-none focus:border-ink"
+            <div className="mode-cards">
+              <button type="button" className={clsx("mode-card", mode === "platform" && "active")} onClick={() => setDraft((d) => (d ? { ...d, mode: "platform" } : d))}>
+                <div className="mode-check">{mode === "platform" ? "✓" : ""}</div>
+                <div className="mode-title">Platform access</div>
+                <div className="mode-desc">Managed endpoint and defaults from Mnemoniqa.</div>
+                <div className="mode-badge green">Default · Included in plan</div>
+              </button>
+              <button
+                type="button"
+                disabled={!canUseOwnProvider}
+                className={clsx("mode-card", mode === "byok" && "active", !canUseOwnProvider && "disabled")}
+                onClick={() => setDraft((d) => (d ? { ...d, mode: "byok" } : d))}
               >
-                <option value="platform">Platform (shared LLM API access on the server)</option>
-                <option value="byok" disabled={!secretsOk}>
-                  Personal endpoint (your base URL + key)
-                </option>
-              </select>
+                <div className="mode-check">{mode === "byok" ? "✓" : ""}</div>
+                <div className="mode-title">Your own provider</div>
+                <div className="mode-desc">OpenAI-compatible endpoint. LLM cost is paid directly to your provider.</div>
+                <div className="mode-badge blue">Pro &amp; Business</div>
+              </button>
             </div>
 
-            {mode === "byok" ? (
+            {mode === "platform" ? (
               <>
-                <div>
-                  <label className="block text-[10px] font-medium uppercase tracking-wide text-subtle">Base URL</label>
-                  <input
-                    value={baseURL}
-                    onChange={(e) => setBaseURL(e.target.value)}
-                    placeholder="https://api.example.com/v1"
-                    className="mt-1.5 w-full rounded-lg border border-border2 bg-bg px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-ink"
-                  />
+                <div className="info-box ib-green">Platform access is active. All LLM calls route through server-managed access.</div>
+                <div className="section">
+                  <div className="section-head"><div className="title">Current status</div></div>
+                  <div className="section-body">
+                    <div className="conn-card">
+                      <div className="dot ok" />
+                      <div className="conn-info">
+                        <div className="name">Platform LLM gateway</div>
+                        <div className="url">server-configured</div>
+                        <div className="meta">Healthy connection</div>
+                      </div>
+                      <div className="badge ok">Connected</div>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-medium uppercase tracking-wide text-subtle">Chat model id</label>
-                  <input
-                    value={chatModel}
-                    onChange={(e) => setChatModel(e.target.value)}
-                    placeholder="e.g. gpt-4o-mini"
-                    className="mt-1.5 w-full rounded-lg border border-border2 bg-bg px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-ink"
-                  />
+                <div className="section">
+                  <div className="section-head"><div className="title">Token usage this month</div></div>
+                  <div className="section-body usage-grid">
+                    <div className="usage-card">
+                      <div className="u-title">LLM operations</div>
+                      <div className="u-row"><span>Extraction (SGR)</span><span>{n(roleTokens.extraction)}</span></div>
+                      <div className="u-row"><span>Gardener</span><span>{n(roleTokens.gardener)}</span></div>
+                      <div className="u-row"><span>Synthesis (Agent)</span><span>{n(roleTokens.synthesis)}</span></div>
+                      <div className="u-row"><span>Audio transcription</span><span>{n(roleTokens.audio)}</span></div>
+                      <div className="u-row"><span>Vision OCR</span><span>{n(roleTokens.vision)}</span></div>
+                      <div className="u-row total"><span>Total</span><span>{n(llmTotal)}</span></div>
+                    </div>
+                    <div className="usage-card">
+                      <div className="u-title">Embeddings</div>
+                      <div className="u-row"><span>Embedding tokens</span><span>{n(embTotal)}</span></div>
+                      <div className="u-row total"><span>Total</span><span>{n(embTotal)}</span></div>
+                      <div className="bar"><div className="bar-fill" style={{ width: `${progressPct}%` }} /></div>
+                      <div className="meta">{n(totalUsed)} used · of {n(planMonthly)} plan</div>
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[10px] font-medium uppercase tracking-wide text-subtle">Embeddings model id</label>
-                  <input
-                    value={embeddingModel}
-                    onChange={(e) => setEmbeddingModel(e.target.value)}
-                    placeholder="Must output 1536 dimensions for RAG in this project"
-                    className="mt-1.5 w-full rounded-lg border border-border2 bg-bg px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-ink"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] font-medium uppercase tracking-wide text-subtle">API key</label>
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder={cfg?.has_api_key ? "Leave blank to keep existing key" : "Required"}
-                    autoComplete="off"
-                    className="mt-1.5 w-full rounded-lg border border-border2 bg-bg px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-ink"
-                  />
-                  {cfg?.has_api_key ? (
-                    <p className="mt-1 text-[11px] text-subtle">A key is already stored (encrypted).</p>
-                  ) : null}
+                <div className="section">
+                  <div className="section-head"><div className="title">Default models</div><span className="muted">Managed by platform</span></div>
+                  <div className="section-body table">
+                    {[
+                      ["Extraction (SGR)", "google/gemini-2.5-flash", "Cheap · fast"],
+                      ["Gardener", "anthropic/claude-sonnet-4", "Smart"],
+                      ["Compilation", "anthropic/claude-sonnet-4", "Smart"],
+                      ["Embeddings", "openai/text-embedding-3-large", "Required"],
+                      ["Audio transcription", "openai/whisper-1", "Optional"],
+                      ["Vision OCR", "google/gemini-2.5-flash", "Optional"],
+                    ].map(([role, model, badge]) => (
+                      <div className="row" key={role}>
+                        <div className="role">{role}</div>
+                        <div className="model">{model}</div>
+                        <div className="rtype">{badge}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </>
-            ) : null}
+            ) : (
+              <>
+                <div className="info-box ib-amber"><strong>0 token LLM billing mode:</strong> requests use your provider; platform token balance is not consumed for LLM operations.</div>
+                <div className="section">
+                  <div className="section-head">
+                    <div className="title">Endpoint</div>
+                    <span className={clsx("badge", testResult?.ok ? "ok" : "idle")}>{testResult?.ok ? "Connected" : "Not connected"}</span>
+                  </div>
+                  <div className="section-body">
+                    <div className="fr">
+                      <label>Base URL</label>
+                      <input className="fi mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://api.openai.com/v1" />
+                    </div>
+                    <div className="fr">
+                      <label>API Key</label>
+                      <div className="fi-wrap">
+                        <input
+                          className="fi mono"
+                          type={showKey ? "text" : "password"}
+                          value={draft.api_key}
+                          onChange={(e) => setDraft({ ...draft, api_key: e.target.value })}
+                          placeholder={cfg?.has_api_key ? "Leave blank to keep existing key" : "sk-..."}
+                        />
+                        <button type="button" className="btn-xs in" onClick={() => setShowKey((v) => !v)}>{showKey ? "Hide" : "Show"}</button>
+                      </div>
+                    </div>
+                    <div className="fr">
+                      <label>Provider name</label>
+                      <input className="fi" value={draft.provider} onChange={(e) => setDraft({ ...draft, provider: e.target.value })} placeholder="OpenAI-compatible" />
+                    </div>
+                    <div className="conn-card">
+                      <div className={clsx("dot", testing ? "checking" : testResult?.ok ? "ok" : "idle")} />
+                      <div className="conn-info">
+                        <div className="name">{draft.provider || "Provider"}</div>
+                        <div className="url">{draft.base_url || "not configured"}</div>
+                        <div className="meta">
+                          {testing ? "Testing connection…" : testResult ? `${testResult.message}${testResult.latency_ms ? ` · ${testResult.latency_ms} ms` : ""}` : cfg?.last_test_at ? `Last checked ${cfg.last_test_at}` : "Not tested yet"}
+                        </div>
+                      </div>
+                      <button type="button" className="btn-xs" onClick={() => void testConnection()} disabled={testing}>
+                        {testing ? "Testing…" : "Test connection"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div className="section">
+                  <div className="section-head"><div className="title">Model mapping</div></div>
+                  <div className="section-body table">
+                    {([
+                      ["Extraction (SGR)", "cheap, low reasoning", "extraction_model"],
+                      ["Gardener", "smart, high reasoning", "gardener_model"],
+                      ["Compilation", "smart synthesis", "compilation_model"],
+                      ["Reflective", "smart analysis", "reflective_model"],
+                      ["Synthesis", "assistant / chat", "chat_model"],
+                      ["Embeddings", "vector search", "embedding_model"],
+                      ["Audio transcription", "optional", "audio_model"],
+                      ["Vision OCR", "optional", "vision_model"],
+                    ] as Array<[string, string, DraftModelKey]>).map(([role, hint, key]) => (
+                      <div className="row input" key={key}>
+                        <div className="role">{role}<span>{hint}</span></div>
+                        <input
+                          className="model-input"
+                          value={draft[key]}
+                          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                          placeholder="model-name"
+                        />
+                        <div className="rtype">Mapped</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="section">
+                  <div className="section-head"><div className="title">Fallback behaviour</div></div>
+                  <div className="section-body">
+                    <div className="toggle-row">
+                      <div><div className="t-label">Fall back to platform on error</div><div className="t-desc">Retry via platform access if provider fails.</div></div>
+                      <button type="button" className={clsx("tgl", draft.fallback_to_platform ? "on" : "off")} onClick={() => setDraft({ ...draft, fallback_to_platform: !draft.fallback_to_platform })} />
+                    </div>
+                    <div className="toggle-row">
+                      <div><div className="t-label">Alert on provider errors</div><div className="t-desc">Enable notification on repeated provider failures.</div></div>
+                      <button type="button" className={clsx("tgl", draft.alert_on_provider_error ? "on" : "off")} onClick={() => setDraft({ ...draft, alert_on_provider_error: !draft.alert_on_provider_error })} />
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
-
-          <div className="mt-6 flex items-center gap-3">
-            <button
-              type="submit"
-              disabled={saving || (mode === "byok" && !secretsOk)}
-              className="rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-white disabled:opacity-50"
-            >
-              {saving ? "Saving…" : "Save"}
+          <div className="save-bar">
+            <button type="button" className="btn ghost" onClick={discardChanges} disabled={!dirty || saving}>Discard changes</button>
+            <button type="submit" className={clsx("btn primary", saveOk && "ok")} disabled={saving || !dirty || (mode === "byok" && !canUseOwnProvider)}>
+              {saving ? "Saving…" : saveOk ? "Saved ✓" : "Save settings"}
             </button>
-            {cfg?.updated_at ? (
-              <span className="text-[11px] text-subtle">Last updated {cfg.updated_at || "—"}</span>
-            ) : null}
           </div>
         </form>
-      </main>
+      </div>
+      <style jsx>{`
+        .main{margin-left:220px;min-height:100vh;display:flex;flex-direction:column}
+        .topbar{height:52px;background:#fff;border-bottom:1px solid #e8e7e3;padding:0 24px;display:flex;align-items:center;justify-content:space-between}
+        .breadcrumb{font-size:12px;color:#888780;display:flex;gap:6px;align-items:center}.breadcrumb .cur{color:#1a1a1a;font-weight:500}.breadcrumb .sep{color:#d3d1c7}
+        .token-pill{display:flex;align-items:center;gap:6px;font-size:11px;background:#f8f8f7;border:1px solid #e8e7e3;border-radius:999px;padding:4px 9px;color:#5f5e5a}
+        .token-bar{width:44px;height:3px;background:#d3d1c7;border-radius:2px;overflow:hidden}.token-fill{height:100%;background:#1a1a1a}
+        .page-layout{display:flex;flex:1}
+        .settings-nav{width:200px;background:#fff;border-right:1px solid #e8e7e3;padding:20px 12px}
+        .settings-nav .label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#888780;padding:8px 10px 5px}
+        .settings-nav .item{padding:7px 10px;border-radius:8px;color:#5f5e5a;font-size:13px}.settings-nav .item.active{background:#f8f8f7;color:#1a1a1a;font-weight:500}
+        .content{flex:1;max-width:760px;padding:28px 32px 90px}
+        .page-title{font-size:18px;font-weight:500;margin-bottom:4px}.page-desc{font-size:13px;color:#888780;line-height:1.5;margin-bottom:18px}
+        .mode-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 18px}
+        .mode-card{position:relative;border:1.5px solid #e8e7e3;border-radius:12px;background:#fff;padding:16px;text-align:left}
+        .mode-card.active{border-color:#1a1a1a}.mode-card.disabled{opacity:.45}
+        .mode-check{position:absolute;right:14px;top:14px;width:18px;height:18px;border-radius:50%;border:1px solid #d3d1c7;display:flex;align-items:center;justify-content:center;font-size:11px}
+        .mode-card.active .mode-check{background:#1a1a1a;color:#fff;border-color:#1a1a1a}
+        .mode-title{font-size:13px;font-weight:500;margin-bottom:4px}.mode-desc{font-size:12px;color:#888780;line-height:1.45}
+        .mode-badge{display:inline-block;margin-top:8px;font-size:10px;padding:2px 7px;border-radius:4px}.mode-badge.green{background:#eaf3de;color:#3b6d11}.mode-badge.blue{background:#e6f1fb;color:#185fa5}
+        .info-box{padding:10px 13px;border-radius:8px;border:1px solid #c8d8f0;background:#f0f4fb;color:#1d3a6b;font-size:12px;line-height:1.5;margin-bottom:14px}
+        .ib-amber{background:#fffbeb;border-color:#fde68a;color:#92400e}.ib-green{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}
+        .pro-gate{padding:12px 14px;background:#f8f8f7;border:1px solid #e8e7e3;border-radius:8px;margin-bottom:12px;font-size:12px;color:#5f5e5a}
+        .section{background:#fff;border:1px solid #e8e7e3;border-radius:12px;margin-bottom:14px;overflow:hidden}
+        .section-head{padding:14px 16px;border-bottom:1px solid #e8e7e3;display:flex;align-items:center;justify-content:space-between}.section-head .title{font-size:12px;font-weight:500;text-transform:uppercase;color:#5f5e5a;letter-spacing:.05em}.muted{font-size:11px;color:#888780}
+        .section-body{padding:16px}.usage-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+        .usage-card{border:1px solid #e8e7e3;border-radius:8px;padding:12px 14px}.u-title{font-size:10px;text-transform:uppercase;color:#888780;letter-spacing:.06em;margin-bottom:8px}
+        .u-row{display:flex;justify-content:space-between;font-size:12px;padding:3px 0;color:#5f5e5a}.u-row span:last-child{font-family:monospace;color:#1a1a1a}
+        .u-row.total{margin-top:6px;padding-top:6px;border-top:1px solid #e8e7e3;font-weight:600}
+        .bar{height:3px;background:#f3f2ef;border-radius:2px;margin-top:8px;overflow:hidden}.bar-fill{height:100%;background:#1a1a1a}.meta{font-size:10px;color:#888780;margin-top:4px}
+        .conn-card{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid #e8e7e3;border-radius:8px;background:#fff}
+        .dot{width:8px;height:8px;border-radius:50%}.dot.ok{background:#639922}.dot.idle{background:#888780}.dot.checking{background:#ba7517;animation:blink 1s infinite}
+        @keyframes blink{0%,100%{opacity:1}50%{opacity:.3}}
+        .conn-info{flex:1;min-width:0}.name{font-size:13px;font-weight:500}.url{font-size:11px;color:#888780;font-family:monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.conn-info .meta{font-size:10px;color:#888780}
+        .badge{font-size:11px;border:1px solid #e8e7e3;border-radius:6px;padding:5px 12px;background:#f8f8f7;color:#888780}.badge.ok{background:#eaf3de;border-color:#c0dd97;color:#3b6d11}.badge.idle{background:#f8f8f7}
+        .fr{margin-bottom:14px}.fr:last-child{margin-bottom:0}.fr label{display:block;font-size:12px;color:#5f5e5a;margin-bottom:5px}
+        .fi{width:100%;height:34px;border:1px solid #d3d1c7;border-radius:8px;padding:0 11px;font-size:13px;background:#fff}.fi:focus{outline:none;border-color:#888}
+        .mono{font-family:monospace;font-size:12px}.fi-wrap{position:relative}.fi-wrap .in{position:absolute;right:8px;top:50%;transform:translateY(-50%)}
+        .table .row{display:grid;grid-template-columns:180px 1fr 100px;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid #e8e7e3}
+        .table .row:last-child{border-bottom:none}.role{font-size:12px;color:#5f5e5a}.role span{display:block;font-size:10px;color:#888780}
+        .model{font-family:monospace;font-size:12px}.rtype{text-align:right;font-size:10px;color:#888780}
+        .model-input{height:30px;border:1px solid #d3d1c7;border-radius:6px;padding:0 9px;font-size:12px}
+        .toggle-row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid #e8e7e3}.toggle-row:last-child{border-bottom:none}
+        .t-label{font-size:13px;font-weight:500}.t-desc{font-size:11px;color:#888780}
+        .tgl{width:32px;height:18px;border-radius:9px;position:relative;background:#d3d1c7}
+        .tgl:after{content:'';position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .15s}.tgl.on{background:#1a1a1a}.tgl.on:after{left:17px}
+        .save-bar{position:fixed;left:420px;right:0;bottom:0;background:#fff;border-top:1px solid #e8e7e3;padding:14px 32px;display:flex;justify-content:flex-end;gap:8px;z-index:8}
+        .btn{border-radius:8px;padding:7px 14px;font-size:13px;font-weight:500;border:1px solid transparent}
+        .btn.ghost{border-color:#d3d1c7;background:transparent;color:#5f5e5a}.btn.primary{background:#1a1a1a;color:#fff}.btn.primary.ok{background:#3b6d11}
+        .btn-xs{padding:4px 10px;border:1px solid #d3d1c7;border-radius:5px;background:transparent;font-size:11px;color:#5f5e5a}
+        .status-row{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:8px;font-size:12px;margin-bottom:10px}
+        .sr-err{background:#fef2f2;border:1px solid #fecaca;color:#a32d2d}
+      `}</style>
     </div>
   );
 }

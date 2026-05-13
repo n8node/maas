@@ -145,8 +145,19 @@ export type UserLLMSettingsDTO = {
   base_url: string;
   chat_model: string;
   embedding_model: string;
+  extraction_model: string;
+  gardener_model: string;
+  compilation_model: string;
+  reflective_model: string;
+  audio_model: string;
+  vision_model: string;
+  fallback_to_platform: boolean;
+  alert_on_provider_error: boolean;
   has_api_key: boolean;
   secrets_key_present: boolean;
+  last_test_ok?: boolean | null;
+  last_test_latency_ms?: number | null;
+  last_test_at?: string;
   updated_at: string;
 };
 
@@ -167,6 +178,14 @@ export type PatchUserLLMInput = {
   base_url?: string;
   chat_model?: string;
   embedding_model?: string;
+  extraction_model?: string;
+  gardener_model?: string;
+  compilation_model?: string;
+  reflective_model?: string;
+  audio_model?: string;
+  vision_model?: string;
+  fallback_to_platform?: boolean;
+  alert_on_provider_error?: boolean;
   api_key?: string;
 };
 
@@ -184,6 +203,40 @@ export async function patchUserLLMSettings(token: string, body: PatchUserLLMInpu
     throw new Error(data.error?.message ?? "Could not save LLM settings");
   }
   return data.data;
+}
+
+export type UserLLMConnectionTestResult = {
+  ok: boolean;
+  latency_ms: number;
+  status_code?: number;
+  message: string;
+  checked_at?: string;
+};
+
+export async function testUserLLMSettingsConnection(
+  token: string,
+  body: { base_url?: string; api_key?: string },
+): Promise<UserLLMConnectionTestResult> {
+  const res = await fetch(`${API_BASE}/user/llm-settings/test`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not test provider connection");
+  }
+  const d = data.data ?? {};
+  return {
+    ok: d.ok === true,
+    latency_ms: typeof d.latency_ms === "number" ? d.latency_ms : 0,
+    status_code: typeof d.status_code === "number" ? d.status_code : undefined,
+    message: typeof d.message === "string" ? d.message : "unknown",
+    checked_at: typeof d.checked_at === "string" ? d.checked_at : undefined,
+  };
 }
 
 export async function listPlans(): Promise<PlanDTO[]> {

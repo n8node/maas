@@ -133,6 +133,7 @@ func New(opts Options) http.Handler {
 
 		r.With(authRoute).Get("/user/llm-settings", userLLMH.Get)
 		r.With(authRoute).Patch("/user/llm-settings", userLLMH.Patch)
+		r.With(authRoute).Post("/user/llm-settings/test", userLLMH.TestConnection)
 
 		r.With(authRoute).Get("/billing/me", billH.Me)
 		r.With(authRoute).Post("/billing/subscribe", billH.Subscribe)
