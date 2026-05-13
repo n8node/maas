@@ -201,13 +201,28 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
     setChats(list);
   }, [token, agentId]);
 
+  const latestAssistantWithMetaId = useCallback((messages: AgentChatMessageDTO[]): number | null => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === "assistant" && m.meta != null && typeof m.meta === "object") {
+        return m.id;
+      }
+    }
+    return null;
+  }, []);
+
   const loadChatMessages = useCallback(
-    async (cid: string) => {
+    async (cid: string, preferLatest = false) => {
       if (!token || !agentId) return;
       const msgs = await listAgentChatMessages(token, agentId, cid, 300);
       setChatMessages(msgs);
+      const latestId = latestAssistantWithMetaId(msgs);
+      if (preferLatest) {
+        setSelectedAssistantId(latestId);
+      }
+      return msgs;
     },
-    [token, agentId],
+    [token, agentId, latestAssistantWithMetaId],
   );
 
   useEffect(() => {
@@ -217,7 +232,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
 
   useEffect(() => {
     if (!chatId) return;
-    loadChatMessages(chatId).catch(() => setErr("Could not load messages"));
+    loadChatMessages(chatId, true).catch(() => setErr("Could not load messages"));
   }, [chatId, loadChatMessages]);
 
   useEffect(() => {
@@ -264,23 +279,6 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
   }, [writeRows]);
 
   const tokensLlm = typeof inspectMeta?.tokens_llm === "number" ? inspectMeta.tokens_llm : 0;
-
-  useEffect(() => {
-    let lastAsstWithMeta: number | null = null;
-    for (let i = chatMessages.length - 1; i >= 0; i--) {
-      const m = chatMessages[i];
-      if (m.role === "assistant" && m.meta != null && typeof m.meta === "object") {
-        lastAsstWithMeta = m.id;
-        break;
-      }
-    }
-    const stillThere =
-      selectedAssistantId != null &&
-      chatMessages.some((x) => x.id === selectedAssistantId && x.role === "assistant");
-    if (!stillThere) {
-      setSelectedAssistantId(lastAsstWithMeta);
-    }
-  }, [chatMessages, selectedAssistantId]);
 
   function selectChatRow(c: AgentChatDTO) {
     setChatId(c.id);
@@ -352,8 +350,6 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
     setErr(null);
     const t0 = typeof performance !== "undefined" ? performance.now() : 0;
     try {
-      // Always re-focus inspector on the newest assistant reply after send.
-      setSelectedAssistantId(null);
       await postAgentChatMessage(token, agent.id, chatId, {
         content: chatInput.trim(),
         top_k: 5,
@@ -362,7 +358,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
       setChatInput("");
       const t1 = typeof performance !== "undefined" ? performance.now() : 0;
       if (t0 && t1) setLastTurnMs(Math.round(t1 - t0));
-      await loadChatMessages(chatId);
+      await loadChatMessages(chatId, true);
       await loadChats();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Send failed");
