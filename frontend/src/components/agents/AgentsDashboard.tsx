@@ -242,13 +242,6 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
         </span>
         <div className="flex items-center gap-2">
           <Link
-            href="/docs/quickstart"
-            className="inline-flex items-center rounded-lg border bg-transparent px-3.5 py-1.5 text-[12px] font-medium transition-colors hover:bg-bg2"
-            style={{ borderColor: C.border2, color: C.text2 }}
-          >
-            What is an Agent?
-          </Link>
-          <Link
             href="/agents/new"
             className="inline-flex items-center gap-1.5 rounded-lg border-none px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-85"
             style={{ backgroundColor: C.text, borderRadius: C.r }}

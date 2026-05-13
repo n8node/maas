@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { BookOpen, Check, Plus } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -104,13 +104,6 @@ export function OverviewDashboard({ user, onLogout }: Props) {
         <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
           <span className="text-[15px] font-medium text-ink">Overview</span>
           <div className="flex items-center gap-2">
-            <Link
-              href="/docs/quickstart"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] text-ink hover:bg-bg2"
-            >
-              <BookOpen className="h-3.5 w-3.5 text-muted" strokeWidth={1.75} aria-hidden />
-              Docs
-            </Link>
             <Link
               href="/instances/new"
               className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
@@ -242,12 +235,6 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                     className="rounded-full border border-border2 px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2"
                   >
                     New instance
-                  </Link>
-                  <Link
-                    href="/docs/quickstart"
-                    className="rounded-full border border-border2 bg-bg2 px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg"
-                  >
-                    Quick start
                   </Link>
                   <Link
                     href="/instances"

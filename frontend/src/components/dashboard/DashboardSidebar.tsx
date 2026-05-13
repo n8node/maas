@@ -50,7 +50,6 @@ export function DashboardSidebar({
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
   const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
   const apiKeysActive = pathname === "/api-keys";
-  const docsActive = pathname === "/docs/quickstart";
   const llmSettingsActive = pathname === "/settings/llm";
 
   return (
@@ -129,15 +128,6 @@ export function DashboardSidebar({
           )}
         >
           API keys
-        </Link>
-        <Link
-          href="/docs/quickstart"
-          className={clsx(
-            "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            docsActive && "bg-bg2 font-medium text-ink",
-          )}
-        >
-          Docs
         </Link>
         <Link
           href="/webhooks"

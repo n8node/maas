@@ -202,8 +202,8 @@ export default function ApiKeysPage() {
             Tip: JWT from the dashboard is separate from API keys — use dedicated keys for your agents in production ({agents}{" "}
             agent(s) configured).
           </p>
-          <Link href="/docs/quickstart" className="mt-4 inline-block text-[12px] font-medium text-accent hover:underline">
-            Quick start →
+          <Link href="/instances/new" className="mt-4 inline-block text-[12px] font-medium text-accent hover:underline">
+            Create an instance →
           </Link>
         </div>
       </div>
