@@ -79,7 +79,6 @@ export default function LLMSettingsPage() {
   const [agents, setAgents] = useState(0);
   const [filesCount, setFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
-  const [planSlug, setPlanSlug] = useState("free");
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -112,7 +111,6 @@ export default function LLMSettingsPage() {
       setBilling(bill);
       if (bill?.plan) {
         setPlanLabel(`${bill.plan.name} plan`);
-        setPlanSlug(bill.plan.slug || "free");
       }
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load settings");
@@ -235,8 +233,7 @@ export default function LLMSettingsPage() {
 
   const secretsOk = cfg?.secrets_key_present ?? false;
   const isSuperadmin = user.role === "superadmin";
-  const ownProviderPlanAllowed = planSlug === "pro" || planSlug === "business";
-  const canUseOwnProvider = secretsOk && ownProviderPlanAllowed;
+  const canUseOwnProvider = secretsOk;
   const mode = draft.mode;
   const llmRows = billing?.usage_breakdown_recent?.rows ?? [];
   const roleTokens = (() => {
@@ -301,15 +298,6 @@ export default function LLMSettingsPage() {
           </div>
         </div>
         <form className="page-layout" onSubmit={onSave}>
-          <div className="settings-nav">
-            <div className="label">Settings</div>
-            <div className="item">Profile</div>
-            <div className="item">Security</div>
-            <div className="item">Notifications</div>
-            <div className="label">Platform</div>
-            <div className="item active">LLM Access</div>
-            <div className="item">Usage limits</div>
-          </div>
           <div className="content">
             <h1 className="page-title">Language model (LLM) access</h1>
             <p className="page-desc">
@@ -322,10 +310,6 @@ export default function LLMSettingsPage() {
                 Storing personal provider credentials is disabled on this deployment. Ask your operator to set <code>USER_LLM_SECRETS_KEY</code> on the server.
               </div>
             ) : null}
-            {!ownProviderPlanAllowed ? (
-              <div className="pro-gate">Your current plan allows only Platform access. Upgrade to Pro or Business to use your own provider.</div>
-            ) : null}
-
             <div className="mode-cards">
               <button type="button" className={clsx("mode-card", mode === "platform" && "active")} onClick={() => setDraft((d) => (d ? { ...d, mode: "platform" } : d))}>
                 <div className="mode-check">{mode === "platform" ? "✓" : ""}</div>
@@ -342,7 +326,7 @@ export default function LLMSettingsPage() {
                 <div className="mode-check">{mode === "byok" ? "✓" : ""}</div>
                 <div className="mode-title">Your own provider</div>
                 <div className="mode-desc">OpenAI-compatible endpoint. LLM cost is paid directly to your provider.</div>
-                <div className="mode-badge blue">Pro &amp; Business</div>
+                <div className="mode-badge blue">Available with BYOK secret</div>
               </button>
             </div>
 
@@ -506,10 +490,7 @@ export default function LLMSettingsPage() {
         .token-pill{display:flex;align-items:center;gap:6px;font-size:11px;background:#f8f8f7;border:1px solid #e8e7e3;border-radius:999px;padding:4px 9px;color:#5f5e5a}
         .token-bar{width:44px;height:3px;background:#d3d1c7;border-radius:2px;overflow:hidden}.token-fill{height:100%;background:#1a1a1a}
         .page-layout{display:flex;flex:1}
-        .settings-nav{width:200px;background:#fff;border-right:1px solid #e8e7e3;padding:20px 12px}
-        .settings-nav .label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#888780;padding:8px 10px 5px}
-        .settings-nav .item{padding:7px 10px;border-radius:8px;color:#5f5e5a;font-size:13px}.settings-nav .item.active{background:#f8f8f7;color:#1a1a1a;font-weight:500}
-        .content{flex:1;max-width:760px;padding:28px 32px 90px}
+        .content{flex:1;max-width:760px;padding:28px 24px 90px}
         .page-title{font-size:18px;font-weight:500;margin-bottom:4px}.page-desc{font-size:13px;color:#888780;line-height:1.5;margin-bottom:18px}
         .mode-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 18px}
         .mode-card{position:relative;border:1.5px solid #e8e7e3;border-radius:12px;background:#fff;padding:16px;text-align:left}
@@ -520,7 +501,6 @@ export default function LLMSettingsPage() {
         .mode-badge{display:inline-block;margin-top:8px;font-size:10px;padding:2px 7px;border-radius:4px}.mode-badge.green{background:#eaf3de;color:#3b6d11}.mode-badge.blue{background:#e6f1fb;color:#185fa5}
         .info-box{padding:10px 13px;border-radius:8px;border:1px solid #c8d8f0;background:#f0f4fb;color:#1d3a6b;font-size:12px;line-height:1.5;margin-bottom:14px}
         .ib-amber{background:#fffbeb;border-color:#fde68a;color:#92400e}.ib-green{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}
-        .pro-gate{padding:12px 14px;background:#f8f8f7;border:1px solid #e8e7e3;border-radius:8px;margin-bottom:12px;font-size:12px;color:#5f5e5a}
         .section{background:#fff;border:1px solid #e8e7e3;border-radius:12px;margin-bottom:14px;overflow:hidden}
         .section-head{padding:14px 16px;border-bottom:1px solid #e8e7e3;display:flex;align-items:center;justify-content:space-between}.section-head .title{font-size:12px;font-weight:500;text-transform:uppercase;color:#5f5e5a;letter-spacing:.05em}.muted{font-size:11px;color:#888780}
         .section-body{padding:16px}.usage-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -544,7 +524,7 @@ export default function LLMSettingsPage() {
         .t-label{font-size:13px;font-weight:500}.t-desc{font-size:11px;color:#888780}
         .tgl{width:32px;height:18px;border-radius:9px;position:relative;background:#d3d1c7}
         .tgl:after{content:'';position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .15s}.tgl.on{background:#1a1a1a}.tgl.on:after{left:17px}
-        .save-bar{position:fixed;left:420px;right:0;bottom:0;background:#fff;border-top:1px solid #e8e7e3;padding:14px 32px;display:flex;justify-content:flex-end;gap:8px;z-index:8}
+        .save-bar{position:fixed;left:220px;right:0;bottom:0;background:#fff;border-top:1px solid #e8e7e3;padding:14px 24px;display:flex;justify-content:flex-end;gap:8px;z-index:8}
         .btn{border-radius:8px;padding:7px 14px;font-size:13px;font-weight:500;border:1px solid transparent}
         .btn.ghost{border-color:#d3d1c7;background:transparent;color:#5f5e5a}.btn.primary{background:#1a1a1a;color:#fff}.btn.primary.ok{background:#3b6d11}
         .btn-xs{padding:4px 10px;border:1px solid #d3d1c7;border-radius:5px;background:transparent;font-size:11px;color:#5f5e5a}
