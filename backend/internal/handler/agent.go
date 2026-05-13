@@ -491,11 +491,12 @@ func (h *Agents) ListChats(w http.ResponseWriter, r *http.Request) {
 	rows := make([]map[string]any, 0, len(list))
 	for _, c := range list {
 		m := map[string]any{
-			"id":         c.ID.String(),
-			"agent_id":   c.AgentID.String(),
-			"title":      c.Title,
-			"created_at": c.CreatedAt,
-			"updated_at": c.UpdatedAt,
+			"id":            c.ID.String(),
+			"agent_id":      c.AgentID.String(),
+			"title":         c.Title,
+			"created_at":    c.CreatedAt,
+			"updated_at":    c.UpdatedAt,
+			"message_count": c.MessageCount,
 		}
 		if c.ScopeUserID != nil {
 			m["scope_user_id"] = *c.ScopeUserID

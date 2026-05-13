@@ -26,13 +26,14 @@ const (
 
 // AgentChat is a persisted dashboard chat thread for an agent.
 type AgentChat struct {
-	ID          uuid.UUID `json:"id"`
-	AgentID     uuid.UUID `json:"agent_id"`
-	UserID      uuid.UUID `json:"user_id"`
-	Title       string    `json:"title"`
-	ScopeUserID *string   `json:"scope_user_id,omitempty"`
-	CreatedAt   string    `json:"created_at"`
-	UpdatedAt   string    `json:"updated_at"`
+	ID            uuid.UUID `json:"id"`
+	AgentID       uuid.UUID `json:"agent_id"`
+	UserID        uuid.UUID `json:"user_id"`
+	Title         string    `json:"title"`
+	ScopeUserID   *string   `json:"scope_user_id,omitempty"`
+	CreatedAt    string    `json:"created_at"`
+	UpdatedAt    string    `json:"updated_at"`
+	MessageCount int       `json:"message_count"`
 }
 
 // AgentChatMessage is one row in agent_chat_messages.
@@ -206,10 +207,11 @@ func (s *Service) ListAgentChats(ctx context.Context, agentID, userID uuid.UUID)
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, agent_id, user_id, title, scope_user_id, created_at, updated_at
-		FROM agent_chats
-		WHERE agent_id = $1 AND user_id = $2
-		ORDER BY updated_at DESC`,
+		SELECT c.id, c.agent_id, c.user_id, c.title, c.scope_user_id, c.created_at, c.updated_at,
+			(SELECT COUNT(*)::int FROM agent_chat_messages m WHERE m.chat_id = c.id) AS message_count
+		FROM agent_chats c
+		WHERE c.agent_id = $1 AND c.user_id = $2
+		ORDER BY c.updated_at DESC`,
 		agentID, userID,
 	)
 	if err != nil {
@@ -221,7 +223,7 @@ func (s *Service) ListAgentChats(ctx context.Context, agentID, userID uuid.UUID)
 		var c AgentChat
 		var su *string
 		var createdAt, updatedAt time.Time
-		if err := rows.Scan(&c.ID, &c.AgentID, &c.UserID, &c.Title, &su, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.AgentID, &c.UserID, &c.Title, &su, &createdAt, &updatedAt, &c.MessageCount); err != nil {
 			return nil, err
 		}
 		c.ScopeUserID = su

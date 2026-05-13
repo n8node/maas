@@ -5,29 +5,21 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
 
+import { AgentChatWorkspace } from "@/components/agents/AgentChatWorkspace";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { MEMORY_INSTANCE_PILL_SPECS, MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import {
   addAgentLayer,
   agentQuery,
   billingMeRequest,
-  clearAgentChatMessages,
-  createAgentChat,
   deleteAgent,
-  deleteAgentChat,
   getAgent,
   getAgentHealth,
-  listAgentChats,
-  listAgentChatMessages,
   listAgents,
   listInstances,
   patchAgent,
   patchAgentLayer,
-  postAgentChatMessage,
-  saveAgentChatTurnEpisode,
   removeAgentLayer,
-  type AgentChatDTO,
-  type AgentChatMessageDTO,
   type AgentDTO,
   type AgentHealthDTO,
   type AgentHealthLayerDTO,
@@ -245,12 +237,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [sessionScope, setSessionScope] = useState("");
   const [lastQuery, setLastQuery] = useState<QueryResult | null>(null);
 
-  const [chats, setChats] = useState<AgentChatDTO[]>([]);
-  const [chatId, setChatId] = useState<string | null>(null);
-  const [chatMessages, setChatMessages] = useState<AgentChatMessageDTO[]>([]);
-  const [chatInput, setChatInput] = useState("");
-  const [chatUserScope, setChatUserScope] = useState("");
-
   const [attachId, setAttachId] = useState("");
   const [attachRole, setAttachRole] = useState("knowledge_base");
   const [attachPriority, setAttachPriority] = useState(1);
@@ -391,188 +377,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
       await load();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Attach failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const loadChats = useCallback(async () => {
-    if (!token || !agentId) return;
-    const list = await listAgentChats(token, agentId);
-    setChats(list);
-  }, [token, agentId]);
-
-  const loadChatMessages = useCallback(
-    async (cid: string) => {
-      if (!token || !agentId) return;
-      const msgs = await listAgentChatMessages(token, agentId, cid, 300);
-      setChatMessages(msgs);
-    },
-    [token, agentId],
-  );
-
-  useEffect(() => {
-    if (tab !== "chat" || !token || !agentId) return;
-    setErr(null);
-    loadChats().catch(() => setErr("Could not load chats"));
-  }, [tab, token, agentId, loadChats]);
-
-  useEffect(() => {
-    if (!chatId || tab !== "chat" || !token || !agentId) return;
-    loadChatMessages(chatId).catch(() => setErr("Could not load messages"));
-  }, [chatId, tab, token, agentId, loadChatMessages]);
-
-  const chatTurnTrace = useMemo(() => {
-    for (let i = chatMessages.length - 1; i >= 0; i--) {
-      const m = chatMessages[i];
-      if (m.role === "assistant" && m.meta != null && typeof m.meta === "object") {
-        return m.meta as Record<string, unknown>;
-      }
-    }
-    return null;
-  }, [chatMessages]);
-
-  const lastCompletedTurn = useMemo(() => {
-    for (let i = chatMessages.length - 1; i >= 0; i--) {
-      const asst = chatMessages[i];
-      if (asst.role !== "assistant") continue;
-      let userMsg: AgentChatMessageDTO | null = null;
-      for (let j = i - 1; j >= 0; j--) {
-        if (chatMessages[j].role === "user") {
-          userMsg = chatMessages[j];
-          break;
-        }
-      }
-      if (!userMsg) continue;
-      const meta = asst.meta && typeof asst.meta === "object" ? (asst.meta as Record<string, unknown>) : null;
-      return {
-        assistantMessageId: asst.id,
-        userMessageId: userMsg.id,
-        saved: meta?.manual_episode_saved === true,
-      };
-    }
-    return null;
-  }, [chatMessages]);
-
-  const chatLayerTraceRows = useMemo(() => {
-    const layers = chatTurnTrace?.layers;
-    if (!Array.isArray(layers)) return [];
-    return layers as Record<string, unknown>[];
-  }, [chatTurnTrace]);
-
-  const chatWriteRows = useMemo(() => {
-    const w = chatTurnTrace?.writes;
-    if (!Array.isArray(w)) return [];
-    return w as Record<string, unknown>[];
-  }, [chatTurnTrace]);
-
-  const chatWhyRows = useMemo(
-    () =>
-      chatLayerTraceRows.filter((row) => {
-        const st = String(row.status ?? "");
-        return st === "ok" || st === "info";
-      }),
-    [chatLayerTraceRows],
-  );
-
-  const chatNotUsedRows = useMemo(
-    () =>
-      chatLayerTraceRows.filter((row) => {
-        const st = String(row.status ?? "");
-        return st !== "ok" && st !== "info";
-      }),
-    [chatLayerTraceRows],
-  );
-
-  function selectChatRow(cid: string) {
-    setChatId(cid);
-    const c = chats.find((x) => x.id === cid);
-    setChatUserScope(c?.scope_user_id ?? "");
-  }
-
-  async function handleNewChat() {
-    if (!token || !agent) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      const id = await createAgentChat(token, agent.id, { title: "" });
-      await loadChats();
-      setChatId(id);
-      setChatMessages([]);
-      setChatInput("");
-      setChatUserScope("");
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not create chat");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleDeleteChat(cid: string) {
-    if (!token || !agent || !window.confirm("Delete this chat and all messages?")) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      await deleteAgentChat(token, agent.id, cid);
-      if (chatId === cid) {
-        setChatId(null);
-        setChatMessages([]);
-      }
-      await loadChats();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Delete failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleClearChat() {
-    if (!token || !agent || !chatId || !window.confirm("Clear all messages in this chat?")) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      await clearAgentChatMessages(token, agent.id, chatId);
-      setChatMessages([]);
-      await loadChats();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Clear failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleSendChat() {
-    if (!token || !agent || !chatId || !chatInput.trim()) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      await postAgentChatMessage(token, agent.id, chatId, {
-        content: chatInput.trim(),
-        top_k: 5,
-        user_id: chatUserScope.trim() || undefined,
-      });
-      setChatInput("");
-      await loadChatMessages(chatId);
-      await loadChats();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Send failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleManualSaveEpisodeTurn() {
-    if (!token || !agent || !chatId || !lastCompletedTurn) return;
-    setBusy(true);
-    setErr(null);
-    try {
-      await saveAgentChatTurnEpisode(token, agent.id, chatId, lastCompletedTurn.assistantMessageId, {
-        user_id: chatUserScope.trim() || undefined,
-      });
-      await loadChatMessages(chatId);
-      await loadChats();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not save this turn to episodes");
     } finally {
       setBusy(false);
     }
@@ -734,47 +538,48 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </div>
         </header>
 
-        {/* KPI strip */}
-        <div className="grid grid-cols-2 gap-4 border-b border-border bg-bg px-4 py-6 sm:grid-cols-3 md:grid-cols-5 md:gap-0 md:divide-x md:divide-border md:px-0 lg:px-0">
-          {[
-            {
-              value: String(sortedLayers.length),
-              label: "LAYERS",
-              sub: `${pausedCount} paused`,
-            },
-            {
-              value: agentHealth != null ? String(agentHealth.queries_last_7d) : "—",
-              label: "QUERIES/7D",
-              sub: "unified POST /query",
-            },
-            {
-              value: avgLayerHealthScore != null ? avgLayerHealthScore.toFixed(2) : "—",
-              label: "LAYER HEALTH",
-              sub: "avg score",
-            },
-            {
-              value: lastQuery?.tokens_used != null && lastQuery.tokens_used > 0 ? String(lastQuery.tokens_used) : "—",
-              label: "LAST QUERY",
-              sub: "tokens",
-            },
-            {
-              value: lastQuery?.synthesized ? "yes" : lastQuery ? "no" : "—",
-              label: "SYNTHESIS",
-              sub: lastQuery?.synthesis_model ? String(lastQuery.synthesis_model).slice(0, 24) : "final pass",
-            },
-          ].map((k) => (
-            <div
-              key={k.label}
-              className="flex flex-col items-center justify-center px-3 text-center md:border-0 md:py-1"
-            >
-              <div className="flex flex-wrap items-baseline justify-center gap-x-1.5">
-                <span className="text-[22px] font-semibold leading-none tracking-[-0.02em] text-ink">{k.value}</span>
-                <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">{k.label}</span>
+        {tab !== "chat" ? (
+          <div className="grid grid-cols-2 gap-4 border-b border-border bg-bg px-4 py-6 sm:grid-cols-3 md:grid-cols-5 md:gap-0 md:divide-x md:divide-border md:px-0 lg:px-0">
+            {[
+              {
+                value: String(sortedLayers.length),
+                label: "LAYERS",
+                sub: `${pausedCount} paused`,
+              },
+              {
+                value: agentHealth != null ? String(agentHealth.queries_last_7d) : "—",
+                label: "QUERIES/7D",
+                sub: "unified POST /query",
+              },
+              {
+                value: avgLayerHealthScore != null ? avgLayerHealthScore.toFixed(2) : "—",
+                label: "LAYER HEALTH",
+                sub: "avg score",
+              },
+              {
+                value: lastQuery?.tokens_used != null && lastQuery.tokens_used > 0 ? String(lastQuery.tokens_used) : "—",
+                label: "LAST QUERY",
+                sub: "tokens",
+              },
+              {
+                value: lastQuery?.synthesized ? "yes" : lastQuery ? "no" : "—",
+                label: "SYNTHESIS",
+                sub: lastQuery?.synthesis_model ? String(lastQuery.synthesis_model).slice(0, 24) : "final pass",
+              },
+            ].map((k) => (
+              <div
+                key={k.label}
+                className="flex flex-col items-center justify-center px-3 text-center md:border-0 md:py-1"
+              >
+                <div className="flex flex-wrap items-baseline justify-center gap-x-1.5">
+                  <span className="text-[22px] font-semibold leading-none tracking-[-0.02em] text-ink">{k.value}</span>
+                  <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">{k.label}</span>
+                </div>
+                <div className="mt-1.5 text-[11px] text-subtle">{k.sub}</div>
               </div>
-              <div className="mt-1.5 text-[11px] text-subtle">{k.sub}</div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : null}
 
         {/* Tabs */}
         <div className="border-b border-border bg-bg px-7">
@@ -795,7 +600,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </nav>
         </div>
 
-        <div className="px-5 py-7 md:px-7">
+        <div className={clsx(tab === "chat" ? "px-0 py-0" : "px-5 py-7 md:px-7")}>
           {err ? (
             <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
           ) : null}
@@ -924,306 +729,8 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
             </div>
           ) : null}
 
-          {tab === "chat" ? (
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-              <section className="rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-3">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Chats</h3>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleNewChat()}
-                    className="rounded-lg bg-ink px-2.5 py-1 text-[11px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
-                  >
-                    New
-                  </button>
-                </div>
-                <ul className="max-h-[420px] space-y-1 overflow-y-auto">
-                  {chats.length === 0 ? (
-                    <li className="text-[12px] text-subtle">No chats yet.</li>
-                  ) : (
-                    chats.map((c) => (
-                      <li key={c.id}>
-                        <div className="flex items-start gap-1">
-                          <button
-                            type="button"
-                            onClick={() => selectChatRow(c.id)}
-                            className={clsx(
-                              "min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-left text-[12px] transition-colors",
-                              chatId === c.id
-                                ? "border-ink bg-bg2 font-medium text-ink"
-                                : "border-border text-ink hover:bg-bg2",
-                            )}
-                          >
-                            <span className="line-clamp-2">{c.title?.trim() ? c.title : "Untitled chat"}</span>
-                            <span className="mt-0.5 block text-[10px] text-muted">
-                              {formatAgentDate(c.updated_at || c.created_at)}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            title="Delete chat"
-                            disabled={busy}
-                            onClick={() => void handleDeleteChat(c.id)}
-                            className="shrink-0 rounded border border-border2 px-1.5 py-1 text-[11px] text-error hover:bg-error-bg disabled:opacity-50"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      </li>
-                    ))
-                  )}
-                </ul>
-              </section>
-
-              <section className="flex min-h-[420px] flex-col rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-5">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-                  <h3 className="text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Thread</h3>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      className="h-[32px] w-[140px] rounded-lg border border-border2 bg-bg px-2 font-mono text-[11px] outline-none focus:border-ink"
-                      placeholder="scope user_id"
-                      value={chatUserScope}
-                      onChange={(e) => setChatUserScope(e.target.value)}
-                      disabled={!chatId || busy}
-                    />
-                    <button
-                      type="button"
-                      disabled={!chatId || busy}
-                      onClick={() => void handleClearChat()}
-                      className="rounded-lg border border-border2 bg-bg px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
-                    >
-                      Clear
-                    </button>
-                  </div>
-                </div>
-                {!chatId ? (
-                  <p className="text-[13px] text-subtle">Create or select a chat to start.</p>
-                ) : (
-                  <>
-                    <div className="min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-                      {chatMessages.map((m) => (
-                        <div
-                          key={m.id}
-                          className={clsx(
-                            "rounded-lg border px-3 py-2 text-[13px] leading-relaxed",
-                            m.role === "user"
-                              ? "ml-6 border-border bg-bg2 text-ink"
-                              : "mr-6 border-border bg-bg text-ink",
-                          )}
-                        >
-                          <div className="mb-1 text-[10px] font-medium uppercase tracking-wide text-muted">
-                            {m.role}
-                          </div>
-                          {m.role === "user" &&
-                          m.meta &&
-                          typeof m.meta === "object" &&
-                          (m.meta as Record<string, unknown>).starred_for_episode === true ? (
-                            <div className="mb-1.5 inline-flex items-center gap-1 rounded bg-[#faeeda] px-2 py-0.5 text-[10px] font-medium text-[#854f0b]">
-                              ⭐ Saved to episodic (manual star)
-                            </div>
-                          ) : null}
-                          {m.role === "assistant" ? (
-                            <div>{renderRichMessage(m.content)}</div>
-                          ) : (
-                            <div className="whitespace-pre-wrap">{m.content}</div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mt-3 border-t border-border pt-3">
-                      <textarea
-                        className="mb-2 min-h-[88px] w-full resize-y rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] text-ink outline-none focus:border-ink"
-                        placeholder="Message…"
-                        value={chatInput}
-                        onChange={(e) => setChatInput(e.target.value)}
-                        disabled={busy}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                            e.preventDefault();
-                            void handleSendChat();
-                          }
-                        }}
-                      />
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-muted">Ctrl+Enter to send</span>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={busy || !chatInput.trim()}
-                          onClick={() => void handleSendChat()}
-                          className="rounded-lg bg-ink px-4 py-1.5 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
-                        >
-                          Send
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                )}
-              </section>
-
-              <section className="rounded-xl border border-border bg-bg p-4 shadow-sm xl:col-span-4">
-                <h3 className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Response passport · last turn</h3>
-                <p className="mb-3 text-[11px] text-subtle">
-                  Explains why this answer was generated, what memory got updated, and where you can inspect it.
-                </p>
-                {!chatTurnTrace ? (
-                  <p className="text-[12px] text-subtle">Send a message to see an answer passport for that turn.</p>
-                ) : (
-                  <div className="space-y-4">
-                    <div>
-                      <div className="mb-2 text-[10px] font-medium uppercase text-muted">Why this answer</div>
-                      {chatWhyRows.length === 0 ? (
-                        <p className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px] text-subtle">
-                          No memory layer contributed context in this turn.
-                        </p>
-                      ) : (
-                        <ul className="space-y-2">
-                          {chatWhyRows.map((row, idx) => {
-                            const mt = String(row.memory_type ?? "");
-                            const dot = memoryDot(mt);
-                            const impact = String(row.impact ?? "none");
-                            const preview = typeof row.evidence_preview === "string" ? row.evidence_preview : "";
-                            const summary = typeof row.summary === "string" ? row.summary : "";
-                            return (
-                              <li
-                                key={`${String(row.instance_id ?? idx)}-${idx}`}
-                                className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2"
-                              >
-                                <div className="mb-1 flex items-center gap-2">
-                                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: dot.col }} />
-                                  <span className="font-medium text-[12px] text-ink">{prettyMemoryName(mt)}</span>
-                                  <span className={clsx("ml-auto text-[11px] font-medium", impactClass(impact))}>
-                                    {impactLabel(impact)}
-                                  </span>
-                                </div>
-                                {summary ? <p className="text-[11px] text-subtle">{summary}</p> : null}
-                                {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-
-                    <div>
-                      <div className="mb-2 text-[10px] font-medium uppercase text-muted">What was saved after reply</div>
-                      {chatWriteRows.length === 0 ? (
-                        <p className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px] text-subtle">
-                          This turn did not persist any memory updates.
-                        </p>
-                      ) : (
-                        <ul className="space-y-2">
-                          {chatWriteRows.map((w, i) => {
-                            const mt = String(w.memory_type ?? "");
-                            const action = String(w.action ?? "");
-                            const isEpisodic = mt.toLowerCase() === "episodic";
-                            const manuallySaved = isEpisodic && lastCompletedTurn?.saved === true;
-                            const ok = w.ok !== false;
-                            const effectiveAction = manuallySaved ? "manual_save" : action;
-                            const effectiveOk = manuallySaved ? true : ok;
-                            const preview = typeof w.preview === "string" ? w.preview : "";
-                            const summary =
-                              manuallySaved
-                                ? "Saved manually from Response Passport as one completed user + assistant turn."
-                                : typeof w.summary === "string"
-                                  ? w.summary
-                                  : "";
-                            const where = typeof w.where_to_view === "string" ? w.where_to_view : "";
-                            const iid = typeof w.instance_id === "string" ? w.instance_id : "";
-                            const key = typeof w.key === "string" ? w.key : "";
-                            return (
-                              <li key={i} className="rounded-lg border border-border bg-bg2/50 px-2.5 py-2 text-[12px]">
-                                <div className="mb-1 flex items-center gap-2">
-                                  <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
-                                  {effectiveAction === "skip" ? (
-                                    <span className="text-[11px] font-medium text-[#854f0b]">Skipped</span>
-                                  ) : effectiveOk ? (
-                                    <span className="text-[11px] font-medium text-[#3b6d11]">Saved</span>
-                                  ) : (
-                                    <span className="text-[11px] font-medium text-error">Failed</span>
-                                  )}
-                                </div>
-                                {summary ? <p className="text-[11px] text-subtle">{summary}</p> : null}
-                                {preview ? <p className="mt-1 text-[11px] text-ink">“{preview}”</p> : null}
-                                {typeof w.error === "string" && w.error ? (
-                                  <p className="mt-1 text-[11px] text-error">{w.error}</p>
-                                ) : null}
-                                {isEpisodic && effectiveAction === "skip" ? (
-                                  <div className="mt-2">
-                                    <button
-                                      type="button"
-                                      disabled={busy || !chatId || !lastCompletedTurn}
-                                      onClick={() => void handleManualSaveEpisodeTurn()}
-                                      className="rounded border border-[#d5b468] bg-[#faeeda] px-2 py-1 text-[10px] font-medium text-[#854f0b] disabled:opacity-50"
-                                    >
-                                      ⭐ Save this completed turn
-                                    </button>
-                                  </div>
-                                ) : null}
-                                <div className="mt-2 flex flex-wrap items-center gap-2">
-                                  {iid ? (
-                                    <Link
-                                      href={`/instances/${iid}`}
-                                      className="rounded border border-border2 bg-bg px-2 py-1 text-[10px] font-medium text-ink hover:bg-bg2"
-                                    >
-                                      Open instance
-                                    </Link>
-                                  ) : null}
-                                  {key ? (
-                                    <span className="rounded border border-border2 bg-bg px-2 py-1 font-mono text-[10px] text-subtle">
-                                      key: {key}
-                                    </span>
-                                  ) : null}
-                                  {where ? <span className="text-[10px] text-subtle">{where}</span> : null}
-                                </div>
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      )}
-                    </div>
-
-                    {chatNotUsedRows.length > 0 ? (
-                      <div>
-                        <div className="mb-2 text-[10px] font-medium uppercase text-muted">Not used this turn</div>
-                        <ul className="space-y-1.5">
-                          {chatNotUsedRows.map((row, idx) => {
-                            const mt = String(row.memory_type ?? "");
-                            const st = String(row.status ?? "");
-                            const summary = typeof row.summary === "string" ? row.summary : "";
-                            return (
-                              <li key={`${mt}-${idx}`} className="text-[11px] text-subtle">
-                                <span className="font-medium text-ink">{prettyMemoryName(mt)}</span>
-                                {` · ${st}`}
-                                {summary ? ` · ${summary}` : ""}
-                              </li>
-                            );
-                          })}
-                        </ul>
-                      </div>
-                    ) : null}
-
-                    <details className="rounded-lg border border-border bg-bg2/40 px-2.5 py-2">
-                      <summary className="cursor-pointer text-[10px] font-medium uppercase tracking-wide text-subtle">
-                        Technical details
-                      </summary>
-                      <div className="mt-2 space-y-2">
-                        {typeof chatTurnTrace.tokens_llm === "number" ? (
-                          <p className="text-[11px] text-subtle">
-                            Chat model tokens (this turn): {chatTurnTrace.tokens_llm}
-                          </p>
-                        ) : null}
-                        <pre className="max-h-40 overflow-auto rounded bg-bg p-2 text-[10px] text-subtle">
-                          {JSON.stringify(chatTurnTrace, null, 2)}
-                        </pre>
-                      </div>
-                    </details>
-                  </div>
-                )}
-              </section>
-            </div>
+                    {tab === "chat" ? (
+            <AgentChatWorkspace agent={agent} token={token} sortedLayers={sortedLayers} />
           ) : null}
 
           {tab === "layers" ? (

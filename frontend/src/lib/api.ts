@@ -726,6 +726,7 @@ export type AgentChatDTO = {
   scope_user_id?: string;
   created_at: string;
   updated_at: string;
+  message_count?: number;
 };
 
 export type AgentChatMessageDTO = {
@@ -755,6 +756,7 @@ export async function listAgentChats(token: string, agentId: string): Promise<Ag
       scope_user_id: typeof r.scope_user_id === "string" ? r.scope_user_id : undefined,
       created_at: String(r.created_at ?? ""),
       updated_at: String(r.updated_at ?? ""),
+      message_count: typeof r.message_count === "number" ? r.message_count : 0,
     };
   });
 }
