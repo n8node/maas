@@ -71,6 +71,15 @@ services:
       OPENROUTER_EMBEDDING_MODEL: ${OPENROUTER_EMBEDDING_MODEL:-openai/text-embedding-3-small}
       OPENROUTER_CHAT_MODEL: ${OPENROUTER_CHAT_MODEL:-openai/gpt-4o-mini}
 
+  dbadminer:
+    image: adminer:4.8.1-standalone
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+
   frontend:
     build:
       context: ./frontend
@@ -96,6 +105,7 @@ services:
       - backend
       - frontend
       - wordpress
+      - dbadminer
     volumes:
       - ./nginx/ssl:/etc/nginx/ssl:ro
 
