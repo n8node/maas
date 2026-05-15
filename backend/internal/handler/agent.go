@@ -406,6 +406,72 @@ func (h *Agents) Query(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// agentContextBody тело запроса для получения контекста
+type agentContextBody struct {
+	UserIDScope  *string `json:"user_id"`
+	SessionScope *string `json:"session_id"`
+}
+
+// Context возвращает готовый контекст из всех слоёв памяти агента
+func (h *Agents) Context(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	var body agentContextBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		// Пустое тело - допустимо, scope будут nil
+		body = agentContextBody{}
+	}
+	res, err := h.svc.GetContext(r.Context(), aid, p.UserID, body.UserIDScope, body.SessionScope)
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	layers := make([]map[string]any, 0, len(res.Layers))
+	for _, l := range res.Layers {
+		m := map[string]any{
+			"instance_id":   l.InstanceID.String(),
+			"memory_type":   l.MemoryType,
+			"role":          l.Role,
+			"content":       l.Content,
+			"priority":      l.Priority,
+			"tokens":        l.Tokens,
+			"citation_refs": l.CitationRefs,
+		}
+		layers = append(layers, m)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"agent_id":           res.AgentID,
+			"scope_user_id":      res.ScopeUserID,
+			"scope_session_id":   res.ScopeSessionID,
+			"layers":             layers,
+			"layers_used":        res.LayersUsed,
+			"layers_skipped":     res.LayersSkipped,
+			"combined_context":   res.CombinedContext,
+			"total_tokens":       res.TotalTokens,
+			"max_context_tokens": res.MaxContextTokens,
+			"truncated":          res.Truncated,
+			"why_included":       res.WhyIncluded,
+		},
+	})
+}
+
 func (h *Agents) Health(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
