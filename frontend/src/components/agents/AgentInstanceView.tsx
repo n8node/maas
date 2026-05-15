@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import clsx from "clsx";
 
 import { AgentChatWorkspace } from "@/components/agents/AgentChatWorkspace";
+import { AgentCoreMemoryTab } from "@/components/agents/AgentCoreMemoryTab";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { MEMORY_INSTANCE_PILL_SPECS, MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import {
@@ -38,7 +39,7 @@ import {
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
-type TabId = "playground" | "chat" | "context" | "snapshots" | "layers" | "health" | "settings";
+type TabId = "playground" | "chat" | "context" | "snapshots" | "layers" | "core-memory" | "health" | "settings";
 
 type QueryLayerRow = {
   instance_id: string;
@@ -229,6 +230,7 @@ type Props = {
 
 export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const token = getToken() ?? "";
 
   const [planLabel, setPlanLabel] = useState("Free plan");
@@ -256,6 +258,14 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [snapHistory, setSnapHistory] = useState<SnapshotHistoryRowDTO[] | null>(null);
   const [snapFresh, setSnapFresh] = useState<string | null>(null);
   const [rollbackVer, setRollbackVer] = useState("");
+
+  useEffect(() => {
+    const raw = (searchParams.get("tab") || "").toLowerCase();
+    const allowed: TabId[] = ["playground", "chat", "layers", "core-memory", "context", "snapshots", "health", "settings"];
+    if (allowed.includes(raw as TabId)) {
+      setTab(raw as TabId);
+    }
+  }, [searchParams]);
 
   const navigateAgentTab = useCallback((t: TabId, opts?: { user_id?: string; session_id?: string }) => {
     if (opts?.user_id != null) setMemoryScopeUser(opts.user_id);
@@ -612,9 +622,10 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const tabs: { id: TabId; label: string }[] = [
     { id: "playground", label: "Playground" },
     { id: "chat", label: "Chat" },
+    { id: "layers", label: "Layers" },
+    { id: "core-memory", label: "Core memory" },
     { id: "context", label: "Context" },
     { id: "snapshots", label: "Snapshots" },
-    { id: "layers", label: "Layers" },
     { id: "health", label: "Health" },
     { id: "settings", label: "Settings" },
   ];
@@ -662,12 +673,18 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               />
               {isAgentPaused ? "Paused" : "Active"}
             </span>
-            <Link
-              href={`/agents/${agent.id}/core-memory`}
-              className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+            <button
+              type="button"
+              onClick={() => setTab("core-memory")}
+              className={clsx(
+                "rounded-lg border px-3 py-1.5 text-[12px] font-medium",
+                tab === "core-memory"
+                  ? "border-ink bg-bg2 text-ink"
+                  : "border-border2 bg-bg text-ink hover:bg-bg2",
+              )}
             >
               Core memory
-            </Link>
+            </button>
             <button
               type="button"
               onClick={() => setTab("settings")}
@@ -690,7 +707,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </>
         ) : null}
 
-        {tab !== "chat" ? (
+        {tab !== "chat" && tab !== "core-memory" ? (
           <div className="grid grid-cols-2 gap-4 border-b border-border bg-bg px-4 py-6 sm:grid-cols-3 md:grid-cols-5 md:gap-0 md:divide-x md:divide-border md:px-0 lg:px-0">
             {[
               {
@@ -756,6 +773,10 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
         <div className={clsx(tab === "chat" ? "bg-bg3 px-0 py-0" : "px-5 py-7 md:px-7")}>
           {err ? (
             <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
+          ) : null}
+
+          {tab === "core-memory" ? (
+            <AgentCoreMemoryTab token={token} agentId={agent.id} />
           ) : null}
 
           {tab === "playground" ? (

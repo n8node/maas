@@ -972,6 +972,264 @@ export async function agentSnapshotFreshness(
   };
 }
 
+export type AgentCoreMemoryUsersStatsDTO = {
+  users_with_core: number;
+  self_edit_ops_7d: number;
+  avg_core_size: number;
+  snapshots_stored: number;
+  self_editing_on: boolean;
+};
+
+export type AgentCoreMemoryUserDTO = {
+  scope_user_id: string;
+  preview: string;
+  status: string;
+  updated_at: string;
+  ops_total: number;
+  ops_7d: number;
+  token_count: number;
+};
+
+export type AgentCoreMemorySnapshotDTO = {
+  key: string;
+  updated_at: string;
+  token_count: number;
+};
+
+export type AgentCoreMemoryDetailDTO = {
+  agent_id: string;
+  working_instance_id: string;
+  scope_user_id: string;
+  sections: Record<string, string>;
+  section_order: string[];
+  section_tokens: Record<string, number>;
+  token_count: number;
+  max_tokens: number;
+  updated_at?: string;
+  self_editing_active: boolean;
+  users_with_core: number;
+  self_edit_ops_7d: number;
+  avg_core_size: number;
+  snapshots_stored: number;
+  user_ops_total: number;
+  user_ops_7d: number;
+  snapshots: AgentCoreMemorySnapshotDTO[];
+};
+
+export type AgentCoreMemoryAuditRowDTO = {
+  id: string;
+  actor: string;
+  action: string;
+  target_kind: string;
+  rationale: string;
+  created_at: string;
+  payload?: unknown;
+  section?: string;
+  before?: string;
+  after?: string;
+  snapshot_key?: string;
+  pre_snapshot_key?: string;
+};
+
+function parseCoreSnapshot(raw: unknown): AgentCoreMemorySnapshotDTO {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  return {
+    key: String(o.key ?? ""),
+    updated_at: String(o.updated_at ?? ""),
+    token_count: typeof o.token_count === "number" ? o.token_count : 0,
+  };
+}
+
+function parseCoreDetail(raw: unknown): AgentCoreMemoryDetailDTO {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const sectionsRaw = o.sections;
+  const sectionTokensRaw = o.section_tokens;
+  const sections: Record<string, string> =
+    sectionsRaw && typeof sectionsRaw === "object" && !Array.isArray(sectionsRaw)
+      ? Object.fromEntries(
+          Object.entries(sectionsRaw as Record<string, unknown>).map(([k, v]) => [k, typeof v === "string" ? v : ""]),
+        )
+      : {};
+  const sectionTokens: Record<string, number> =
+    sectionTokensRaw && typeof sectionTokensRaw === "object" && !Array.isArray(sectionTokensRaw)
+      ? Object.fromEntries(
+          Object.entries(sectionTokensRaw as Record<string, unknown>).map(([k, v]) => [k, typeof v === "number" ? v : 0]),
+        )
+      : {};
+  return {
+    agent_id: String(o.agent_id ?? ""),
+    working_instance_id: String(o.working_instance_id ?? ""),
+    scope_user_id: String(o.scope_user_id ?? ""),
+    sections,
+    section_order: Array.isArray(o.section_order) ? (o.section_order as string[]) : [],
+    section_tokens: sectionTokens,
+    token_count: typeof o.token_count === "number" ? o.token_count : 0,
+    max_tokens: typeof o.max_tokens === "number" ? o.max_tokens : 4000,
+    updated_at: typeof o.updated_at === "string" ? o.updated_at : undefined,
+    self_editing_active: o.self_editing_active === true,
+    users_with_core: typeof o.users_with_core === "number" ? o.users_with_core : 0,
+    self_edit_ops_7d: typeof o.self_edit_ops_7d === "number" ? o.self_edit_ops_7d : 0,
+    avg_core_size: typeof o.avg_core_size === "number" ? o.avg_core_size : 0,
+    snapshots_stored: typeof o.snapshots_stored === "number" ? o.snapshots_stored : 0,
+    user_ops_total: typeof o.user_ops_total === "number" ? o.user_ops_total : 0,
+    user_ops_7d: typeof o.user_ops_7d === "number" ? o.user_ops_7d : 0,
+    snapshots: Array.isArray(o.snapshots) ? o.snapshots.map(parseCoreSnapshot) : [],
+  };
+}
+
+export async function agentCoreMemoryUsers(
+  token: string,
+  agentId: string,
+  q?: string,
+): Promise<{ users: AgentCoreMemoryUserDTO[]; stats: AgentCoreMemoryUsersStatsDTO }> {
+  const qp = new URLSearchParams();
+  if (q && q.trim()) qp.set("q", q.trim());
+  const suffix = qp.size ? `?${qp.toString()}` : "";
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/core-memory/users${suffix}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load core-memory users");
+  }
+  const d = data.data ?? {};
+  const usersRaw = d.users;
+  const statsRaw = d.stats as Record<string, unknown> | undefined;
+  const users: AgentCoreMemoryUserDTO[] = Array.isArray(usersRaw)
+    ? usersRaw.map((row) => {
+        const r = row as Record<string, unknown>;
+        return {
+          scope_user_id: String(r.scope_user_id ?? ""),
+          preview: typeof r.preview === "string" ? r.preview : "",
+          status: typeof r.status === "string" ? r.status : "active",
+          updated_at: String(r.updated_at ?? ""),
+          ops_total: typeof r.ops_total === "number" ? r.ops_total : 0,
+          ops_7d: typeof r.ops_7d === "number" ? r.ops_7d : 0,
+          token_count: typeof r.token_count === "number" ? r.token_count : 0,
+        };
+      })
+    : [];
+  return {
+    users,
+    stats: {
+      users_with_core: typeof statsRaw?.users_with_core === "number" ? statsRaw.users_with_core : 0,
+      self_edit_ops_7d: typeof statsRaw?.self_edit_ops_7d === "number" ? statsRaw.self_edit_ops_7d : 0,
+      avg_core_size: typeof statsRaw?.avg_core_size === "number" ? statsRaw.avg_core_size : 0,
+      snapshots_stored: typeof statsRaw?.snapshots_stored === "number" ? statsRaw.snapshots_stored : 0,
+      self_editing_on: statsRaw?.self_editing_on === true,
+    },
+  };
+}
+
+export async function agentCoreMemoryDetail(
+  token: string,
+  agentId: string,
+  userId: string,
+): Promise<AgentCoreMemoryDetailDTO> {
+  const q = new URLSearchParams();
+  q.set("user_id", userId);
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/core-memory?${q.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load core-memory details");
+  }
+  return parseCoreDetail(data.data);
+}
+
+export async function patchAgentCoreMemorySection(
+  token: string,
+  agentId: string,
+  body: { user_id: string; section: string; content: string; reason?: string },
+): Promise<Pick<AgentCoreMemoryDetailDTO, "sections" | "section_order" | "section_tokens" | "token_count" | "max_tokens" | "updated_at">> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/core-memory`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not update section");
+  }
+  const d = parseCoreDetail(data.data ?? {});
+  return {
+    sections: d.sections,
+    section_order: d.section_order,
+    section_tokens: d.section_tokens,
+    token_count: d.token_count,
+    max_tokens: d.max_tokens,
+    updated_at: d.updated_at,
+  };
+}
+
+export async function rollbackAgentCoreMemory(
+  token: string,
+  agentId: string,
+  body: { user_id: string; snapshot_key: string; reason?: string },
+): Promise<Pick<AgentCoreMemoryDetailDTO, "sections" | "section_order" | "section_tokens" | "token_count" | "max_tokens" | "updated_at">> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/core-memory/rollback`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not rollback core memory");
+  }
+  const d = parseCoreDetail(data.data ?? {});
+  return {
+    sections: d.sections,
+    section_order: d.section_order,
+    section_tokens: d.section_tokens,
+    token_count: d.token_count,
+    max_tokens: d.max_tokens,
+    updated_at: d.updated_at,
+  };
+}
+
+export async function agentCoreMemoryAudit(
+  token: string,
+  agentId: string,
+  params: { user_id: string; action?: string; limit?: number },
+): Promise<AgentCoreMemoryAuditRowDTO[]> {
+  const q = new URLSearchParams();
+  q.set("user_id", params.user_id);
+  if (params.action) q.set("action", params.action);
+  if (params.limit && params.limit > 0) q.set("limit", String(params.limit));
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/core-memory/audit?${q.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load core-memory audit");
+  }
+  if (!Array.isArray(data.data)) return [];
+  return data.data.map((row) => {
+    const r = row as Record<string, unknown>;
+    return {
+      id: String(r.id ?? ""),
+      actor: String(r.actor ?? ""),
+      action: String(r.action ?? ""),
+      target_kind: String(r.target_kind ?? ""),
+      rationale: typeof r.rationale === "string" ? r.rationale : "",
+      created_at: String(r.created_at ?? ""),
+      payload: r.payload,
+      section: typeof r.section === "string" ? r.section : undefined,
+      before: typeof r.before === "string" ? r.before : undefined,
+      after: typeof r.after === "string" ? r.after : undefined,
+      snapshot_key: typeof r.snapshot_key === "string" ? r.snapshot_key : undefined,
+      pre_snapshot_key: typeof r.pre_snapshot_key === "string" ? r.pre_snapshot_key : undefined,
+    };
+  });
+}
+
 export type AgentChatDTO = {
   id: string;
   agent_id: string;
