@@ -232,7 +232,6 @@ export default function LLMSettingsPage() {
   }
 
   const secretsOk = cfg?.secrets_key_present ?? false;
-  const secretsDedicated = cfg?.secrets_key_dedicated === true;
   const isSuperadmin = user.role === "superadmin";
   const canUseOwnProvider = secretsOk;
   const mode = draft.mode;
@@ -308,13 +307,7 @@ export default function LLMSettingsPage() {
             {err ? <div className="status-row sr-err">{err}</div> : null}
             {!secretsOk ? (
               <div className="info-box ib-amber">
-                Storing your provider API key is unavailable on this deployment. Ensure <code>JWT_SECRET</code> is at least 16 characters, or ask your operator to set <code>USER_LLM_SECRETS_KEY</code> (dedicated encryption key).
-              </div>
-            ) : null}
-            {secretsOk && !secretsDedicated ? (
-              <div className="info-box">
-                Provider keys are encrypted using server configuration. For a separate encryption key that does not depend on{" "}
-                <code>JWT_SECRET</code>, your operator can set <code>USER_LLM_SECRETS_KEY</code>.
+                Storing your provider API key is unavailable on this deployment. Ask your administrator to verify server configuration for secure credential storage.
               </div>
             ) : null}
             <div className="mode-cards">
