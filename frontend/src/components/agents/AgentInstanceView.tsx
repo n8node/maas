@@ -241,7 +241,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const [q, setQ] = useState("Какие техники мы обсуждали для борьбы со стрессом?");
+  const [q, setQ] = useState("What techniques have we discussed for managing stress?");
   const [userScope, setUserScope] = useState("");
   const [sessionScope, setSessionScope] = useState("");
   const [lastQuery, setLastQuery] = useState<QueryResult | null>(null);
