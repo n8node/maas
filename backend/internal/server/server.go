@@ -323,7 +323,6 @@ func New(opts Options) http.Handler {
 	})
 
 	r.Route("/mcp/{keyPrefix}/{targetID}", func(r chi.Router) {
-		r.Get("", mcpConnectH.PublicTools)
 		r.Get("/", mcpConnectH.PublicTools)
 		r.Get("/tools", mcpConnectH.PublicTools)
 		r.Post("/", mcpConnectH.PublicCall)
