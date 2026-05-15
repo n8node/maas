@@ -45,19 +45,22 @@ CREATE INDEX agent_context_snapshots_stale_idx
     ON agent_context_snapshots (is_stale, updated_at) 
     WHERE is_stale = true;
 
--- Триггер для автоматического обновления updated_at
+-- Триггер для автоматического обновления updated_at.
+-- Goose по умолчанию режет SQL по ";" — тело функции нужно обернуть в StatementBegin/StatementEnd.
+-- +goose StatementBegin
 CREATE OR REPLACE FUNCTION update_snapshot_timestamp()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER AS $fn$
 BEGIN
     NEW.updated_at = now();
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$fn$ LANGUAGE plpgsql;
+-- +goose StatementEnd
 
 CREATE TRIGGER trigger_update_snapshot_timestamp
     BEFORE UPDATE ON agent_context_snapshots
     FOR EACH ROW
-    EXECUTE FUNCTION update_snapshot_timestamp();
+    EXECUTE PROCEDURE update_snapshot_timestamp();
 
 -- Таблица истории версий снимков (для отката)
 CREATE TABLE agent_context_snapshot_history (
