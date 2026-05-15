@@ -11,8 +11,14 @@ import { MEMORY_INSTANCE_PILL_SPECS, MemoryTypePillsRow } from "@/components/ins
 import {
   addAgentLayer,
   agentQuery,
+  agentSnapshotFreshness,
+  agentSnapshotHistory,
+  agentSnapshotList,
+  agentSnapshotRefresh,
+  agentSnapshotRollback,
   billingMeRequest,
   deleteAgent,
+  fetchAgentContext,
   getAgent,
   getAgentHealth,
   listAgents,
@@ -20,16 +26,19 @@ import {
   patchAgent,
   patchAgentLayer,
   removeAgentLayer,
+  type AgentContextDTO,
   type AgentDTO,
   type AgentHealthDTO,
   type AgentHealthLayerDTO,
   type AgentLayerDTO,
+  type AgentSnapshotDTO,
   type MemoryInstanceDTO,
   type MeUser,
+  type SnapshotHistoryRowDTO,
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
-type TabId = "playground" | "chat" | "layers" | "health" | "settings";
+type TabId = "playground" | "chat" | "context" | "snapshots" | "layers" | "health" | "settings";
 
 type QueryLayerRow = {
   instance_id: string;
@@ -237,6 +246,23 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [sessionScope, setSessionScope] = useState("");
   const [lastQuery, setLastQuery] = useState<QueryResult | null>(null);
 
+  const [memoryScopeUser, setMemoryScopeUser] = useState("");
+  const [memoryScopeSession, setMemoryScopeSession] = useState("");
+  const [ctxResult, setCtxResult] = useState<AgentContextDTO | null>(null);
+  const [ctxBusy, setCtxBusy] = useState(false);
+  const [snapshots, setSnapshots] = useState<AgentSnapshotDTO[]>([]);
+  const [snapBusy, setSnapBusy] = useState(false);
+  const [selectedSnap, setSelectedSnap] = useState<AgentSnapshotDTO | null>(null);
+  const [snapHistory, setSnapHistory] = useState<SnapshotHistoryRowDTO[] | null>(null);
+  const [snapFresh, setSnapFresh] = useState<string | null>(null);
+  const [rollbackVer, setRollbackVer] = useState("");
+
+  const navigateAgentTab = useCallback((t: TabId, opts?: { user_id?: string; session_id?: string }) => {
+    if (opts?.user_id != null) setMemoryScopeUser(opts.user_id);
+    if (opts?.session_id != null) setMemoryScopeSession(opts.session_id);
+    setTab(t);
+  }, []);
+
   const [attachId, setAttachId] = useState("");
   const [attachRole, setAttachRole] = useState("knowledge_base");
   const [attachPriority, setAttachPriority] = useState(1);
@@ -402,6 +428,126 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     }
   }
 
+  async function loadLiveContext() {
+    if (!token || !agent) return;
+    const u = memoryScopeUser.trim();
+    if (!u) {
+      setErr("user_id is required to build context");
+      return;
+    }
+    setCtxBusy(true);
+    setErr(null);
+    try {
+      const r = await fetchAgentContext(token, agent.id, {
+        user_id: u,
+        session_id: memoryScopeSession.trim() || undefined,
+      });
+      setCtxResult(r);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Context failed");
+      setCtxResult(null);
+    } finally {
+      setCtxBusy(false);
+    }
+  }
+
+  async function refreshSnapshotsList() {
+    if (!token || !agent) return;
+    setSnapBusy(true);
+    setErr(null);
+    try {
+      const list = await agentSnapshotList(token, agent.id);
+      setSnapshots(list);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not load snapshots");
+    } finally {
+      setSnapBusy(false);
+    }
+  }
+
+  async function refreshSnapshotNow() {
+    if (!token || !agent) return;
+    const u = memoryScopeUser.trim();
+    if (!u) {
+      setErr("user_id is required for snapshots");
+      return;
+    }
+    setSnapBusy(true);
+    setErr(null);
+    try {
+      const snap = await agentSnapshotRefresh(token, agent.id, {
+        user_id: u,
+        session_id: memoryScopeSession.trim() || undefined,
+      });
+      setSelectedSnap(snap);
+      await refreshSnapshotsList();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Snapshot refresh failed");
+    } finally {
+      setSnapBusy(false);
+    }
+  }
+
+  async function loadSnapshotHistory(snapId: string) {
+    if (!token) return;
+    try {
+      const h = await agentSnapshotHistory(token, snapId);
+      setSnapHistory(h);
+    } catch {
+      setSnapHistory([]);
+    }
+  }
+
+  async function checkSnapshotFresh(snapId: string) {
+    if (!token) return;
+    try {
+      const f = await agentSnapshotFreshness(token, snapId, 300);
+      setSnapFresh(f.is_fresh ? `Fresh (age ${f.age_seconds}s / max ${f.max_age_seconds}s)` : `Stale (age ${f.age_seconds}s)`);
+    } catch {
+      setSnapFresh("Could not check freshness");
+    }
+  }
+
+  async function runSnapshotRollback(snapId: string) {
+    if (!token) return;
+    const v = Number(rollbackVer);
+    if (!v || v < 1) {
+      setErr("Enter a positive version to roll back to");
+      return;
+    }
+    setSnapBusy(true);
+    setErr(null);
+    try {
+      const s = await agentSnapshotRollback(token, snapId, { version: v });
+      setSelectedSnap(s);
+      await refreshSnapshotsList();
+      await loadSnapshotHistory(snapId);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Rollback failed");
+    } finally {
+      setSnapBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (tab !== "snapshots" || !token || !agent) return;
+    let cancelled = false;
+    setSnapBusy(true);
+    agentSnapshotList(token, agent.id)
+      .then((list) => {
+        if (!cancelled) setSnapshots(list);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(e instanceof Error ? e.message : "Could not load snapshots");
+      })
+      .finally(() => {
+        if (!cancelled) setSnapBusy(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, token, agent]);
+
   async function setAgentPaused(paused: boolean) {
     if (!token || !agent) return;
     setBusy(true);
@@ -466,6 +612,8 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const tabs: { id: TabId; label: string }[] = [
     { id: "playground", label: "Playground" },
     { id: "chat", label: "Chat" },
+    { id: "context", label: "Context" },
+    { id: "snapshots", label: "Snapshots" },
     { id: "layers", label: "Layers" },
     { id: "health", label: "Health" },
     { id: "settings", label: "Settings" },
@@ -739,7 +887,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               agent={agent}
               token={token}
               sortedLayers={sortedLayers}
-              onNavigateTab={setTab}
+              onNavigateTab={navigateAgentTab}
             />
           ) : null}
 
@@ -870,6 +1018,243 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                 >
                   <span className="text-lg leading-none">+</span> Attach instance as layer
                 </button>
+              </div>
+            </div>
+          ) : null}
+
+          {tab === "context" ? (
+            <div className="mx-auto max-w-4xl space-y-5">
+              <div className="rounded-xl border border-border bg-bg p-5 shadow-sm">
+                <h3 className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Live context</h3>
+                <p className="mb-4 text-[12px] leading-relaxed text-subtle">
+                  Concatenated blocks from each enabled layer (latest rows per type). No language model — safe to paste into
+                  your own prompt. For a cached copy with versioning, use{" "}
+                  <button type="button" className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => setTab("snapshots")}>
+                    Snapshots
+                  </button>
+                  .{" "}
+                  <Link href="/docs/agents-context" className="text-accent underline-offset-2 hover:underline">
+                    API notes
+                  </Link>
+                  .
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    className="h-[34px] min-w-[140px] flex-1 rounded-lg border border-border2 bg-bg px-2.5 font-mono text-[11px] outline-none focus:border-ink"
+                    placeholder="user_id (required)"
+                    value={memoryScopeUser}
+                    onChange={(e) => setMemoryScopeUser(e.target.value)}
+                  />
+                  <input
+                    className="h-[34px] min-w-[140px] flex-1 rounded-lg border border-border2 bg-bg px-2.5 font-mono text-[11px] outline-none focus:border-ink"
+                    placeholder="session_id (optional)"
+                    value={memoryScopeSession}
+                    onChange={(e) => setMemoryScopeSession(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={ctxBusy || !memoryScopeUser.trim()}
+                    onClick={() => void loadLiveContext()}
+                    className="h-[34px] shrink-0 rounded-lg bg-ink px-4 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                  >
+                    {ctxBusy ? "Loading…" : "Load context"}
+                  </button>
+                </div>
+              </div>
+
+              {ctxResult ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-2 text-[11px] text-subtle">
+                    <span>
+                      ~{ctxResult.total_tokens} tok (cap {ctxResult.max_context_tokens})
+                      {ctxResult.truncated ? " · truncated" : ""}
+                    </span>
+                    <span>· layers: {ctxResult.layers_used.join(", ") || "—"}</span>
+                    {ctxResult.layers_skipped.length ? (
+                      <span className="text-[#a32d2d]">· skipped: {ctxResult.layers_skipped.join(", ")}</span>
+                    ) : null}
+                  </div>
+                  <section className="rounded-xl border border-border bg-bg p-4 shadow-sm">
+                    <h4 className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Combined</h4>
+                    <pre className="max-h-[360px] overflow-auto whitespace-pre-wrap rounded-lg bg-bg2 p-3 font-mono text-[11px] leading-relaxed text-ink">
+                      {ctxResult.combined_context || "—"}
+                    </pre>
+                  </section>
+                  <section className="rounded-xl border border-border bg-bg p-4 shadow-sm">
+                    <h4 className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">By layer</h4>
+                    <ul className="space-y-3">
+                      {ctxResult.layers.map((l) => {
+                        const dot = memoryDot(l.memory_type);
+                        return (
+                          <li key={`${l.instance_id}-${l.memory_type}`} className="border-b border-border pb-3 text-[12px] last:border-0 last:pb-0">
+                            <div className="mb-1 flex flex-wrap items-center gap-2">
+                              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: dot.col }} />
+                              <span className="font-medium capitalize text-ink">{l.memory_type}</span>
+                              <span className="text-subtle">· {l.role}</span>
+                              <span className="ml-auto font-mono text-[11px] text-muted">{l.tokens} tok</span>
+                            </div>
+                            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-bg2 p-2 font-mono text-[11px] text-subtle">
+                              {l.content}
+                            </pre>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                </div>
+              ) : (
+                <p className="text-[13px] text-subtle">Enter user_id and load to preview prompt-ready context.</p>
+              )}
+            </div>
+          ) : null}
+
+          {tab === "snapshots" ? (
+            <div className="mx-auto max-w-4xl space-y-5">
+              <div className="rounded-xl border border-border bg-bg p-5 shadow-sm">
+                <h3 className="mb-2 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Context snapshots</h3>
+                <p className="mb-4 text-[12px] text-subtle">
+                  Cached copies of the same pipeline as{" "}
+                  <button type="button" className="font-medium text-accent underline-offset-2 hover:underline" onClick={() => setTab("context")}>
+                    Live context
+                  </button>
+                  . Refresh creates or updates the row for this user + session scope.{" "}
+                  <Link href="/docs/agents-context" className="text-accent underline-offset-2 hover:underline">
+                    When to use which
+                  </Link>
+                  .
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    className="h-[34px] min-w-[140px] flex-1 rounded-lg border border-border2 bg-bg px-2.5 font-mono text-[11px] outline-none focus:border-ink"
+                    placeholder="user_id (required)"
+                    value={memoryScopeUser}
+                    onChange={(e) => setMemoryScopeUser(e.target.value)}
+                  />
+                  <input
+                    className="h-[34px] min-w-[140px] flex-1 rounded-lg border border-border2 bg-bg px-2.5 font-mono text-[11px] outline-none focus:border-ink"
+                    placeholder="session_id (optional)"
+                    value={memoryScopeSession}
+                    onChange={(e) => setMemoryScopeSession(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    disabled={snapBusy || !memoryScopeUser.trim()}
+                    onClick={() => void refreshSnapshotNow()}
+                    className="h-[34px] shrink-0 rounded-lg bg-ink px-4 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
+                  >
+                    {snapBusy ? "Working…" : "Refresh snapshot"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={snapBusy}
+                    onClick={() => void refreshSnapshotsList()}
+                    className="h-[34px] shrink-0 rounded-lg border border-border2 bg-bg px-3 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                  >
+                    Reload list
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+                <section className="rounded-xl border border-border bg-bg p-4 shadow-sm lg:col-span-2">
+                  <h4 className="mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">All scopes</h4>
+                  {snapBusy && !snapshots.length ? (
+                    <p className="text-[12px] text-subtle">Loading…</p>
+                  ) : snapshots.length === 0 ? (
+                    <p className="text-[12px] text-subtle">No snapshots yet — refresh for a scope.</p>
+                  ) : (
+                    <ul className="max-h-[420px] space-y-1 overflow-y-auto text-[12px]">
+                      {snapshots.map((s) => (
+                        <li key={s.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSnap(s);
+                              setSnapHistory(null);
+                              setSnapFresh(null);
+                              setRollbackVer(String(s.version > 1 ? s.version - 1 : 1));
+                            }}
+                            className={clsx(
+                              "w-full rounded-lg border px-2.5 py-2 text-left transition-colors",
+                              selectedSnap?.id === s.id ? "border-ink bg-bg2" : "border-border hover:bg-bg2",
+                            )}
+                          >
+                            <div className="font-mono text-[11px] text-ink">{s.scope_user_id || "—"}</div>
+                            <div className="truncate text-[11px] text-subtle">sess: {s.scope_session_id || "∅"}</div>
+                            <div className="mt-1 flex justify-between text-[10px] text-muted">
+                              <span>v{s.version}</span>
+                              <span>{s.is_stale ? <span className="text-[#ba7517]">stale</span> : <span className="text-[#639922]">ok</span>}</span>
+                            </div>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-border bg-bg p-4 shadow-sm lg:col-span-3">
+                  {selectedSnap ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-[12px] font-medium text-ink">Snapshot {selectedSnap.id.slice(0, 8)}…</span>
+                        <button
+                          type="button"
+                          className="rounded border border-border2 px-2 py-1 text-[11px] text-ink hover:bg-bg2"
+                          onClick={() => void checkSnapshotFresh(selectedSnap.id)}
+                        >
+                          Freshness
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded border border-border2 px-2 py-1 text-[11px] text-ink hover:bg-bg2"
+                          onClick={() => void loadSnapshotHistory(selectedSnap.id)}
+                        >
+                          History
+                        </button>
+                      </div>
+                      {snapFresh ? <p className="text-[11px] text-subtle">{snapFresh}</p> : null}
+                      <div className="flex flex-wrap items-end gap-2">
+                        <div>
+                          <label className="text-[10px] uppercase tracking-[0.08em] text-subtle">Rollback to version</label>
+                          <input
+                            className="mt-1 h-8 w-24 rounded-lg border border-border2 bg-bg px-2 font-mono text-[11px]"
+                            value={rollbackVer}
+                            onChange={(e) => setRollbackVer(e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={snapBusy}
+                          className="h-8 rounded-lg border border-[#a32d2d] bg-error-bg px-3 text-[11px] font-medium text-[#a32d2d] hover:opacity-90 disabled:opacity-50"
+                          onClick={() => void runSnapshotRollback(selectedSnap.id)}
+                        >
+                          Roll back
+                        </button>
+                      </div>
+                      <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-lg bg-bg2 p-3 font-mono text-[11px] text-ink">
+                        {selectedSnap.combined_context}
+                      </pre>
+                      {snapHistory && snapHistory.length > 0 ? (
+                        <details open className="rounded-lg border border-border bg-bg2 p-3">
+                          <summary className="cursor-pointer text-[11px] font-medium text-ink">Version history</summary>
+                          <ul className="mt-2 space-y-2 text-[11px] text-subtle">
+                            {snapHistory.map((h) => (
+                              <li key={h.version} className="border-b border-border pb-2 last:border-0">
+                                <div className="font-mono text-ink">v{h.version}</div>
+                                <div>
+                                  {h.preview}
+                                  {h.rollback_reason ? ` — ${h.rollback_reason}` : ""}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="text-[12px] text-subtle">Select a snapshot or refresh for the current scope.</p>
+                  )}
+                </section>
               </div>
             </div>
           ) : null}

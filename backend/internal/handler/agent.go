@@ -438,6 +438,10 @@ func (h *Agents) Context(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
 		return
 	}
+	if errors.Is(err, agent.ErrScopeUserRequired) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return

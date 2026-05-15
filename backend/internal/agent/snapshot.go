@@ -369,16 +369,18 @@ func (s *SnapshotService) RollbackSnapshot(ctx context.Context, snapshotID uuid.
 }
 
 // ListSnapshots возвращает все снимки агента
-func (s *SnapshotService) ListSnapshots(ctx context.Context, agentID uuid.UUID) ([]Snapshot, error) {
+func (s *SnapshotService) ListSnapshots(ctx context.Context, agentID uuid.UUID, ownerUserID uuid.UUID) ([]Snapshot, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, agent_id, user_id, scope_user_id, scope_session_id,
-		       combined_context, total_tokens, max_context_tokens, truncated,
-		       layers_used, layers_skipped, layer_details,
-		       created_at, updated_at, is_stale, stale_reason, version
-		FROM agent_context_snapshots
-		WHERE agent_id = $1
-		ORDER BY updated_at DESC`,
+		SELECT s.id, s.agent_id, s.user_id, s.scope_user_id, s.scope_session_id,
+		       s.combined_context, s.total_tokens, s.max_context_tokens, s.truncated,
+		       s.layers_used, s.layers_skipped, s.layer_details,
+		       s.created_at, s.updated_at, s.is_stale, s.stale_reason, s.version
+		FROM agent_context_snapshots s
+		JOIN agents a ON a.id = s.agent_id
+		WHERE s.agent_id = $1 AND a.user_id = $2
+		ORDER BY s.updated_at DESC`,
 		agentID,
+		ownerUserID,
 	)
 	if err != nil {
 		return nil, err

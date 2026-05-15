@@ -16,11 +16,12 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("agent not found")
-	ErrDupLayerType  = errors.New("this memory type is already attached to the agent")
-	ErrInstanceBusy  = errors.New("instance is already assigned to another agent")
-	ErrBadTargetType = errors.New("unsupported target_memory_type for ingest")
-	ErrNoLayerMatch  = errors.New("no enabled layer matches target_memory_type")
+	ErrNotFound          = errors.New("agent not found")
+	ErrDupLayerType      = errors.New("this memory type is already attached to the agent")
+	ErrInstanceBusy      = errors.New("instance is already assigned to another agent")
+	ErrBadTargetType     = errors.New("unsupported target_memory_type for ingest")
+	ErrNoLayerMatch      = errors.New("no enabled layer matches target_memory_type")
+	ErrScopeUserRequired = errors.New("user_id scope is required")
 )
 
 type Agent struct {

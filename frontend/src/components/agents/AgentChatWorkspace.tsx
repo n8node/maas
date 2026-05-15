@@ -176,7 +176,10 @@ type Props = {
   agent: AgentDTO;
   token: string;
   sortedLayers: AgentLayerDTO[];
-  onNavigateTab: (tab: "playground" | "chat" | "layers" | "health" | "settings") => void;
+  onNavigateTab: (
+    tab: "playground" | "chat" | "context" | "snapshots" | "layers" | "health" | "settings",
+    opts?: { user_id?: string; session_id?: string },
+  ) => void;
 };
 
 export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }: Props) {
@@ -393,6 +396,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
 
   const activeChat = chats.find((c) => c.id === chatId);
   const turnCount = Math.floor(chatMessages.length / 2);
+  const effectiveScopeUser = chatUserScope.trim() || activeChat?.scope_user_id?.trim() || "";
 
   function pipelineStageState(i: number): "done" | "active" | "queued" {
     if (busy) {
@@ -414,13 +418,17 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
           </div>
         </div>
         <div className="flex h-full items-end px-1">
-          {([
-            ["playground", "Playground"],
-            ["chat", "Chat"],
-            ["layers", "Layers"],
-            ["health", "Health"],
-            ["settings", "Settings"],
-          ] as const).map(([id, label]) => (
+          {(
+            [
+              ["playground", "Playground"],
+              ["chat", "Chat"],
+              ["context", "Context"],
+              ["snapshots", "Snapshots"],
+              ["layers", "Layers"],
+              ["health", "Health"],
+              ["settings", "Settings"],
+            ] as const
+          ).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -435,6 +443,32 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
           ))}
         </div>
         <div className="ml-auto flex items-center gap-2 px-4">
+          <button
+            type="button"
+            disabled={!effectiveScopeUser}
+            onClick={() =>
+              onNavigateTab("context", {
+                user_id: effectiveScopeUser,
+                session_id: chatId ?? undefined,
+              })
+            }
+            className="rounded-[5px] border border-[#d3d1c7] px-2.5 py-1 text-[11px] text-[#5f5e5a] disabled:opacity-40"
+          >
+            Context
+          </button>
+          <button
+            type="button"
+            disabled={!effectiveScopeUser}
+            onClick={() =>
+              onNavigateTab("snapshots", {
+                user_id: effectiveScopeUser,
+                session_id: chatId ?? undefined,
+              })
+            }
+            className="rounded-[5px] border border-[#d3d1c7] px-2.5 py-1 text-[11px] text-[#5f5e5a] disabled:opacity-40"
+          >
+            Snapshots
+          </button>
           <input
             className="h-7 w-[130px] rounded-[8px] border border-[#d3d1c7] bg-[#f8f8f7] px-[9px] font-mono text-[11px]"
             value={chatUserScope}

@@ -2,31 +2,38 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// ContextLayer представляет данные одного слоя памяти для контекста
+type ContextService struct {
+	db *pgxpool.Pool
+}
+
+func NewContextService(db *pgxpool.Pool) *ContextService {
+	return &ContextService{db: db}
+}
+
+// ContextLayer is one memory layer contribution for prompt assembly and snapshot metadata.
 type ContextLayer struct {
 	InstanceID   uuid.UUID `json:"instance_id"`
 	MemoryType   string    `json:"memory_type"`
-	Role       string    `json:"role"`
-	Content    string    `json:"content"`
-	Priority   int       `json:"priority"`
-	Tokens     int       `json:"tokens"`
+	Role         string    `json:"role"`
+	Priority     int       `json:"priority"`
+	Content      string    `json:"content"`
+	Tokens       int       `json:"tokens"`
 	CitationRefs []string  `json:"citation_refs,omitempty"`
 }
 
-// ContextResult готовый контекст для LLM
+// ContextResult is the structured agent context used by POST /agents/:id/context and snapshots.
 type ContextResult struct {
-	AgentID          string         `json:"agent_id"`
-	ScopeUserID      string         `json:"scope_user_id,omitempty"`
-	ScopeSessionID   string         `json:"scope_session_id,omitempty"`
+	AgentID          uuid.UUID      `json:"agent_id"`
+	ScopeUserID      string         `json:"scope_user_id"`
+	ScopeSessionID   string         `json:"scope_session_id"`
 	Layers           []ContextLayer `json:"layers"`
 	LayersUsed       []string       `json:"layers_used"`
 	LayersSkipped    []string       `json:"layers_skipped"`
@@ -34,379 +41,389 @@ type ContextResult struct {
 	TotalTokens      int            `json:"total_tokens"`
 	MaxContextTokens int            `json:"max_context_tokens"`
 	Truncated        bool           `json:"truncated"`
-	WhyIncluded      string         `json:"why_included,omitempty"`
+	WhyIncluded      map[string]any `json:"why_included,omitempty"`
 }
 
-// contextRuntimeConfig конфигурация для сборки контекста
-type contextRuntimeConfig struct {
-	MaxContextTokens int
-	LayerWeights     map[string]float64
+func (s *Service) GetContext(ctx context.Context, agentID, userID uuid.UUID, userScope, sessionScope *string) (*ContextResult, error) {
+	a, err := s.ownerAgent(ctx, agentID, userID)
+	if err != nil {
+		return nil, err
+	}
+	var su string
+	if userScope != nil {
+		su = strings.TrimSpace(*userScope)
+	}
+	if su == "" {
+		return nil, ErrScopeUserRequired
+	}
+	var ss string
+	if sessionScope != nil {
+		ss = strings.TrimSpace(*sessionScope)
+	}
+	cfg := parseAgentRuntimeConfig(a.Config)
+	maxTok := cfg.MaxContextTokens
+	if maxTok <= 0 {
+		maxTok = DefaultMaxContextTokens
+	}
+	cs := NewContextService(s.pool)
+	return cs.BuildContextResult(ctx, agentID, userID, su, ss, maxTok)
 }
 
-func parseContextRuntimeConfig(raw []byte) contextRuntimeConfig {
-	out := contextRuntimeConfig{
-		MaxContextTokens: DefaultMaxContextTokens,
-		LayerWeights:     map[string]float64{},
+type ComposeContextInput struct {
+	ScopeUserID string `json:"scope_user_id"`
+	SessionID   string `json:"session_id,omitempty"`
+	TopK        int    `json:"top_k,omitempty"`
+}
+
+func (s *ContextService) ComposeContext(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, in ComposeContextInput) (string, error) {
+	if in.ScopeUserID == "" {
+		return "", fmt.Errorf("scope_user_id is required")
 	}
-	if len(raw) == 0 {
-		return out
+	if in.TopK <= 0 {
+		in.TopK = 10
 	}
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return out
+
+	layers, err := s.loadAgentLayers(ctx, agentID, userID)
+	if err != nil {
+		return "", err
 	}
-	if v, ok := m["max_context_tokens"].(float64); ok && v > 0 {
-		out.MaxContextTokens = int(v)
+	if len(layers) == 0 {
+		return "", fmt.Errorf("agent has no layers")
 	}
-	if w, ok := m["layer_weights"].(map[string]any); ok {
-		for k, v := range w {
-			if fv, ok := v.(float64); ok {
-				out.LayerWeights[k] = fv
-			}
+
+	var blocks []string
+	for _, layer := range layers {
+		if !layer.Enabled {
+			continue
 		}
+		block, err := s.fetchFromInstance(ctx, layer.InstanceID, layer.MemoryType, in.ScopeUserID, in.SessionID, in.TopK)
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(block) == "" {
+			continue
+		}
+		blocks = append(blocks, block)
 	}
-	return out
+
+	if len(blocks) == 0 {
+		return "", nil
+	}
+	return strings.Join(blocks, "\n\n"), nil
 }
 
-// GetContext собирает готовый контекст из всех слоёв памяти агента
-func (s *Service) GetContext(ctx context.Context, agentID, userID uuid.UUID, scopeUserID, scopeSessionID *string) (*ContextResult, error) {
-	// Получаем агента со слоями
-	ag, layers, err := s.GetWithLayers(ctx, agentID, userID)
+// BuildContextResult loads each enabled layer, merges blocks, and trims to maxContextTokens (approximate).
+func (s *ContextService) BuildContextResult(ctx context.Context, agentID, ownerUserID uuid.UUID, scopeUserID, sessionID string, maxContextTokens int) (*ContextResult, error) {
+	topK := 10
+	if maxContextTokens <= 0 {
+		maxContextTokens = DefaultMaxContextTokens
+	}
+
+	out := &ContextResult{
+		AgentID:          agentID,
+		ScopeUserID:      scopeUserID,
+		ScopeSessionID:   sessionID,
+		MaxContextTokens: maxContextTokens,
+		WhyIncluded:      map[string]any{},
+	}
+
+	layers, err := s.loadAgentLayers(ctx, agentID, ownerUserID)
 	if err != nil {
 		return nil, err
 	}
 
-	cfg := parseContextRuntimeConfig(ag.Config)
-
-	result := &ContextResult{
-		AgentID:          agentID.String(),
-		MaxContextTokens: cfg.MaxContextTokens,
-		Layers:           make([]ContextLayer, 0, len(layers)),
-		LayersUsed:       make([]string, 0, len(layers)),
-		LayersSkipped:    make([]string, 0),
-	}
-
-	if scopeUserID != nil {
-		result.ScopeUserID = *scopeUserID
-	}
-	if scopeSessionID != nil {
-		result.ScopeSessionID = *scopeSessionID
-	}
-
-	// Собираем данные из всех включенных слоёв
+	var skipped []string
 	for _, layer := range layers {
 		if !layer.Enabled {
-			result.LayersSkipped = append(result.LayersSkipped, fmt.Sprintf("%s:%s (disabled)", layer.MemoryType, layer.InstanceID.String()))
+			skipped = append(skipped, layer.MemoryType)
 			continue
 		}
-
-		layerCtx, err := s.fetchLayerContext(ctx, layer, userID, scopeUserID, scopeSessionID, cfg.MaxContextTokens/4)
-		if err != nil {
-			result.LayersSkipped = append(result.LayersSkipped, fmt.Sprintf("%s:%s (error: %v)", layer.MemoryType, layer.InstanceID.String(), err))
-			continue
-		}
-
-		if layerCtx.Content == "" {
-			result.LayersSkipped = append(result.LayersSkipped, fmt.Sprintf("%s:%s (empty)", layer.MemoryType, layer.InstanceID.String()))
-			continue
-		}
-
-		result.Layers = append(result.Layers, *layerCtx)
-		result.LayersUsed = append(result.LayersUsed, fmt.Sprintf("%s:%s", layer.MemoryType, layer.InstanceID.String()))
-	}
-
-	// Сортируем по приоритету (чем меньше число, тем выше приоритет)
-	sort.Slice(result.Layers, func(i, j int) bool {
-		return result.Layers[i].Priority < result.Layers[j].Priority
-	})
-
-	// Собираем общий контекст с учетом лимита токенов
-	result.CombinedContext, result.TotalTokens, result.Truncated = assembleContext(result.Layers, cfg.MaxContextTokens)
-
-	// Генерируем пояснение что включено
-	if len(result.LayersUsed) > 0 {
-		parts := make([]string, 0, len(result.Layers))
-		for _, l := range result.Layers {
-			weight := ""
-			if w, ok := cfg.LayerWeights[l.MemoryType]; ok && w > 0 {
-				weight = fmt.Sprintf(" (вес %.2f)", w)
-			}
-			parts = append(parts, fmt.Sprintf("%s%s: %d токенов", prettyMemoryType(l.MemoryType), weight, l.Tokens))
-		}
-		result.WhyIncluded = "Контекст собран из: " + strings.Join(parts, ", ")
-		if result.Truncated {
-			result.WhyIncluded += ". Часть данных обрезана по лимиту токенов."
-		}
-	}
-
-	return result, nil
-}
-
-// fetchLayerContext получает контекст из конкретного слоя
-func (s *Service) fetchLayerContext(ctx context.Context, layer LayerDetail, userID uuid.UUID, scopeUserID, scopeSessionID *string, maxTokens int) (*ContextLayer, error) {
-	result := &ContextLayer{
-		InstanceID: layer.InstanceID,
-		MemoryType: layer.MemoryType,
-		Role:       layer.Role,
-		Priority:   layer.Priority,
-	}
-
-	mt := strings.ToLower(strings.TrimSpace(layer.MemoryType))
-
-	switch mt {
-	case "working":
-		// Working memory - берем последние записи по сессии напрямую из БД
-		if scopeSessionID != nil {
-			rows, err := s.pool.Query(ctx, `
-				SELECT key, value
-				FROM working_memory
-				WHERE instance_id = $1 AND session_id = $2
-				ORDER BY updated_at DESC LIMIT 50`,
-				layer.InstanceID, *scopeSessionID)
-			if err != nil {
-				return nil, err
-			}
-			defer rows.Close()
-
-			var parts []string
-			for rows.Next() {
-				var key string
-				var value string
-				if err := rows.Scan(&key, &value); err != nil {
-					continue
-				}
-				parts = append(parts, fmt.Sprintf("%s: %s", key, value))
-			}
-			result.Content = strings.Join(parts, "\n")
-			result.CitationRefs = []string{"working:session:" + *scopeSessionID}
-		} else {
-			result.Content = "Working memory: требуется указать session_id"
-		}
-
-	case "episodic":
-		// Episodic memory - последние события по пользователю
-		if scopeUserID != nil {
-			rows, err := s.pool.Query(ctx, `
-				SELECT content, created_at
-				FROM episodic_memories
-				WHERE instance_id = $1 AND user_id = $2
-				ORDER BY created_at DESC LIMIT 20`,
-				layer.InstanceID, *scopeUserID)
-			if err != nil {
-				return nil, err
-			}
-			defer rows.Close()
-
-			var parts []string
-			count := 0
-			for rows.Next() {
-				var content string
-				var createdAt string
-				if err := rows.Scan(&content, &createdAt); err != nil {
-					continue
-				}
-				// Берем только дату без времени
-				datePart := createdAt
-				if len(createdAt) > 10 {
-					datePart = createdAt[:10]
-				}
-				parts = append(parts, fmt.Sprintf("[%s] %s", datePart, content))
-				count++
-				if count >= 10 {
-					break
-				}
-			}
-			result.Content = strings.Join(parts, "\n")
-			result.CitationRefs = []string{"episodic:recent:" + *scopeUserID}
-		} else {
-			result.Content = "Episodic memory: требуется указать user_id"
-		}
-
-	case "rag":
-		// RAG - просто количество документов и последние загруженные
-		rows, err := s.pool.Query(ctx, `
-			SELECT filename
-			FROM rag_sources
-			WHERE instance_id = $1 AND user_id = $2
-			ORDER BY created_at DESC LIMIT 5`,
-			layer.InstanceID, userID)
+		block, err := s.fetchFromInstance(ctx, layer.InstanceID, layer.MemoryType, scopeUserID, sessionID, topK)
 		if err != nil {
 			return nil, err
 		}
-		defer rows.Close()
-
-		var filenames []string
-		for rows.Next() {
-			var fn string
-			if err := rows.Scan(&fn); err != nil {
-				continue
-			}
-			filenames = append(filenames, fn)
+		if strings.TrimSpace(block) == "" {
+			skipped = append(skipped, layer.MemoryType)
+			continue
 		}
-
-		if len(filenames) > 0 {
-			var parts []string
-			parts = append(parts, fmt.Sprintf("База знаний (RAG): %d документов", len(filenames)))
-			for _, fn := range filenames {
-				parts = append(parts, fmt.Sprintf("- %s", fn))
-			}
-			result.Content = strings.Join(parts, "\n")
-			result.CitationRefs = []string{"rag:sources"}
+		tok := estimateTokensRough(block)
+		out.Layers = append(out.Layers, ContextLayer{
+			InstanceID: layer.InstanceID,
+			MemoryType: layer.MemoryType,
+			Role:       layer.Role,
+			Priority:   layer.Priority,
+			Content:    block,
+			Tokens:     tok,
+		})
+		out.LayersUsed = append(out.LayersUsed, layer.MemoryType)
+		out.WhyIncluded[layer.MemoryType] = map[string]any{
+			"role": layer.Role, "priority": layer.Priority, "top_k": topK,
 		}
-
-	case "wiki":
-		// Wiki - ключевые концепции
-		rows, err := s.pool.Query(ctx, `
-			SELECT title
-			FROM wiki_concepts
-			WHERE instance_id = $1 AND user_id = $2 AND state = 'active'
-			ORDER BY updated_at DESC LIMIT 5`,
-			layer.InstanceID, userID)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-
-		var titles []string
-		for rows.Next() {
-			var t string
-			if err := rows.Scan(&t); err != nil {
-				continue
-			}
-			titles = append(titles, t)
-		}
-
-		if len(titles) > 0 {
-			var parts []string
-			parts = append(parts, fmt.Sprintf("Wiki: %d активных концепций", len(titles)))
-			for _, t := range titles {
-				parts = append(parts, fmt.Sprintf("- %s", t))
-			}
-			result.Content = strings.Join(parts, "\n")
-			result.CitationRefs = []string{"wiki:concepts"}
-		}
-
-	case "graph":
-		// Graph - статистика сущностей
-		var entityCount, relationCount int
-		err := s.pool.QueryRow(ctx, `
-			SELECT 
-				(SELECT COUNT(*) FROM graph_entities WHERE instance_id = $1),
-				(SELECT COUNT(*) FROM graph_relations WHERE instance_id = $1)`,
-			layer.InstanceID).Scan(&entityCount, &relationCount)
-		if err != nil {
-			return nil, err
-		}
-		result.Content = fmt.Sprintf("Graph: %d сущностей, %d связей", entityCount, relationCount)
-		result.CitationRefs = []string{"graph:stats"}
-
-	case "reflective":
-		// Reflective - паттерны и реакции
-		if scopeUserID != nil {
-			rows, err := s.pool.Query(ctx, `
-				SELECT name
-				FROM reflective_patterns
-				WHERE instance_id = $1 AND user_id = $2 AND state = 'active'
-				ORDER BY created_at DESC LIMIT 5`,
-				layer.InstanceID, *scopeUserID)
-			if err != nil {
-				return nil, err
-			}
-			defer rows.Close()
-
-			var names []string
-			for rows.Next() {
-				var n string
-				if err := rows.Scan(&n); err != nil {
-					continue
-				}
-				names = append(names, n)
-			}
-
-			if len(names) > 0 {
-				var parts []string
-				parts = append(parts, fmt.Sprintf("Паттерны поведения: %d", len(names)))
-				for _, n := range names {
-					parts = append(parts, fmt.Sprintf("- %s", n))
-				}
-				result.Content = strings.Join(parts, "\n")
-				result.CitationRefs = []string{"reflective:patterns:" + *scopeUserID}
-			}
-		}
-
-	default:
-		result.Content = fmt.Sprintf("Неизвестный тип памяти: %s", layer.MemoryType)
 	}
+	out.LayersSkipped = skipped
 
-	result.Tokens = estimateTokens(result.Content)
-	return result, nil
+	var blocks []string
+	for _, l := range out.Layers {
+		blocks = append(blocks, l.Content)
+	}
+	combined := strings.Join(blocks, "\n\n")
+	if estimateTokensRough(combined) > maxContextTokens {
+		combined = trimRunes(combined, runeBudgetFromTokens(maxContextTokens))
+		out.Truncated = true
+	}
+	out.CombinedContext = combined
+	out.TotalTokens = estimateTokensRough(combined)
+	return out, nil
 }
 
-// assembleContext собирает финальный контекст с учетом лимита
-func assembleContext(layers []ContextLayer, maxTokens int) (string, int, bool) {
-	var parts []string
-	var totalTokens int
-	truncated := false
-
-	for _, layer := range layers {
-		layerTokens := layer.Tokens
-
-		// Если добавление этого слоя превысит лимит
-		if totalTokens+layerTokens > maxTokens {
-			// Пробуем добавить часть слоя
-			remaining := maxTokens - totalTokens
-			if remaining > 100 {
-				cutContent := cutToTokens(layer.Content, remaining)
-				parts = append(parts, fmt.Sprintf("[%s] %s", prettyMemoryType(layer.MemoryType), cutContent))
-				totalTokens += estimateTokens(cutContent)
-				truncated = true
-			}
-			break
-		}
-
-		parts = append(parts, fmt.Sprintf("[%s] %s", prettyMemoryType(layer.MemoryType), layer.Content))
-		totalTokens += layerTokens
-	}
-
-	return strings.Join(parts, "\n\n"), totalTokens, truncated
-}
-
-// cutToTokens обрезает текст примерно до указанного количества токенов
-func cutToTokens(text string, maxTokens int) string {
-	// Грубая оценка: 1 токен ≈ 3 символа
-	maxChars := maxTokens * 3
-	if utf8.RuneCountInString(text) <= maxChars {
-		return text
-	}
-	runes := []rune(text)
-	return string(runes[:maxChars]) + "..."
-}
-
-// estimateTokens грубо оценивает количество токенов
-func estimateTokens(text string) int {
-	// Консервативная оценка: 1 токен ≈ 3 символа
-	if text == "" {
+func estimateTokensRough(s string) int {
+	n := utf8.RuneCountInString(s)
+	if n == 0 {
 		return 0
 	}
-	return utf8.RuneCountInString(text) / 3
+	t := n / 4
+	if t < 1 {
+		return 1
+	}
+	return t
 }
 
-// prettyMemoryType красивое название типа памяти
-func prettyMemoryType(mt string) string {
-	switch strings.ToLower(mt) {
-	case "rag":
-		return "База знаний"
-	case "wiki":
-		return "Wiki"
-	case "episodic":
-		return "История"
-	case "working":
-		return "Текущая сессия"
-	case "graph":
-		return "Граф знаний"
-	case "reflective":
-		return "Паттерны"
-	default:
-		return mt
+type agentLayerRow struct {
+	InstanceID uuid.UUID
+	MemoryType string
+	Role       string
+	Priority   int
+	Enabled    bool
+}
+
+func (s *ContextService) loadAgentLayers(ctx context.Context, agentID uuid.UUID, userID uuid.UUID) ([]agentLayerRow, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT al.instance_id, mi.memory_type, al.role, al.priority, al.enabled
+		FROM agent_layers al
+		JOIN memory_instances mi ON mi.id = al.instance_id
+		WHERE al.agent_id = $1 AND mi.user_id = $2 AND mi.status != 'deleted'
+		ORDER BY al.priority ASC, al.created_at ASC
+	`, agentID, userID)
+	if err != nil {
+		return nil, fmt.Errorf("load agent layers: %w", err)
 	}
+	defer rows.Close()
+
+	var out []agentLayerRow
+	for rows.Next() {
+		var row agentLayerRow
+		if err := rows.Scan(&row.InstanceID, &row.MemoryType, &row.Role, &row.Priority, &row.Enabled); err != nil {
+			return nil, fmt.Errorf("scan agent layer: %w", err)
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
+func (s *ContextService) fetchFromInstance(ctx context.Context, instanceID uuid.UUID, memoryType, scopeUserID, sessionID string, topK int) (string, error) {
+	switch strings.ToLower(memoryType) {
+	case "working":
+		return s.fetchWorking(ctx, instanceID, scopeUserID, sessionID, topK)
+	case "episodic":
+		return s.fetchEpisodic(ctx, instanceID, scopeUserID, sessionID, topK)
+	case "rag":
+		return s.fetchRAG(ctx, instanceID, scopeUserID, topK)
+	case "wiki":
+		return s.fetchWiki(ctx, instanceID, topK)
+	case "graph":
+		return s.fetchGraph(ctx, instanceID, scopeUserID, topK)
+	case "reflective":
+		return s.fetchReflective(ctx, instanceID, scopeUserID, topK)
+	default:
+		return "", nil
+	}
+}
+
+func (s *ContextService) fetchWorking(ctx context.Context, instanceID uuid.UUID, scopeUserID, sessionID string, topK int) (string, error) {
+	sess := sessionID
+	if strings.TrimSpace(sess) == "" {
+		sess = scopeUserID
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT key, value
+		FROM working_memory_entries
+		WHERE instance_id = $1 AND scope_user_id = $2 AND session_id = $3
+		ORDER BY updated_at DESC
+		LIMIT $4
+	`, instanceID, scopeUserID, sess, topK)
+	if err != nil {
+		return "", fmt.Errorf("fetch working: %w", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var key string
+		var val []byte
+		if err := rows.Scan(&key, &val); err != nil {
+			return "", fmt.Errorf("scan working row: %w", err)
+		}
+		lines = append(lines, fmt.Sprintf("- %s: %s", key, string(val)))
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "<working_memory>\n" + strings.Join(lines, "\n") + "\n</working_memory>", nil
+}
+
+func (s *ContextService) fetchEpisodic(ctx context.Context, instanceID uuid.UUID, scopeUserID, sessionID string, topK int) (string, error) {
+	var rows interface {
+		Next() bool
+		Scan(dest ...any) error
+		Close()
+	}
+	var err error
+	if strings.TrimSpace(sessionID) != "" {
+		rows, err = s.db.Query(ctx, `
+			SELECT content
+			FROM episodic_memories
+			WHERE instance_id = $1
+			  AND (user_scope IS NULL OR user_scope = $2)
+			  AND (session_scope IS NULL OR session_scope = $3)
+			ORDER BY created_at DESC
+			LIMIT $4
+		`, instanceID, scopeUserID, sessionID, topK)
+	} else {
+		rows, err = s.db.Query(ctx, `
+			SELECT content
+			FROM episodic_memories
+			WHERE instance_id = $1 AND (user_scope IS NULL OR user_scope = $2)
+			ORDER BY created_at DESC
+			LIMIT $3
+		`, instanceID, scopeUserID, topK)
+	}
+	if err != nil {
+		return "", fmt.Errorf("fetch episodic: %w", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return "", fmt.Errorf("scan episodic row: %w", err)
+		}
+		lines = append(lines, "- "+content)
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "<episodic_memory>\n" + strings.Join(lines, "\n") + "\n</episodic_memory>", nil
+}
+
+func (s *ContextService) fetchRAG(ctx context.Context, instanceID uuid.UUID, scopeUserID string, topK int) (string, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT content
+		FROM rag_chunks
+		WHERE instance_id = $1
+		  AND (user_scope IS NULL OR user_scope = $2)
+		ORDER BY created_at DESC
+		LIMIT $3
+	`, instanceID, scopeUserID, topK)
+	if err != nil {
+		return "", fmt.Errorf("fetch rag: %w", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			return "", fmt.Errorf("scan rag row: %w", err)
+		}
+		lines = append(lines, "- "+content)
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "<knowledge_base>\n" + strings.Join(lines, "\n") + "\n</knowledge_base>", nil
+}
+
+func (s *ContextService) fetchWiki(ctx context.Context, instanceID uuid.UUID, topK int) (string, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT title, description
+		FROM wiki_concepts
+		WHERE instance_id = $1 AND state IN ('active', 'weak')
+		ORDER BY updated_at DESC
+		LIMIT $2
+	`, instanceID, topK)
+	if err != nil {
+		return "", fmt.Errorf("fetch wiki: %w", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var title, desc string
+		if err := rows.Scan(&title, &desc); err != nil {
+			return "", fmt.Errorf("scan wiki row: %w", err)
+		}
+		lines = append(lines, fmt.Sprintf("- %s: %s", title, desc))
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "<wiki_concepts>\n" + strings.Join(lines, "\n") + "\n</wiki_concepts>", nil
+}
+
+func (s *ContextService) fetchGraph(ctx context.Context, instanceID uuid.UUID, scopeUserID string, topK int) (string, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT fe.name, r.relation_type, te.name
+		FROM graph_relations r
+		JOIN graph_entities fe ON fe.id = r.from_entity_id
+		JOIN graph_entities te ON te.id = r.to_entity_id
+		WHERE r.instance_id = $1
+		 AND r.state IN ('active', 'weak')
+		 AND (fe.user_scope IS NULL OR fe.user_scope = $2)
+		 AND (te.user_scope IS NULL OR te.user_scope = $2)
+		ORDER BY r.created_at DESC
+		LIMIT $3
+	`, instanceID, scopeUserID, topK)
+	if err != nil {
+		return "", fmt.Errorf("fetch graph: %w", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var fromName, relType, toName string
+		if err := rows.Scan(&fromName, &relType, &toName); err != nil {
+			return "", fmt.Errorf("scan graph row: %w", err)
+		}
+		lines = append(lines, fmt.Sprintf("- %s -[%s]-> %s", fromName, relType, toName))
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "<graph_relations>\n" + strings.Join(lines, "\n") + "\n</graph_relations>", nil
+}
+
+func (s *ContextService) fetchReflective(ctx context.Context, instanceID uuid.UUID, scopeUserID string, topK int) (string, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT reaction_state, content_preview
+		FROM reflective_reactions
+		WHERE instance_id = $1 AND scope_user_id = $2
+		ORDER BY created_at DESC
+		LIMIT $3
+	`, instanceID, scopeUserID, topK)
+	if err != nil {
+		return "", fmt.Errorf("fetch reflective: %w", err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var state, preview string
+		if err := rows.Scan(&state, &preview); err != nil {
+			return "", fmt.Errorf("scan reflective row: %w", err)
+		}
+		if strings.TrimSpace(preview) != "" {
+			lines = append(lines, fmt.Sprintf("- [%s] %s", state, preview))
+		} else {
+			lines = append(lines, fmt.Sprintf("- [%s]", state))
+		}
+	}
+	if len(lines) == 0 {
+		return "", nil
+	}
+	return "<reflective_signals>\n" + strings.Join(lines, "\n") + "\n</reflective_signals>", nil
 }

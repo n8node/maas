@@ -719,6 +719,257 @@ export async function agentQuery(
   return data.data;
 }
 
+export type AgentContextLayerDTO = {
+  instance_id: string;
+  memory_type: string;
+  role: string;
+  priority: number;
+  content: string;
+  tokens: number;
+  citation_refs?: string[];
+};
+
+export type AgentContextDTO = {
+  agent_id: string;
+  scope_user_id: string;
+  scope_session_id: string;
+  layers: AgentContextLayerDTO[];
+  layers_used: string[];
+  layers_skipped: string[];
+  combined_context: string;
+  total_tokens: number;
+  max_context_tokens: number;
+  truncated: boolean;
+  why_included?: Record<string, unknown>;
+};
+
+function parseAgentContextPayload(raw: unknown): AgentContextDTO {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const layersRaw = o.layers;
+  const layers: AgentContextLayerDTO[] = Array.isArray(layersRaw)
+    ? (layersRaw as unknown[]).map((row) => {
+        const r = row as Record<string, unknown>;
+        return {
+          instance_id: String(r.instance_id ?? ""),
+          memory_type: String(r.memory_type ?? ""),
+          role: String(r.role ?? ""),
+          priority: typeof r.priority === "number" ? r.priority : 0,
+          content: typeof r.content === "string" ? r.content : "",
+          tokens: typeof r.tokens === "number" ? r.tokens : 0,
+          citation_refs: Array.isArray(r.citation_refs) ? (r.citation_refs as string[]) : undefined,
+        };
+      })
+    : [];
+  return {
+    agent_id: String(o.agent_id ?? ""),
+    scope_user_id: typeof o.scope_user_id === "string" ? o.scope_user_id : "",
+    scope_session_id: typeof o.scope_session_id === "string" ? o.scope_session_id : "",
+    layers,
+    layers_used: Array.isArray(o.layers_used) ? (o.layers_used as string[]) : [],
+    layers_skipped: Array.isArray(o.layers_skipped) ? (o.layers_skipped as string[]) : [],
+    combined_context: typeof o.combined_context === "string" ? o.combined_context : "",
+    total_tokens: typeof o.total_tokens === "number" ? o.total_tokens : 0,
+    max_context_tokens: typeof o.max_context_tokens === "number" ? o.max_context_tokens : 8000,
+    truncated: o.truncated === true,
+    why_included: o.why_included && typeof o.why_included === "object" ? (o.why_included as Record<string, unknown>) : undefined,
+  };
+}
+
+export async function fetchAgentContext(
+  token: string,
+  agentId: string,
+  body: { user_id: string; session_id?: string },
+): Promise<AgentContextDTO> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/context`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      user_id: body.user_id,
+      session_id: body.session_id,
+    }),
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load context");
+  }
+  return parseAgentContextPayload(data.data);
+}
+
+export type AgentSnapshotDTO = {
+  id: string;
+  agent_id: string;
+  user_id: string;
+  scope_user_id: string;
+  scope_session_id: string;
+  combined_context: string;
+  total_tokens: number;
+  max_context_tokens: number;
+  truncated: boolean;
+  layers_used: string[];
+  layers_skipped: string[];
+  created_at: string;
+  updated_at: string;
+  is_stale: boolean;
+  version: number;
+  stale_reason?: string;
+  layer_details?: unknown[];
+};
+
+function parseAgentSnapshotPayload(raw: unknown): AgentSnapshotDTO {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  return {
+    id: String(o.id ?? ""),
+    agent_id: String(o.agent_id ?? ""),
+    user_id: String(o.user_id ?? ""),
+    scope_user_id: typeof o.scope_user_id === "string" ? o.scope_user_id : "",
+    scope_session_id: typeof o.scope_session_id === "string" ? o.scope_session_id : "",
+    combined_context: typeof o.combined_context === "string" ? o.combined_context : "",
+    total_tokens: typeof o.total_tokens === "number" ? o.total_tokens : 0,
+    max_context_tokens: typeof o.max_context_tokens === "number" ? o.max_context_tokens : 8000,
+    truncated: o.truncated === true,
+    layers_used: Array.isArray(o.layers_used) ? (o.layers_used as string[]) : [],
+    layers_skipped: Array.isArray(o.layers_skipped) ? (o.layers_skipped as string[]) : [],
+    created_at: String(o.created_at ?? ""),
+    updated_at: String(o.updated_at ?? ""),
+    is_stale: o.is_stale === true,
+    version: typeof o.version === "number" ? o.version : 1,
+    stale_reason: typeof o.stale_reason === "string" ? o.stale_reason : undefined,
+    layer_details: Array.isArray(o.layer_details) ? o.layer_details : undefined,
+  };
+}
+
+export async function agentSnapshotList(token: string, agentId: string): Promise<AgentSnapshotDTO[]> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/snapshots`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list snapshots");
+  }
+  const raw = data.data;
+  if (!Array.isArray(raw)) return [];
+  return raw.map(parseAgentSnapshotPayload);
+}
+
+export async function agentSnapshotGet(
+  token: string,
+  agentId: string,
+  params: { user_id: string; session_id?: string },
+): Promise<AgentSnapshotDTO> {
+  const q = new URLSearchParams();
+  q.set("user_id", params.user_id);
+  if (params.session_id) q.set("session_id", params.session_id);
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/snapshot?${q.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Snapshot not found");
+  }
+  return parseAgentSnapshotPayload(data.data);
+}
+
+export async function agentSnapshotRefresh(
+  token: string,
+  agentId: string,
+  body: { user_id: string; session_id?: string; max_age_seconds?: number },
+): Promise<AgentSnapshotDTO> {
+  const res = await fetch(`${API_BASE}/agents/${encodeURIComponent(agentId)}/snapshot`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      user_id: body.user_id,
+      session_id: body.session_id,
+      max_age_seconds: body.max_age_seconds,
+    }),
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not refresh snapshot");
+  }
+  return parseAgentSnapshotPayload(data.data);
+}
+
+export type SnapshotHistoryRowDTO = {
+  version: number;
+  tokens: number;
+  layers: number;
+  created_at: string;
+  preview: string;
+  rollback_reason?: string;
+};
+
+export async function agentSnapshotHistory(token: string, snapshotId: string): Promise<SnapshotHistoryRowDTO[]> {
+  const res = await fetch(`${API_BASE}/snapshots/${encodeURIComponent(snapshotId)}/history`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load history");
+  }
+  const raw = data.data;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((row) => {
+    const r = row as Record<string, unknown>;
+    return {
+      version: typeof r.version === "number" ? r.version : 0,
+      tokens: typeof r.tokens === "number" ? r.tokens : 0,
+      layers: typeof r.layers === "number" ? r.layers : 0,
+      created_at: String(r.created_at ?? ""),
+      preview: typeof r.preview === "string" ? r.preview : "",
+      rollback_reason: typeof r.rollback_reason === "string" ? r.rollback_reason : undefined,
+    };
+  });
+}
+
+export async function agentSnapshotRollback(
+  token: string,
+  snapshotId: string,
+  body: { version: number },
+): Promise<AgentSnapshotDTO> {
+  const res = await fetch(`${API_BASE}/snapshots/${encodeURIComponent(snapshotId)}/rollback`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: unknown } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Rollback failed");
+  }
+  return parseAgentSnapshotPayload(data.data);
+}
+
+export async function agentSnapshotFreshness(
+  token: string,
+  snapshotId: string,
+  maxAgeSeconds?: number,
+): Promise<{ is_fresh: boolean; last_updated: string; age_seconds: number; max_age_seconds: number }> {
+  const q = maxAgeSeconds != null && maxAgeSeconds > 0 ? `?max_age_seconds=${encodeURIComponent(String(maxAgeSeconds))}` : "";
+  const res = await fetch(`${API_BASE}/snapshots/${encodeURIComponent(snapshotId)}/freshness${q}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Freshness check failed");
+  }
+  const d = data.data ?? {};
+  return {
+    is_fresh: d.is_fresh === true,
+    last_updated: String(d.last_updated ?? ""),
+    age_seconds: typeof d.age_seconds === "number" ? d.age_seconds : 0,
+    max_age_seconds: typeof d.max_age_seconds === "number" ? d.max_age_seconds : 0,
+  };
+}
+
 export type AgentChatDTO = {
   id: string;
   agent_id: string;
