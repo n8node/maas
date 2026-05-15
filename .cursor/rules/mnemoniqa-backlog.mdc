@@ -1,0 +1,14 @@
+---
+description: Mnemoniqa — backlog items to implement later (agent reminder).
+alwaysApply: true
+---
+
+# Mnemoniqa — backlog (follow-ups)
+
+Use this list when planning work. Remove or tick items here when done.
+
+## Pending
+
+1. **BYOK — fallback and provider-error alerts (settings exist, runtime missing)**  
+   Dashboard **Language model (LLM) access** persists `fallback_to_platform` and `alert_on_provider_error` (`user_llm_settings`, `PATCH/GET /api/v1/user/llm-settings`). They are **not** read in LLM call paths today (e.g. `backend/internal/memory/llm_resolve.go` only picks BYOK vs platform; no retry on BYOK failure).  
+   **To implement:** when `mode=byok` and `fallback_to_platform` is true, on transient/terminal errors from the tenant endpoint, retry the same operation via the platform chat/embed clients (and bill tokens accordingly). When `alert_on_provider_error` is true, detect repeated failures (threshold/TBD) and surface **in-app or email** notifications—reuse or extend the notifications subsystem; keep user-visible copy vendor-neutral per `mnemoniqa-llm-provider-privacy.mdc`.
