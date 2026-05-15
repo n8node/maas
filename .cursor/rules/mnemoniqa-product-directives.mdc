@@ -1,0 +1,30 @@
+---
+description: Mnemoniqa — owner product directives (frozen scope, deferrals, required work).
+alwaysApply: true
+---
+
+# Mnemoniqa — product directives
+
+Instructions from the product owner. Follow unless explicitly overridden in chat.
+
+## Frozen — do not change without explicit request
+
+1. **Welcome onboarding demo** — Keep **mock / demo data** in `frontend/src/components/dashboard/welcome/WelcomeOnboarding.tsx` and `frontend/src/components/dashboard/welcome/data.ts`. Do not replace with live API data or “real” instances in this flow.
+
+2. **`/docs/quickstart`** — Stays **hidden** (e.g. `notFound()`). Do not link it from the product UI or turn it into a public page until requested.
+
+## Deferred — do not prioritize without new instruction
+
+3. **Billing: token package purchase** — No further product/engineering work on purchase flow / payment gateway until the owner revisits it. Current manual-MVP behaviour may remain as-is until then.
+
+## Required engineering work
+
+4. **Promocodes** — **Remove fully** from the product: user-facing UI, admin UI, API endpoints, services, repository usage, and database artefacts (tables/columns/seeds) as appropriate. No partial deprecation; treat as complete removal when this task is executed.
+
+5. **Agent chat pipeline strip** — In `frontend/src/components/agents/AgentChatWorkspace.tsx`, the **Embed → … → Save** (or equivalent) step strip must reflect **real processing stages** from the backend/agent chat flow, not a timer-driven cosmetic animation. Drive steps from actual response metadata, streaming events, or a defined server-reported stage model once implemented.
+
+6. **Instance file uploads** — `frontend/src/components/instances/InstanceFilesPanel.tsx` (and matching **backend ingest**): plan and implement a coherent **supported formats** list (MIME, extensions, user copy). Expand beyond today’s set where needed (e.g. **PDF** called out in UI as future). Keep accept attributes, validators, and error messages aligned.
+
+## See also
+
+- Technical backlog (BYOK runtime flags): `.cursor/rules/mnemoniqa-backlog.mdc`.

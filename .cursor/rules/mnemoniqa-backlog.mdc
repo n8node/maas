@@ -7,6 +7,8 @@ alwaysApply: true
 
 Use this list when planning work. Remove or tick items here when done.
 
+**Product scope / freeze / promo / billing / pipeline / file formats:** see `.cursor/rules/mnemoniqa-product-directives.mdc`.
+
 ## Pending
 
 1. **BYOK — fallback and provider-error alerts (settings exist, runtime missing)**  
