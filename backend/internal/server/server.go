@@ -14,6 +14,7 @@ import (
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/config"
 	"github.com/n8node/maas/backend/internal/handler"
+	"github.com/n8node/maas/backend/internal/mcpconnect"
 	"github.com/n8node/maas/backend/internal/memory"
 	appmw "github.com/n8node/maas/backend/internal/middleware"
 	"github.com/n8node/maas/backend/internal/objectstore"
@@ -128,6 +129,8 @@ func New(opts Options) http.Handler {
 	agentSvc := agent.NewService(opts.Pool, memSvc)
 	snapshotSvc := agent.NewSnapshotService(opts.Pool, agentSvc)
 	snapshotsH := handler.NewSnapshots(snapshotSvc)
+	mcpConnectSvc := mcpconnect.NewService(opts.Pool)
+	mcpConnectH := handler.NewMCPConnect(mcpConnectSvc)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
@@ -265,6 +268,14 @@ func New(opts Options) http.Handler {
 			r.Get("/{id}/deliveries", webhooksH.Deliveries)
 		})
 
+		r.With(authRoute).Route("/mcp-connect", func(r chi.Router) {
+			r.Get("/overview", mcpConnectH.Overview)
+			r.Post("/test", mcpConnectH.Test)
+			r.Get("/connections", mcpConnectH.ListConnections)
+			r.Post("/connections/{id}/revoke", mcpConnectH.RevokeConnection)
+			r.Get("/logs", mcpConnectH.ListLogs)
+		})
+
 		r.With(authRoute, appmw.RequireSuperAdmin).Get("/admin/ping", handler.AdminPing)
 
 		r.Route("/admin", func(r chi.Router) {
@@ -309,6 +320,14 @@ func New(opts Options) http.Handler {
 			r.Get("/audit-log", adm.AuditList)
 			r.Get("/usage/export.csv", adm.UsageExport)
 		})
+	})
+
+	r.Route("/mcp/{keyPrefix}/{targetID}", func(r chi.Router) {
+		r.Get("", mcpConnectH.PublicTools)
+		r.Get("/", mcpConnectH.PublicTools)
+		r.Get("/tools", mcpConnectH.PublicTools)
+		r.Post("/", mcpConnectH.PublicCall)
+		r.Get("/sse", mcpConnectH.PublicSSE)
 	})
 
 	return r

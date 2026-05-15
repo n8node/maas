@@ -3439,3 +3439,160 @@ export async function flushWorkingExpired(token: string, instanceId: string): Pr
   }
   return data.data.deleted;
 }
+
+export type MCPToolDTO = {
+  name: string;
+  kind: "standard" | "self_edit";
+  description: string;
+};
+
+export type MCPConnectOverviewDTO = {
+  mcp_available: boolean;
+  plan_slug: string;
+  target_type: "agent" | "instance";
+  target_id: string;
+  target_name: string;
+  self_editing: boolean;
+  key_prefix: string;
+  http_url: string;
+  sse_url: string;
+  reachable: boolean;
+  tools: MCPToolDTO[];
+};
+
+export type MCPConnectionTestDTO = {
+  connection_id: string;
+  connected: boolean;
+  latency_ms: number;
+  tools_count: number;
+  status_text: string;
+  checked_at: string;
+};
+
+export type MCPConnectionDTO = {
+  id: string;
+  client_name: string;
+  transport: "http" | "sse";
+  target_type: "agent" | "instance";
+  target_id: string;
+  target_name: string;
+  key_prefix: string;
+  status: "active" | "revoked";
+  created_at: string;
+  updated_at: string;
+  last_call_at?: string;
+  calls_today: number;
+  calls_total: number;
+};
+
+export type MCPCallLogDTO = {
+  id: number;
+  time: string;
+  tool_name: string;
+  client_name: string;
+  duration_ms: number;
+  status_code: number;
+  error?: string;
+  target_type: "agent" | "instance";
+  target_id: string;
+  connection_id?: string;
+};
+
+export async function getMCPConnectOverview(
+  token: string,
+  targetType: "agent" | "instance",
+  targetID: string,
+): Promise<MCPConnectOverviewDTO> {
+  const qs = new URLSearchParams({ target_type: targetType, target_id: targetID });
+  const res = await fetch(`${API_BASE}/mcp-connect/overview?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: MCPConnectOverviewDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load MCP overview");
+  }
+  if (!data.data) {
+    throw new Error("Invalid MCP overview response");
+  }
+  return data.data;
+}
+
+export async function testMCPConnect(
+  token: string,
+  body: {
+    target_type: "agent" | "instance";
+    target_id: string;
+    client_name: string;
+    transport: "http" | "sse";
+  },
+): Promise<MCPConnectionTestDTO> {
+  const res = await fetch(`${API_BASE}/mcp-connect/test`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: MCPConnectionTestDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not test MCP endpoint");
+  }
+  if (!data.data) {
+    throw new Error("Invalid MCP test response");
+  }
+  return data.data;
+}
+
+export async function listMCPConnections(
+  token: string,
+  targetType?: "agent" | "instance",
+  targetID?: string,
+): Promise<MCPConnectionDTO[]> {
+  const qs = new URLSearchParams();
+  if (targetType) qs.set("target_type", targetType);
+  if (targetID) qs.set("target_id", targetID);
+  const res = await fetch(`${API_BASE}/mcp-connect/connections${qs.size ? `?${qs.toString()}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: MCPConnectionDTO[] } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load MCP connections");
+  }
+  return Array.isArray(data.data) ? data.data : [];
+}
+
+export async function revokeMCPConnection(token: string, connectionID: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/mcp-connect/connections/${encodeURIComponent(connectionID)}/revoke`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not revoke connection");
+  }
+}
+
+export async function listMCPCallLogs(
+  token: string,
+  params: {
+    targetType?: "agent" | "instance";
+    targetID?: string;
+    tool?: string;
+    limit?: number;
+  },
+): Promise<MCPCallLogDTO[]> {
+  const qs = new URLSearchParams();
+  if (params.targetType) qs.set("target_type", params.targetType);
+  if (params.targetID) qs.set("target_id", params.targetID);
+  if (params.tool) qs.set("tool", params.tool);
+  if (params.limit) qs.set("limit", String(params.limit));
+  const res = await fetch(`${API_BASE}/mcp-connect/logs${qs.size ? `?${qs.toString()}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: MCPCallLogDTO[] } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load MCP call log");
+  }
+  return Array.isArray(data.data) ? data.data : [];
+}
