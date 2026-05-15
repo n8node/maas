@@ -155,6 +155,8 @@ export type UserLLMSettingsDTO = {
   alert_on_provider_error: boolean;
   has_api_key: boolean;
   secrets_key_present: boolean;
+  /** True when USER_LLM_SECRETS_KEY is set; false when only JWT-derived encryption is used. */
+  secrets_key_dedicated?: boolean;
   last_test_ok?: boolean | null;
   last_test_latency_ms?: number | null;
   last_test_at?: string;

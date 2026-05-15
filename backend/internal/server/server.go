@@ -62,6 +62,7 @@ func New(opts Options) http.Handler {
 	billH := handler.NewBilling(bill)
 	llmUserRepo := repository.NewUserLLMSettingsRepo(opts.Pool)
 	var llmCipher *usersecrets.Cipher
+	llmSecretsDedicated := false
 	if k := strings.TrimSpace(opts.Config.UserLLMSecretsKey); k != "" {
 		raw, err := usersecrets.KeyFromBase64(k)
 		if err != nil {
@@ -72,12 +73,30 @@ func New(opts Options) http.Handler {
 			ciph, cerr := usersecrets.NewCipher(raw)
 			if cerr != nil && opts.Logger != nil {
 				opts.Logger.Warn("user LLM cipher init", slog.Any("err", cerr))
-			} else {
+			} else if ciph != nil {
 				llmCipher = ciph
+				llmSecretsDedicated = true
 			}
 		}
 	}
-	userLLMH := handler.NewUserLLMSettings(llmUserRepo, llmCipher)
+	if llmCipher == nil {
+		if js := strings.TrimSpace(opts.Config.JWTSecret); js != "" {
+			raw, err := usersecrets.StorageKeyFromJWTSecret(js)
+			if err != nil {
+				if opts.Logger != nil {
+					opts.Logger.Warn("BYOK encryption: could not derive key from JWT_SECRET", slog.Any("err", err))
+				}
+			} else {
+				ciph, cerr := usersecrets.NewCipher(raw)
+				if cerr != nil && opts.Logger != nil {
+					opts.Logger.Warn("user LLM cipher init (JWT-derived)", slog.Any("err", cerr))
+				} else {
+					llmCipher = ciph
+				}
+			}
+		}
+	}
+	userLLMH := handler.NewUserLLMSettings(llmUserRepo, llmCipher, llmSecretsDedicated)
 	billAdm := handler.NewBillingAdmin(bill)
 	llmPromptsAdm := handler.NewAdminLLMPrompts(opts.Pool)
 	var memOpts []memory.ServiceOption

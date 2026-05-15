@@ -18,12 +18,13 @@ import (
 )
 
 type UserLLMSettings struct {
-	repo   *repository.UserLLMSettingsRepo
-	cipher *usersecrets.Cipher
+	repo                    *repository.UserLLMSettingsRepo
+	cipher                  *usersecrets.Cipher
+	secretsKeyUsesDedicated bool // true when USER_LLM_SECRETS_KEY was used (not JWT-derived)
 }
 
-func NewUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecrets.Cipher) *UserLLMSettings {
-	return &UserLLMSettings{repo: repo, cipher: cipher}
+func NewUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecrets.Cipher, secretsKeyUsesDedicated bool) *UserLLMSettings {
+	return &UserLLMSettings{repo: repo, cipher: cipher, secretsKeyUsesDedicated: secretsKeyUsesDedicated}
 }
 
 type userLLMPatch struct {
@@ -132,9 +133,10 @@ func (h *UserLLMSettings) Get(w http.ResponseWriter, r *http.Request) {
 			"vision_model":            vision,
 			"fallback_to_platform":    fallbackToPlatform,
 			"alert_on_provider_error": alertOnProviderError,
-			"has_api_key":             hasKey,
-			"secrets_key_present":     secretsOK,
-			"last_test_ok":            lastTestOK,
+			"has_api_key":               hasKey,
+			"secrets_key_present":       secretsOK,
+			"secrets_key_dedicated":     secretsOK && h.secretsKeyUsesDedicated,
+			"last_test_ok":              lastTestOK,
 			"last_test_latency_ms":    lastTestLatencyMS,
 			"last_test_at":            lastTestAt,
 			"updated_at":              updated,
@@ -172,7 +174,7 @@ func (h *UserLLMSettings) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.cipher == nil {
-		WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Storing personal LLM credentials is not enabled on this deployment (encryption key missing). Contact your operator.")
+		WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "Storing your LLM API key is not available: encryption could not be initialized. Ensure JWT_SECRET is at least 16 characters or set USER_LLM_SECRETS_KEY.")
 		return
 	}
 
@@ -324,9 +326,10 @@ func (h *UserLLMSettings) writeCurrent(w http.ResponseWriter, ctx context.Contex
 			"vision_model":            vision,
 			"fallback_to_platform":    fallbackToPlatform,
 			"alert_on_provider_error": alertOnProviderError,
-			"has_api_key":             hasKey,
-			"secrets_key_present":     secretsOK,
-			"last_test_ok":            lastTestOK,
+			"has_api_key":               hasKey,
+			"secrets_key_present":       secretsOK,
+			"secrets_key_dedicated":     secretsOK && h.secretsKeyUsesDedicated,
+			"last_test_ok":              lastTestOK,
 			"last_test_latency_ms":    lastTestLatencyMS,
 			"last_test_at":            lastTestAt,
 			"updated_at":              updated,
@@ -368,7 +371,7 @@ func (h *UserLLMSettings) TestConnection(w http.ResponseWriter, r *http.Request)
 		apiKey = strings.TrimSpace(body.APIKey)
 	} else if row != nil && len(row.APIKeyEnc) > 0 {
 		if h.cipher == nil {
-			WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "encryption key is not configured on server")
+			WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "encryption could not be initialized on server")
 			return
 		}
 		raw, decErr := h.cipher.Decrypt(row.APIKeyEnc)
