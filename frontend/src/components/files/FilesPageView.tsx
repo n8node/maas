@@ -154,6 +154,21 @@ function embedLinkCell(row: StoredFileDTO): ReactNode {
   );
 }
 
+function instanceTagsCell(row: StoredFileDTO): ReactNode {
+  if (!row.attachments || row.attachments.length === 0) {
+    return <span className="text-[11px] text-[var(--text3)]">Not attached</span>;
+  }
+  return (
+    <div className="instance-tags" title={`${row.attachments.length} attached instance(s)`}>
+      {row.attachments.map((a) => (
+        <span key={`${row.id}-${a.instance_id}`} className={clsx("badge", badgeClass(a.memory_type), "instance-tag")}>
+          {instanceLabel(a.instance_name, a.memory_type)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function statusPill(row: StoredFileDTO): ReactNode {
   if (row.status === "indexed") {
     return (
@@ -1197,7 +1212,6 @@ export function FilesPageView() {
                   <div className="th r">Tokens</div>
                   <div className="th">Embeddings</div>
                   <div className="th">Uploaded</div>
-                  <div className="th" />
                 </div>
                 {bgIngestTasks.map((t) => {
                   const progPct = Math.round(Number(t.progress ?? 0) * 100);
@@ -1247,7 +1261,6 @@ export function FilesPageView() {
                         <span style={{ color: "var(--text3)" }}>—</span>
                       </div>
                       <div className="td mono">{formatUploaded(t.created_at)}</div>
-                      <div className="td" />
                     </div>
                   );
                 })}
@@ -1283,15 +1296,7 @@ export function FilesPageView() {
                         </div>
                       </div>
                     </div>
-                    <div className="td">
-                      {row.instance_id ? (
-                        <span className={clsx("badge", badgeClass(row.memory_type))}>
-                          {instanceLabel(row.instance_name, row.memory_type)}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[var(--text3)]">Not attached</span>
-                      )}
-                    </div>
+                    <div className="td instance-col">{instanceTagsCell(row)}</div>
                     <div className="td">
                       <span className="fmt-tag">{row.format}</span>
                     </div>
@@ -1317,16 +1322,6 @@ export function FilesPageView() {
                     </div>
                     <div className="td">{embedLinkCell(row)}</div>
                     <div className="td mono">{formatUploaded(row.created_at)}</div>
-                    <div className="td">
-                      <button
-                        type="button"
-                        className="row-act"
-                        title="Actions"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        ···
-                      </button>
-                    </div>
                   </div>
                 ))}
               </>

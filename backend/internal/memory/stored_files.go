@@ -29,7 +29,16 @@ type StoredFile struct {
 	WikiSourceID   *uuid.UUID
 	RagTokensTotal *int64
 	AttachedCount  int
+	Attachments    []StoredFileAttachment
 	CreatedAt      time.Time
+}
+
+type StoredFileAttachment struct {
+	InstanceID   uuid.UUID
+	InstanceName string
+	MemoryType   string
+	RagSourceID  *uuid.UUID
+	WikiSourceID *uuid.UUID
 }
 
 // StoredFilesOverview aggregates for dashboard charts and badges.
@@ -252,7 +261,44 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 		}
 		list = append(list, r)
 	}
-	return list, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if len(list) == 0 {
+		return list, total, nil
+	}
+
+	fileIDs := make([]uuid.UUID, 0, len(list))
+	for _, item := range list {
+		fileIDs = append(fileIDs, item.ID)
+	}
+	attRows, err := s.pool.Query(ctx, `
+		SELECT a.file_id, a.instance_id, m.name, m.memory_type, a.rag_source_id, a.wiki_source_id
+		FROM memory_file_attachments a
+		INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+		WHERE a.file_id = ANY($2::uuid[])
+		ORDER BY a.created_at ASC`, userID, fileIDs)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer attRows.Close()
+
+	byFile := make(map[uuid.UUID][]StoredFileAttachment, len(list))
+	for attRows.Next() {
+		var fileID uuid.UUID
+		var a StoredFileAttachment
+		if err := attRows.Scan(&fileID, &a.InstanceID, &a.InstanceName, &a.MemoryType, &a.RagSourceID, &a.WikiSourceID); err != nil {
+			return nil, 0, err
+		}
+		byFile[fileID] = append(byFile[fileID], a)
+	}
+	if err := attRows.Err(); err != nil {
+		return nil, 0, err
+	}
+	for i := range list {
+		list[i].Attachments = byFile[list[i].ID]
+	}
+	return list, total, nil
 }
 
 // DeleteStoredFile removes the canonical record: for RAG/Wiki also deletes derived source data; otherwise only DB + object.

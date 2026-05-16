@@ -3160,6 +3160,13 @@ export type StoredFileDTO = {
   primary_source_id: string;
   tokens_rag_total: number | null;
   attached_count: number;
+  attachments: Array<{
+    instance_id: string;
+    instance_name: string;
+    memory_type: string;
+    rag_source_id: string | null;
+    wiki_source_id: string | null;
+  }>;
   status: string;
   converter: string;
   created_at: string;

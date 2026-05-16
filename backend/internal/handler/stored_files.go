@@ -121,6 +121,16 @@ func storedFileToJSON(f memory.StoredFile) map[string]any {
 	if f.RagTokensTotal != nil {
 		tokens = *f.RagTokensTotal
 	}
+	attachments := make([]map[string]any, 0, len(f.Attachments))
+	for _, a := range f.Attachments {
+		attachments = append(attachments, map[string]any{
+			"instance_id":    a.InstanceID.String(),
+			"instance_name":  a.InstanceName,
+			"memory_type":    a.MemoryType,
+			"rag_source_id":  nullableUUID(a.RagSourceID),
+			"wiki_source_id": nullableUUID(a.WikiSourceID),
+		})
+	}
 	return map[string]any{
 		"id":                f.ID.String(),
 		"instance_id":       nullableUUID(f.InstanceID),
@@ -136,6 +146,7 @@ func storedFileToJSON(f memory.StoredFile) map[string]any {
 		"primary_source_id": sourceShort,
 		"tokens_rag_total":  tokens,
 		"attached_count":    f.AttachedCount,
+		"attachments":       attachments,
 		"status":            status,
 		"converter":         "Built-in extraction",
 		"created_at":        f.CreatedAt.UTC().Format(timeRFC3339Milli),
