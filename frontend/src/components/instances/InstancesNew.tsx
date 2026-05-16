@@ -703,6 +703,10 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     if (isWorkingWizard && step === 1) return name.trim().length > 0;
     if (isGraphWizard && step === 1) return name.trim().length > 0;
     if (isGraphWizard && step === 2) return graphForm.hasValidOntology();
+    if (isGraphWizard && step === 3) {
+      if (!graphForm.graphExtractUseCustom) return true;
+      return graphForm.graphExtractCustomPrompt.trim().length >= 32;
+    }
     if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 2) {
       if (memoryType === "wiki") {
         const n = wikiEnabledTypeKeys(conceptPick, wikiCustomTypes).length;

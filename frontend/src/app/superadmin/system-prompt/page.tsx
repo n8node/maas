@@ -45,15 +45,16 @@ export default function SuperadminSystemPromptPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <h1 className="text-[15px] font-medium text-ink">System prompt</h1>
+      <h1 className="text-[15px] font-medium text-ink">System prompts</h1>
       <p className="mt-1 text-[13px] text-muted">
-        Graph memory — ingest instructions for the language model (stored server-side). Other prompt types can be added here as the
-        platform grows.
+        Graph memory — platform default ingest instructions for the language model (stored server-side). Superadmins edit the
+        default here; users see the same text read-only on each graph instance and may optionally attach a per-instance
+        custom prompt in instance Settings.
       </p>
 
       <div className="mt-6 rounded-[12px] border border-border bg-bg p-5">
-        <h2 className="text-[13px] font-medium text-ink">Graph ingest</h2>
-        <p className="mt-1 text-xs text-muted">Applies to new graph ingest requests after save.</p>
+        <h2 className="text-[13px] font-medium text-ink">Graph ingest (platform default)</h2>
+        <p className="mt-1 text-xs text-muted">Applies to all graph instances that do not override with a custom prompt.</p>
         {listErr ? <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-xs text-error">{listErr}</div> : null}
         {saveErr ? <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-xs text-error">{saveErr}</div> : null}
         <textarea

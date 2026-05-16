@@ -38,6 +38,12 @@ func normalizeInstanceConfigByType(memoryType string, cfg map[string]any) (map[s
 			"chunk_size_tokens": c.ChunkSizeTokens,
 			"overlap_tokens":    c.OverlapTokens,
 		}
+	case "graph":
+		var err error
+		out, err = normalizeGraphInstanceConfig(out)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }

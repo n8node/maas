@@ -6,6 +6,7 @@ import clsx from "clsx";
 
 import {
   getGraphStats,
+  getPlatformGraphExtractSystemPrompt,
   ingestInstance,
   listStoredFilesRequest,
   listGraphEntities,
@@ -34,6 +35,28 @@ const gBg = "#faece7";
 
 const SECTION_LABEL = "mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle";
 const CARD = "rounded-[12px] border border-border bg-bg";
+
+function SettingsRowToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      onClick={onToggle}
+      className={clsx(
+        "relative mt-0.5 h-[18px] w-8 shrink-0 rounded-full transition-colors",
+        on ? "bg-[#993c1d]" : "bg-border2",
+      )}
+    >
+      <span
+        className={clsx(
+          "absolute top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-[left]",
+          on ? "left-[17px]" : "left-[3px]",
+        )}
+      />
+    </button>
+  );
+}
 
 function typeColors(t: string): { col: string; bg: string } {
   const m: Record<string, { col: string; bg: string }> = {
@@ -124,6 +147,11 @@ export function GraphInstancePanels({
   const token = getToken() ?? "";
   const [tab, setTab] = useState<GraphTab>("playground");
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const [platformExtractPrompt, setPlatformExtractPrompt] = useState("");
+  const [platformPromptLoadErr, setPlatformPromptLoadErr] = useState<string | null>(null);
+  const [graphPromptUseCustom, setGraphPromptUseCustom] = useState(false);
+  const [graphPromptCustom, setGraphPromptCustom] = useState("");
+  const [graphPromptSaveErr, setGraphPromptSaveErr] = useState<string | null>(null);
 
   const [stats, setStats] = useState<GraphStatsDTO | null>(null);
   const [entities, setEntities] = useState<GraphEntityDTO[]>([]);
@@ -208,6 +236,34 @@ export function GraphInstancePanels({
       void loadDocuments();
     }
   }, [tab, loadDocuments, refreshKey]);
+
+  useEffect(() => {
+    const raw = inst.config?.extraction;
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      const e = raw as Record<string, unknown>;
+      setGraphPromptUseCustom(Boolean(e.use_custom_system_prompt));
+      setGraphPromptCustom(typeof e.system_prompt === "string" ? e.system_prompt : "");
+    } else {
+      setGraphPromptUseCustom(false);
+      setGraphPromptCustom("");
+    }
+  }, [inst.id, inst.updated_at, inst.config]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    setPlatformPromptLoadErr(null);
+    void getPlatformGraphExtractSystemPrompt(token)
+      .then((d) => {
+        if (!cancelled) setPlatformExtractPrompt(d.system_prompt);
+      })
+      .catch((e) => {
+        if (!cancelled) setPlatformPromptLoadErr(e instanceof Error ? e.message : "Could not load platform prompt");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   async function runIngestExtract() {
     if (!token) return;
@@ -307,6 +363,40 @@ export function GraphInstancePanels({
 
   async function onDangerDelete() {
     await onDeleteInstance();
+  }
+
+  async function saveGraphExtractPrompt() {
+    if (!token) return;
+    if (graphPromptUseCustom && graphPromptCustom.trim().length < 32) {
+      setGraphPromptSaveErr("Custom prompt must be at least 32 characters.");
+      return;
+    }
+    setGraphPromptSaveErr(null);
+    setSettingsBusy(true);
+    try {
+      const prev =
+        inst.config && typeof inst.config === "object" && !Array.isArray(inst.config)
+          ? { ...(inst.config as Record<string, unknown>) }
+          : {};
+      const prevEx =
+        prev.extraction && typeof prev.extraction === "object" && !Array.isArray(prev.extraction)
+          ? { ...(prev.extraction as Record<string, unknown>) }
+          : {};
+      const nextConfig = {
+        ...prev,
+        extraction: {
+          ...prevEx,
+          use_custom_system_prompt: graphPromptUseCustom,
+          system_prompt: graphPromptCustom.trim(),
+        },
+      };
+      await patchInstance(token, instanceId, { config: nextConfig });
+      await onRefreshInstance();
+    } catch (e) {
+      setGraphPromptSaveErr(e instanceof Error ? e.message : "Could not save settings");
+    } finally {
+      setSettingsBusy(false);
+    }
   }
 
   const tabs: [GraphTab, string][] = [
@@ -839,43 +929,113 @@ export function GraphInstancePanels({
 
         {tab === "settings" ? (
           <div className="px-4 py-6 sm:px-6 lg:px-7">
-            <div className="mx-auto grid max-w-4xl grid-cols-1 gap-5 lg:grid-cols-2">
-              <div className={clsx(CARD, "p-5")}>
-                <h2 className={SECTION_LABEL}>Basic</h2>
-                <dl className="divide-y divide-border">
-                  {(
-                    [
-                      ["Name", inst.name],
-                      ["Type", "Graph"],
-                      ["Created", createdLabel],
-                      ["Instance ID", idLabel],
-                    ] as const
-                  ).map(([k, v]) => (
-                    <div key={k} className="flex items-center justify-between gap-4 py-2.5 text-[13px]">
-                      <dt className="text-muted">{k}</dt>
-                      <dd className="text-right font-medium text-ink">{v}</dd>
-                    </div>
-                  ))}
-                </dl>
+            <div className="mx-auto max-w-4xl space-y-5">
+              <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                <div className={clsx(CARD, "p-5")}>
+                  <h2 className={SECTION_LABEL}>Basic</h2>
+                  <dl className="divide-y divide-border">
+                    {(
+                      [
+                        ["Name", inst.name],
+                        ["Type", "Graph"],
+                        ["Created", createdLabel],
+                        ["Instance ID", idLabel],
+                      ] as const
+                    ).map(([k, v]) => (
+                      <div key={k} className="flex items-center justify-between gap-4 py-2.5 text-[13px]">
+                        <dt className="text-muted">{k}</dt>
+                        <dd className="text-right font-medium text-ink">{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </div>
+                <div className={clsx(CARD, "p-5")}>
+                  <h2 className={SECTION_LABEL}>Danger zone</h2>
+                  <p className="text-[13px] leading-relaxed text-muted">Pausing stops billing-heavy use. Deleting is permanent.</p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={settingsBusy}
+                      onClick={() => void onPauseToggle()}
+                      className="rounded-lg border border-border2 bg-bg px-4 py-2 text-[13px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                    >
+                      {inst.status === "active" ? "Pause instance" : "Resume instance"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDangerDelete()}
+                      className="rounded-lg border border-error-border bg-bg px-4 py-2 text-[13px] font-medium text-error hover:bg-error-bg"
+                    >
+                      Delete instance
+                    </button>
+                  </div>
+                </div>
               </div>
               <div className={clsx(CARD, "p-5")}>
-                <h2 className={SECTION_LABEL}>Danger zone</h2>
-                <p className="text-[13px] leading-relaxed text-muted">Pausing stops billing-heavy use. Deleting is permanent.</p>
-                <div className="mt-4 flex flex-wrap gap-2">
+                <h2 className={SECTION_LABEL}>Graph extract system prompt</h2>
+                <p className="text-[13px] leading-relaxed text-muted">
+                  Ingest uses a system prompt so the language model returns entities and relations as JSON. The platform default
+                  is shown read-only; enable “Use custom” to store instructions for this instance only.
+                </p>
+                {platformPromptLoadErr ? (
+                  <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">
+                    {platformPromptLoadErr}
+                  </div>
+                ) : null}
+                {graphPromptSaveErr ? (
+                  <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">
+                    {graphPromptSaveErr}
+                  </div>
+                ) : null}
+                <div className="mt-4">
+                  <label className="mb-1.5 block text-[12px] text-muted">Platform default (read-only)</label>
+                  <textarea
+                    readOnly
+                    className="min-h-[120px] w-full resize-y rounded-lg border border-border2 bg-bg2 px-[11px] py-2 font-mono text-[11px] leading-relaxed text-muted outline-none"
+                    spellCheck={false}
+                    value={platformExtractPrompt}
+                    aria-label="Platform graph extract system prompt"
+                  />
+                </div>
+                <div className="mt-4 border-b border-border pb-4">
+                  <div className="flex justify-between gap-4">
+                    <div className="min-w-0 pr-3">
+                      <div className="text-[13px] font-medium text-ink">Use custom prompt for this instance</div>
+                      <p className="mt-0.5 text-[11px] leading-snug text-subtle">Minimum 32 characters when enabled.</p>
+                    </div>
+                    <SettingsRowToggle
+                      on={graphPromptUseCustom}
+                      onToggle={() => {
+                        setGraphPromptSaveErr(null);
+                        setGraphPromptUseCustom((x) => !x);
+                      }}
+                    />
+                  </div>
+                </div>
+                {graphPromptUseCustom ? (
+                  <div className="mt-4">
+                    <label className="mb-1.5 block text-[12px] text-muted">Custom system prompt</label>
+                    <textarea
+                      className="min-h-[180px] w-full resize-y rounded-lg border border-border2 bg-bg px-[11px] py-2 font-mono text-[11px] leading-relaxed text-ink outline-none focus:border-[#993c1d]"
+                      spellCheck={false}
+                      value={graphPromptCustom}
+                      onChange={(e) => {
+                        setGraphPromptSaveErr(null);
+                        setGraphPromptCustom(e.target.value);
+                      }}
+                      aria-label="Custom graph extract system prompt"
+                    />
+                    <p className="mt-1 text-[10px] text-subtle">{graphPromptCustom.trim().length} characters</p>
+                  </div>
+                ) : null}
+                <div className="mt-4">
                   <button
                     type="button"
                     disabled={settingsBusy}
-                    onClick={() => void onPauseToggle()}
-                    className="rounded-lg border border-border2 bg-bg px-4 py-2 text-[13px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                    onClick={() => void saveGraphExtractPrompt()}
+                    className="rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                   >
-                    {inst.status === "active" ? "Pause instance" : "Resume instance"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDangerDelete()}
-                    className="rounded-lg border border-error-border bg-bg px-4 py-2 text-[13px] font-medium text-error hover:bg-error-bg"
-                  >
-                    Delete instance
+                    {settingsBusy ? "Saving…" : "Save extract prompt settings"}
                   </button>
                 </div>
               </div>

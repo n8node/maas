@@ -470,6 +470,26 @@ export async function adminPatchGraphIngestSystemPrompt(token: string, systemPro
   return typeof data.data?.system_prompt === "string" ? data.data.system_prompt : systemPrompt;
 }
 
+/** Read-only platform graph ingest prompt (any authenticated dashboard user). */
+export type PlatformGraphExtractPromptDTO = AdminGraphIngestPromptDTO;
+
+export async function getPlatformGraphExtractSystemPrompt(token: string): Promise<PlatformGraphExtractPromptDTO> {
+  const res = await fetch(`${API_BASE}/platform/graph-extract-system-prompt`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as {
+    data?: { system_prompt?: string; default_system_prompt?: string };
+  } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load platform graph extract prompt");
+  }
+  return {
+    system_prompt: typeof data.data?.system_prompt === "string" ? data.data.system_prompt : "",
+    default_system_prompt:
+      typeof data.data?.default_system_prompt === "string" ? data.data.default_system_prompt : "",
+  };
+}
+
 export type ApiKeyDTO = {
   id: string;
   name: string;

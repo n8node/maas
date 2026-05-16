@@ -32,6 +32,62 @@ const (
 	maxGraphExtractPromptRunes = 100_000
 )
 
+func graphInstanceUseCustomPrompt(v any) bool {
+	if v == nil {
+		return false
+	}
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		s := strings.ToLower(strings.TrimSpace(x))
+		return s == "true" || s == "1" || s == "yes" || s == "on"
+	case float64:
+		return x != 0
+	case int:
+		return x != 0
+	case int64:
+		return x != 0
+	default:
+		return false
+	}
+}
+
+func instanceGraphCustomExtractPrompt(cfg map[string]any) (prompt string, ok bool) {
+	if cfg == nil {
+		return "", false
+	}
+	raw, exists := cfg["extraction"]
+	if !exists || raw == nil {
+		return "", false
+	}
+	ext, okm := raw.(map[string]any)
+	if !okm {
+		return "", false
+	}
+	if !graphInstanceUseCustomPrompt(ext["use_custom_system_prompt"]) {
+		return "", false
+	}
+	s := ""
+	if v, ok := ext["system_prompt"]; ok && v != nil {
+		s = strings.TrimSpace(fmt.Sprint(v))
+	}
+	n := len([]rune(s))
+	if n < minGraphExtractPromptRunes || n > maxGraphExtractPromptRunes {
+		return "", false
+	}
+	return s, true
+}
+
+// ResolveGraphExtractSystemPromptForInstance returns the system prompt for graph ingest extraction.
+// If the instance enables a valid custom prompt in config.extraction, that text wins; otherwise the platform default.
+func ResolveGraphExtractSystemPromptForInstance(ctx context.Context, pool *pgxpool.Pool, instanceConfig map[string]any) string {
+	if custom, ok := instanceGraphCustomExtractPrompt(instanceConfig); ok {
+		return custom
+	}
+	return ResolveGraphExtractSystemPrompt(ctx, pool)
+}
+
 // ResolveGraphExtractSystemPrompt returns the configured prompt or the default.
 func ResolveGraphExtractSystemPrompt(ctx context.Context, pool *pgxpool.Pool) string {
 	var v string

@@ -168,6 +168,8 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Post("/billing/cancel", billH.Cancel)
 		r.With(authRoute).Post("/billing/purchase-package", billH.PurchasePackage)
 
+		r.With(authRoute).Get("/platform/graph-extract-system-prompt", instH.GraphPlatformExtractPrompt)
+
 		r.With(authRoute).Route("/agents", func(r chi.Router) {
 			r.Get("/", agentsH.List)
 			r.Post("/", agentsH.Create)

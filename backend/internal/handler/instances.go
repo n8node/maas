@@ -201,6 +201,25 @@ func (h *Instances) Patch(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// GraphPlatformExtractPrompt returns the platform graph ingest system prompt for read-only display in the dashboard.
+func (h *Instances) GraphPlatformExtractPrompt(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	if _, ok := auth.PrincipalFromContext(r.Context()); !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	effective, def := h.svc.PlatformGraphExtractPrompt(r.Context())
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"system_prompt":         effective,
+			"default_system_prompt": def,
+		},
+	})
+}
+
 // Delete godoc
 // @Summary Delete memory instance
 // @Tags instances

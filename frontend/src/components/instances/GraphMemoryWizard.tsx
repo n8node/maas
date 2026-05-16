@@ -1,7 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { getPlatformGraphExtractSystemPrompt } from "@/lib/api";
+import { getToken } from "@/lib/token";
 
 export const GRAPH_STEP_LABELS = ["Basics", "Ontology", "Extraction", "Invalidation", "Review & create"] as const;
 export const GRAPH_STEP_HINTS = [
@@ -115,6 +118,81 @@ function GraphToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
         )}
       />
     </button>
+  );
+}
+
+function GraphStepExtractPromptFields({ form }: { form: GraphMemoryForm }) {
+  const [platformPrompt, setPlatformPrompt] = useState("");
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    const t = getToken();
+    if (!t) return;
+    let cancelled = false;
+    setLoadErr(null);
+    void getPlatformGraphExtractSystemPrompt(t)
+      .then((d) => {
+        if (!cancelled) setPlatformPrompt(d.system_prompt);
+      })
+      .catch((e) => {
+        if (!cancelled) setLoadErr(e instanceof Error ? e.message : "Could not load platform prompt");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="mt-[22px]">
+      <div className={FS_T}>Graph extract system prompt</div>
+      <p className="mt-1 text-[11px] leading-normal text-subtle">
+        The language model receives a system prompt that defines the JSON shape for entities and relations. You can use the
+        platform default (read-only below) or provide instructions for this instance only.
+      </p>
+      {loadErr ? (
+        <div className="mt-2 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[11px] text-error">{loadErr}</div>
+      ) : null}
+      <div className="mt-2.5">
+        <label className="mb-1.5 block text-[12px] text-muted">Platform default (read-only)</label>
+        <textarea
+          readOnly
+          className="min-h-[120px] w-full resize-y rounded-lg border border-border2 bg-bg2 px-[11px] py-2 font-mono text-[11px] leading-relaxed text-muted outline-none"
+          spellCheck={false}
+          value={platformPrompt}
+          aria-label="Platform graph extract system prompt"
+        />
+      </div>
+      <div className="mt-3 border-b border-border py-2.5">
+        <div className="flex justify-between gap-4">
+          <div className="min-w-0 pr-3">
+            <div className="text-[13px] font-medium text-ink">Use custom prompt for this instance</div>
+            <p className="mt-0.5 text-[11px] leading-snug text-subtle">
+              When enabled, your text replaces the platform prompt for ingest on this graph instance only. Minimum 32 characters.
+            </p>
+          </div>
+          <GraphToggle
+            on={form.graphExtractUseCustom}
+            onToggle={() => form.setGraphExtractUseCustom((x) => !x)}
+          />
+        </div>
+      </div>
+      {form.graphExtractUseCustom ? (
+        <div className="mt-3">
+          <label className="mb-1.5 block text-[12px] text-muted">Custom system prompt</label>
+          <textarea
+            className="min-h-[160px] w-full resize-y rounded-lg border border-border2 bg-bg px-[11px] py-2 font-mono text-[11px] leading-relaxed text-ink outline-none focus:border-[#c04d25]"
+            spellCheck={false}
+            value={form.graphExtractCustomPrompt}
+            onChange={(e) => form.setGraphExtractCustomPrompt(e.target.value)}
+            placeholder="Your instructions: JSON shape, limits, vocabulary…"
+            aria-label="Custom graph extract system prompt"
+          />
+          <p className="mt-1 text-[10px] text-subtle">
+            {form.graphExtractCustomPrompt.trim().length} characters · minimum 32 when enabled
+          </p>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -259,6 +337,8 @@ export function useGraphMemoryForm() {
   const [staleDays, setStaleDays] = useState("60");
   const [autoGardener, setAutoGardener] = useState(false);
   const [gardenerSchedule, setGardenerSchedule] = useState<string>("Every 48 hours");
+  const [graphExtractUseCustom, setGraphExtractUseCustom] = useState(false);
+  const [graphExtractCustomPrompt, setGraphExtractCustomPrompt] = useState("");
 
   const hasValidOntology = useCallback(() => {
     const entities = ENTITY_TYPES.filter((e) => entityPick[e.id]).length;
@@ -272,6 +352,10 @@ export function useGraphMemoryForm() {
     return {
       description: description.trim() || undefined,
       wizard_use_case: useCaseId,
+      extraction: {
+        use_custom_system_prompt: graphExtractUseCustom,
+        system_prompt: graphExtractCustomPrompt.trim(),
+      },
       ontology: {
         entity_types: entityTypes,
         relation_types: relationTypes,
@@ -314,6 +398,8 @@ export function useGraphMemoryForm() {
     staleDays,
     autoGardener,
     gardenerSchedule,
+    graphExtractUseCustom,
+    graphExtractCustomPrompt,
   ]);
 
   return {
@@ -349,6 +435,10 @@ export function useGraphMemoryForm() {
     setAutoGardener,
     gardenerSchedule,
     setGardenerSchedule,
+    graphExtractUseCustom,
+    setGraphExtractUseCustom,
+    graphExtractCustomPrompt,
+    setGraphExtractCustomPrompt,
     toConfig,
     hasValidOntology,
   };
@@ -750,6 +840,8 @@ export function GraphMemoryWizardStep({
             </div>
           </div>
 
+          <GraphStepExtractPromptFields form={form} />
+
           <div className="mt-2.5 overflow-hidden rounded-lg border border-border">
             <div className="border-b border-border bg-bg2 px-3 py-2 text-[11px] font-medium text-muted">Why cheap model for extraction?</div>
             <div className="grid grid-cols-2 gap-2.5 bg-bg px-3 py-2.5 text-[11px]">
@@ -1128,6 +1220,10 @@ export function GraphMemoryWizardStep({
             [
               ["Extraction model", extractionLabel.split(" —")[0]],
               ["Embedding model", embedShort],
+              [
+                "Extract system prompt",
+                form.graphExtractUseCustom ? `Custom · ${form.graphExtractCustomPrompt.trim().length} chars` : "Platform default",
+              ],
               ["Entity types", selectedEntities.join(", ") || "—"],
               ["Relation types", selectedRels.join(", ") || "—"],
               ["Traverse depth", `${form.traverseDepth} hops`],

@@ -17,6 +17,72 @@ import (
 	"github.com/n8node/maas/backend/internal/platformsettings"
 )
 
+const (
+	graphInstanceExtractPromptMinRunes = 32
+	graphInstanceExtractPromptMaxRunes = 100_000
+)
+
+func graphInstancePromptFlagTruthy(v any) bool {
+	if v == nil {
+		return false
+	}
+	switch x := v.(type) {
+	case bool:
+		return x
+	case string:
+		s := strings.ToLower(strings.TrimSpace(x))
+		return s == "true" || s == "1" || s == "yes" || s == "on"
+	case float64:
+		return x != 0
+	case int:
+		return x != 0
+	case int64:
+		return x != 0
+	default:
+		return false
+	}
+}
+
+func normalizeGraphInstanceConfig(cfg map[string]any) (map[string]any, error) {
+	out := cloneMapAny(cfg)
+	var ext map[string]any
+	if raw, ok := out["extraction"]; ok && raw != nil {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("extraction must be an object")
+		}
+		ext = cloneMapAny(m)
+	} else {
+		ext = map[string]any{}
+	}
+	useCustom := false
+	if v, ok := ext["use_custom_system_prompt"]; ok {
+		useCustom = graphInstancePromptFlagTruthy(v)
+	}
+	prompt := ""
+	if v, ok := ext["system_prompt"]; ok && v != nil {
+		prompt = strings.TrimSpace(fmt.Sprint(v))
+	}
+	if useCustom {
+		n := len([]rune(prompt))
+		if n < graphInstanceExtractPromptMinRunes {
+			return nil, fmt.Errorf("extraction.system_prompt must be at least %d characters when use_custom_system_prompt is true", graphInstanceExtractPromptMinRunes)
+		}
+		if n > graphInstanceExtractPromptMaxRunes {
+			return nil, fmt.Errorf("extraction.system_prompt is too long")
+		}
+	}
+	ext["use_custom_system_prompt"] = useCustom
+	ext["system_prompt"] = prompt
+	out["extraction"] = ext
+	return out, nil
+}
+
+// PlatformGraphExtractPrompt exposes the read-only platform graph ingest prompt for dashboard transparency.
+func (s *Service) PlatformGraphExtractPrompt(ctx context.Context) (effective string, builtInDefault string) {
+	return platformsettings.ResolveGraphExtractSystemPrompt(ctx, s.pool), platformsettings.DefaultGraphExtractSystemPrompt
+}
+
 func graphConfigAutoExtract(cfg map[string]any) bool {
 	if cfg == nil {
 		return true
@@ -84,13 +150,16 @@ func normGraphRelationType(s string) string {
 	return s
 }
 
-func (s *Service) graphLLMExtract(ctx context.Context, userID uuid.UUID, plainText string) (graphLLMOut, int64, error) {
+func (s *Service) graphLLMExtract(ctx context.Context, userID uuid.UUID, plainText string, system string) (graphLLMOut, int64, error) {
 	var empty graphLLMOut
 	chat := s.chatForUser(ctx, userID)
 	if chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return empty, 0, fmt.Errorf("chat not configured")
 	}
-	system := platformsettings.ResolveGraphExtractSystemPrompt(ctx, s.pool)
+	system = strings.TrimSpace(system)
+	if system == "" {
+		system = platformsettings.DefaultGraphExtractSystemPrompt
+	}
 	user := "Text:\n" + plainText
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
@@ -134,12 +203,13 @@ func (s *Service) ingestGraph(ctx context.Context, userID, instanceID uuid.UUID,
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 
 	auto := graphConfigAutoExtract(inst.Config)
+	extractSystem := platformsettings.ResolveGraphExtractSystemPromptForInstance(ctx, s.pool, inst.Config)
 	var llm graphLLMOut
 	var llmTok int64
 	var note string
 	var llmErr error
 	if auto && s.chatForUser(ctx, userID) != nil {
-		llm, llmTok, llmErr = s.graphLLMExtract(ctx, userID, text)
+		llm, llmTok, llmErr = s.graphLLMExtract(ctx, userID, text, extractSystem)
 		if llmErr != nil {
 			note = "extraction skipped: " + humanShortErr(llmErr)
 		}
