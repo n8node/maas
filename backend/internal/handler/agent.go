@@ -23,6 +23,15 @@ func NewAgents(svc *agent.Service) *Agents {
 	return &Agents{svc: svc}
 }
 
+// List godoc
+// @Summary List agents
+// @Tags agents
+// @Security BearerAuth
+// @Produce json
+// @Success 200 {object} AgentsListResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /agents [get]
 func (h *Agents) List(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -74,6 +83,17 @@ type createAgentBody struct {
 	Config      any    `json:"config"`
 }
 
+// Create godoc
+// @Summary Create agent
+// @Tags agents
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param request body createAgentBody true "Create agent payload"
+// @Success 201 {object} AgentCreateResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Router /agents [post]
 func (h *Agents) Create(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -106,6 +126,18 @@ func (h *Agents) Create(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"agent_id": id.String()}})
 }
 
+// Get godoc
+// @Summary Get agent
+// @Tags agents
+// @Security BearerAuth
+// @Produce json
+// @Param id path string true "Agent ID"
+// @Success 200 {object} AgentGetResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /agents/{id} [get]
 func (h *Agents) Get(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -152,6 +184,18 @@ type patchAgentBody struct {
 	Config json.RawMessage `json:"config"`
 }
 
+// Patch godoc
+// @Summary Update agent
+// @Tags agents
+// @Security BearerAuth
+// @Accept json
+// @Param id path string true "Agent ID"
+// @Param request body patchAgentBodyDoc true "Patch agent payload"
+// @Success 204 {string} string "No Content"
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /agents/{id} [patch]
 func (h *Agents) Patch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPatch {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -187,6 +231,17 @@ func (h *Agents) Patch(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Delete godoc
+// @Summary Delete agent
+// @Tags agents
+// @Security BearerAuth
+// @Param id path string true "Agent ID"
+// @Success 204 {string} string "No Content"
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /agents/{id} [delete]
 func (h *Agents) Delete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodDelete {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -341,6 +396,20 @@ type agentQueryBody struct {
 	SessionScope *string `json:"session_id"`
 }
 
+// Query godoc
+// @Summary Unified agent query
+// @Tags agents
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param id path string true "Agent ID"
+// @Param request body agentQueryBody true "Agent query payload"
+// @Success 200 {object} AgentQueryResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /agents/{id}/query [post]
 func (h *Agents) Query(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))

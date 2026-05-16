@@ -15,13 +15,21 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	appmigrations "github.com/n8node/maas/backend/migrations"
+	_ "github.com/n8node/maas/backend/docs"
 	"github.com/n8node/maas/backend/internal/config"
 	"github.com/n8node/maas/backend/internal/handler"
 	"github.com/n8node/maas/backend/internal/repository"
 	"github.com/n8node/maas/backend/internal/server"
+	appmigrations "github.com/n8node/maas/backend/migrations"
 )
 
+// @title Mnemoniqa API
+// @version 1.0
+// @description API for Mnemoniqa memory platform.
+// @BasePath /api/v1
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
 func main() {
 	cfg, err := config.Load()
 	if err != nil {

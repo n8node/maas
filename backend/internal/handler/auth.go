@@ -55,6 +55,18 @@ type tokenResponse struct {
 	} `json:"data"`
 }
 
+// Register godoc
+// @Summary Register account
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param request body registerReq true "Registration payload"
+// @Success 201 {object} tokenResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /auth/register [post]
 func (h *Auth) Register(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -108,6 +120,18 @@ func (h *Auth) Register(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, res)
 }
 
+// Login godoc
+// @Summary Login user
+// @Tags auth
+// @Accept json
+// @Produce json
+// @Param request body loginReq true "Login payload"
+// @Success 200 {object} tokenResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /auth/login [post]
 func (h *Auth) Login(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -148,6 +172,14 @@ func (h *Auth) Login(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, res)
 }
 
+// Me godoc
+// @Summary Current user
+// @Tags auth
+// @Security BearerAuth
+// @Produce json
+// @Success 200 {object} MeResponse
+// @Failure 401 {object} ErrorResponse
+// @Router /auth/me [get]
 func (h *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))

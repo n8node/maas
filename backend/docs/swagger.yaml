@@ -1,0 +1,948 @@
+basePath: /api/v1
+definitions:
+  handler.APIKeyCreateResponse:
+    properties:
+      data:
+        properties:
+          api_key:
+            properties:
+              created_at:
+                type: string
+              id:
+                type: string
+              key:
+                type: string
+              key_prefix:
+                type: string
+              name:
+                type: string
+              warning:
+                type: string
+            type: object
+        type: object
+    type: object
+  handler.APIKeysListResponse:
+    properties:
+      data:
+        properties:
+          api_keys:
+            items:
+              $ref: '#/definitions/handler.apiKeyRow'
+            type: array
+        type: object
+    type: object
+  handler.AgentCreateResponse:
+    properties:
+      data:
+        properties:
+          agent_id:
+            type: string
+        type: object
+    type: object
+  handler.AgentGetResponse:
+    properties:
+      data:
+        additionalProperties: {}
+        type: object
+    type: object
+  handler.AgentQueryResponse:
+    properties:
+      data:
+        additionalProperties: {}
+        type: object
+    type: object
+  handler.AgentsListResponse:
+    properties:
+      data:
+        properties:
+          agents:
+            items:
+              additionalProperties: {}
+              type: object
+            type: array
+        type: object
+    type: object
+  handler.ErrorResponse:
+    properties:
+      error:
+        properties:
+          code:
+            type: string
+          message:
+            type: string
+        type: object
+      meta:
+        additionalProperties: {}
+        type: object
+    type: object
+  handler.IngestResponse:
+    properties:
+      data:
+        additionalProperties: {}
+        type: object
+    type: object
+  handler.InstanceCreateResponse:
+    properties:
+      data:
+        properties:
+          id:
+            type: string
+        type: object
+    type: object
+  handler.InstanceGetResponse:
+    properties:
+      data:
+        properties:
+          instance:
+            additionalProperties: {}
+            type: object
+        type: object
+    type: object
+  handler.InstancesListResponse:
+    properties:
+      data:
+        properties:
+          instances:
+            items:
+              additionalProperties: {}
+              type: object
+            type: array
+        type: object
+    type: object
+  handler.MeResponse:
+    properties:
+      data:
+        properties:
+          user:
+            properties:
+              email:
+                type: string
+              id:
+                type: string
+              role:
+                type: string
+            type: object
+        type: object
+    type: object
+  handler.QueryResponse:
+    properties:
+      data:
+        properties:
+          citations:
+            items:
+              additionalProperties: {}
+              type: object
+            type: array
+          message:
+            type: string
+          synthesized:
+            type: boolean
+          tokens_used:
+            type: integer
+          wiki_related_concepts:
+            items:
+              additionalProperties: {}
+              type: object
+            type: array
+        type: object
+    type: object
+  handler.agentQueryBody:
+    properties:
+      query:
+        type: string
+      session_id:
+        type: string
+      top_k:
+        type: integer
+      user_id:
+        type: string
+    type: object
+  handler.apiKeyRow:
+    properties:
+      created_at:
+        type: string
+      id:
+        type: string
+      key_prefix:
+        type: string
+      last_used_at:
+        type: string
+      name:
+        type: string
+    type: object
+  handler.createAgentBody:
+    properties:
+      config: {}
+      description:
+        type: string
+      name:
+        type: string
+    type: object
+  handler.createBody:
+    properties:
+      config:
+        additionalProperties: {}
+        type: object
+      memory_type:
+        type: string
+      name:
+        type: string
+    type: object
+  handler.createKeyReq:
+    properties:
+      name:
+        type: string
+    type: object
+  handler.ingestBody:
+    properties:
+      concepts:
+        items:
+          properties:
+            description:
+              type: string
+            title:
+              type: string
+          type: object
+        type: array
+      consent:
+        type: boolean
+      epistemic:
+        type: string
+      intensity:
+        type: number
+      reaction_state:
+        type: string
+      session_id:
+        type: string
+      source_label:
+        type: string
+      source_title:
+        type: string
+      text:
+        type: string
+      user_id:
+        type: string
+      valence:
+        type: string
+      valid_from:
+        type: string
+      valid_until:
+        type: string
+    type: object
+  handler.loginReq:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    type: object
+  handler.patchAgentBodyDoc:
+    properties:
+      config:
+        additionalProperties: {}
+        type: object
+      name:
+        type: string
+      status:
+        type: string
+    type: object
+  handler.patchBody:
+    properties:
+      config:
+        additionalProperties: {}
+        type: object
+      name:
+        type: string
+      status:
+        type: string
+    type: object
+  handler.queryBody:
+    properties:
+      as_of:
+        type: string
+      query:
+        type: string
+      session_id:
+        type: string
+      synthesize:
+        description: omit or true = LLM answer when configured; false = citations
+          only
+        type: boolean
+      top_k:
+        type: integer
+      user_id:
+        type: string
+    type: object
+  handler.registerReq:
+    properties:
+      email:
+        type: string
+      password:
+        type: string
+    type: object
+  handler.tokenResponse:
+    properties:
+      data:
+        properties:
+          access_token:
+            type: string
+          expires_in:
+            type: integer
+          token_type:
+            type: string
+        type: object
+    type: object
+info:
+  contact: {}
+  description: API for Mnemoniqa memory platform.
+  title: Mnemoniqa API
+  version: "1.0"
+paths:
+  /agents:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AgentsListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List agents
+      tags:
+      - agents
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Create agent payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.createAgentBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handler.AgentCreateResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create agent
+      tags:
+      - agents
+  /agents/{id}:
+    delete:
+      parameters:
+      - description: Agent ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete agent
+      tags:
+      - agents
+    get:
+      parameters:
+      - description: Agent ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AgentGetResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get agent
+      tags:
+      - agents
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Agent ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Patch agent payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.patchAgentBodyDoc'
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update agent
+      tags:
+      - agents
+  /agents/{id}/query:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Agent ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Agent query payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.agentQueryBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.AgentQueryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Unified agent query
+      tags:
+      - agents
+  /api-keys:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.APIKeysListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List API keys
+      tags:
+      - api-keys
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Create API key payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.createKeyReq'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handler.APIKeyCreateResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create API key
+      tags:
+      - api-keys
+  /api-keys/{id}:
+    delete:
+      parameters:
+      - description: API key ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Revoke API key
+      tags:
+      - api-keys
+  /auth/login:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Login payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.loginReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.tokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      summary: Login user
+      tags:
+      - auth
+  /auth/me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.MeResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Current user
+      tags:
+      - auth
+  /auth/register:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Registration payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.registerReq'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handler.tokenResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      summary: Register account
+      tags:
+      - auth
+  /instances:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.InstancesListResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List memory instances
+      tags:
+      - instances
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Create instance payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.createBody'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/handler.InstanceCreateResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create memory instance
+      tags:
+      - instances
+  /instances/{id}:
+    delete:
+      parameters:
+      - description: Instance ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete memory instance
+      tags:
+      - instances
+    get:
+      parameters:
+      - description: Instance ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.InstanceGetResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get memory instance
+      tags:
+      - instances
+    patch:
+      consumes:
+      - application/json
+      parameters:
+      - description: Instance ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Patch instance payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.patchBody'
+      responses:
+        "204":
+          description: No Content
+          schema:
+            type: string
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update memory instance
+      tags:
+      - instances
+  /instances/{id}/ingest:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Instance ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Ingest payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.ingestBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.IngestResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Ingest text into memory instance
+      tags:
+      - instances
+  /instances/{id}/query:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: Instance ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Query payload
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handler.queryBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/handler.QueryResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/handler.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Query memory instance
+      tags:
+      - instances
+securityDefinitions:
+  BearerAuth:
+    in: header
+    name: Authorization
+    type: apiKey
+swagger: "2.0"

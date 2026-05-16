@@ -28,6 +28,15 @@ func NewInstances(svc *memory.Service) *Instances {
 	return &Instances{svc: svc}
 }
 
+// List godoc
+// @Summary List memory instances
+// @Tags instances
+// @Security BearerAuth
+// @Produce json
+// @Success 200 {object} InstancesListResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /instances [get]
 func (h *Instances) List(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -56,6 +65,18 @@ type createBody struct {
 	Config     map[string]any `json:"config"`
 }
 
+// Create godoc
+// @Summary Create memory instance
+// @Tags instances
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param request body createBody true "Create instance payload"
+// @Success 201 {object} InstanceCreateResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /instances [post]
 func (h *Instances) Create(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -89,6 +110,18 @@ func (h *Instances) Create(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"id": id.String()}})
 }
 
+// Get godoc
+// @Summary Get memory instance
+// @Tags instances
+// @Security BearerAuth
+// @Produce json
+// @Param id path string true "Instance ID"
+// @Success 200 {object} InstanceGetResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /instances/{id} [get]
 func (h *Instances) Get(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -122,6 +155,18 @@ type patchBody struct {
 	Config map[string]any `json:"config"`
 }
 
+// Patch godoc
+// @Summary Update memory instance
+// @Tags instances
+// @Security BearerAuth
+// @Accept json
+// @Param id path string true "Instance ID"
+// @Param request body patchBody true "Patch instance payload"
+// @Success 204 {string} string "No Content"
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /instances/{id} [patch]
 func (h *Instances) Patch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPatch {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -156,6 +201,17 @@ func (h *Instances) Patch(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// Delete godoc
+// @Summary Delete memory instance
+// @Tags instances
+// @Security BearerAuth
+// @Param id path string true "Instance ID"
+// @Success 204 {string} string "No Content"
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /instances/{id} [delete]
 func (h *Instances) Delete(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodDelete {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -202,6 +258,21 @@ type ingestBody struct {
 	} `json:"concepts"`
 }
 
+// Ingest godoc
+// @Summary Ingest text into memory instance
+// @Tags instances
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param id path string true "Instance ID"
+// @Param request body ingestBody true "Ingest payload"
+// @Success 200 {object} IngestResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /instances/{id}/ingest [post]
 func (h *Instances) Ingest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -279,12 +350,12 @@ func (h *Instances) Ingest(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"chunks_added":          res.ChunksAdded,
-			"tokens_consumed":     res.TokensConsumed,
-			"wiki_concepts_added": res.WikiConceptsAdded,
-			"wiki_extraction_note": res.WikiExtractionNote,
-			"graph_entities_added":   res.GraphEntitiesAdded,
-			"graph_relations_added":  res.GraphRelationsAdded,
-			"graph_extraction_note":  res.GraphExtractionNote,
+			"tokens_consumed":       res.TokensConsumed,
+			"wiki_concepts_added":   res.WikiConceptsAdded,
+			"wiki_extraction_note":  res.WikiExtractionNote,
+			"graph_entities_added":  res.GraphEntitiesAdded,
+			"graph_relations_added": res.GraphRelationsAdded,
+			"graph_extraction_note": res.GraphExtractionNote,
 		},
 	})
 }
@@ -298,6 +369,21 @@ type queryBody struct {
 	Synthesize *bool   `json:"synthesize"` // omit or true = LLM answer when configured; false = citations only
 }
 
+// Query godoc
+// @Summary Query memory instance
+// @Tags instances
+// @Security BearerAuth
+// @Accept json
+// @Produce json
+// @Param id path string true "Instance ID"
+// @Param request body queryBody true "Query payload"
+// @Success 200 {object} QueryResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /instances/{id}/query [post]
 func (h *Instances) Query(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))

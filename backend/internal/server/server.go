@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	httpSwagger "github.com/swaggo/http-swagger/v2"
 
 	"github.com/n8node/maas/backend/internal/agent"
 	"github.com/n8node/maas/backend/internal/billing"
@@ -47,6 +48,9 @@ func New(opts Options) http.Handler {
 	r.Use(appmw.CORS(origins))
 
 	r.Get("/health", opts.HealthHandler.ServeHTTP)
+	r.Get("/api/docs/*", httpSwagger.Handler(
+		httpSwagger.URL("/api/docs/doc.json"),
+	))
 
 	bill := billing.NewService(opts.Pool)
 	webhookDispatcher := whdispatch.NewDispatcher(opts.Pool, opts.Logger)
