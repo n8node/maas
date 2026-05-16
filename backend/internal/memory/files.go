@@ -39,31 +39,67 @@ type FileIngestInput struct {
 	IngestTaskID      *uuid.UUID
 }
 
-func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) {
+func (s *Service) upsertStoredFileOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string) (uuid.UUID, error) {
 	if s.obj == nil || !s.obj.IsActive(ctx) {
-		return
+		return uuid.Nil, ErrObjectStorageUnavailable
 	}
 	var key string
 	if existingKey != nil && strings.TrimSpace(*existingKey) != "" {
 		key = strings.TrimSpace(*existingKey)
-		if !objectstore.ObjectKeyBelongsTo(userID, instanceID, key) {
-			slog.Error("memory: object key not owned by instance", "key", key)
-			return
+		if !objectstore.ObjectKeyBelongsToUser(userID, key) {
+			return uuid.Nil, fmt.Errorf("object key is not owned by user")
 		}
 	} else {
 		key = objectstore.BuildObjectKey(userID, instanceID, filename)
 		if err := s.obj.Put(ctx, key, mime, body); err != nil {
-			slog.Error("memory: object store put failed", "err", err)
-			return
+			return uuid.Nil, err
 		}
 	}
-	_, err := s.pool.Exec(ctx, `
-		INSERT INTO memory_stored_files (user_id, instance_id, object_key, filename, mime_type, byte_size, rag_source_id, wiki_source_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		userID, instanceID, key, filepath.Base(filename), mime, len(body), ragID, wikiID)
+
+	var fileID uuid.UUID
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO memory_stored_files (user_id, instance_id, object_key, filename, mime_type, byte_size)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (object_key) DO UPDATE
+		  SET filename = EXCLUDED.filename,
+		      mime_type = EXCLUDED.mime_type,
+		      byte_size = EXCLUDED.byte_size,
+		      user_id = EXCLUDED.user_id
+		RETURNING id`,
+		userID, instanceID, key, filepath.Base(filename), mime, len(body)).Scan(&fileID)
 	if err != nil {
-		slog.Error("memory: memory_stored_files insert failed", "err", err)
+		return uuid.Nil, err
 	}
+	return fileID, nil
+}
+
+func (s *Service) linkStoredFileToInstance(ctx context.Context, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) {
+	_, err := s.pool.Exec(ctx, `
+		INSERT INTO memory_file_attachments (user_id, file_id, instance_id, rag_source_id, wiki_source_id)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (file_id, instance_id) DO UPDATE
+		  SET rag_source_id = EXCLUDED.rag_source_id,
+		      wiki_source_id = EXCLUDED.wiki_source_id`,
+		userID, fileID, instanceID, ragID, wikiID)
+	if err != nil {
+		slog.Error("memory: memory_file_attachments upsert failed", "err", err)
+	}
+	_, _ = s.pool.Exec(ctx, `
+		UPDATE memory_stored_files
+		SET instance_id = COALESCE(instance_id, $2),
+		    rag_source_id = COALESCE(rag_source_id, $3),
+		    wiki_source_id = COALESCE(wiki_source_id, $4)
+		WHERE id = $1`,
+		fileID, instanceID, ragID, wikiID)
+}
+
+func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) {
+	fileID, err := s.upsertStoredFileOriginal(ctx, userID, instanceID, filename, mime, body, existingKey)
+	if err != nil {
+		slog.Error("memory: memory_stored_files upsert failed", "err", err)
+		return
+	}
+	s.linkStoredFileToInstance(ctx, userID, fileID, instanceID, ragID, wikiID)
 }
 
 func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, in FileIngestInput) (*FileIngestResult, error) {
@@ -364,33 +400,19 @@ func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID
 	if inst.MemoryType != "rag" {
 		return ErrInvalidType
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT f.object_key FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $2
-		WHERE f.instance_id = $1 AND f.rag_source_id = $3`,
-		instanceID, userID, sourceID)
-	if err != nil {
-		return err
-	}
-	var keys []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			rows.Close()
-			return err
-		}
-		if strings.TrimSpace(k) != "" {
-			keys = append(keys, k)
-		}
-	}
-	rows.Close()
-	if s.obj != nil {
-		_ = s.obj.DeleteKeys(ctx, keys)
-	}
 	_, _ = s.pool.Exec(ctx, `
-		DELETE FROM memory_stored_files f USING memory_instances m
-		WHERE f.instance_id = $1 AND f.rag_source_id = $2 AND m.id = f.instance_id AND m.user_id = $3`,
+		DELETE FROM memory_file_attachments a
+		USING memory_stored_files f, memory_instances m
+		WHERE a.file_id = f.id
+		  AND a.instance_id = $1
+		  AND a.rag_source_id = $2
+		  AND m.id = a.instance_id
+		  AND m.user_id = $3`,
 		instanceID, sourceID, userID)
+	_, _ = s.pool.Exec(ctx, `
+		UPDATE memory_stored_files
+		SET rag_source_id = NULL
+		WHERE rag_source_id = $1`, sourceID)
 
 	ct, err := s.pool.Exec(ctx, `
 		DELETE FROM rag_sources s
@@ -540,7 +562,7 @@ func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uui
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return nil, ErrObjectStorageUnavailable
 	}
-	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) {
+	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) && !objectstore.ObjectKeyBelongsToUser(userID, objectKey) {
 		return nil, fmt.Errorf("invalid object key")
 	}
 	sz, _, err := s.obj.HeadObject(ctx, objectKey)

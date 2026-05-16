@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import {
+  attachStoredFileRequest,
   billingMeRequest,
   ingestInstanceFile,
   listInstances,
@@ -19,6 +20,7 @@ import {
   bulkDeleteStoredFilesRequest,
   deleteStoredFileRequest,
   storedFilesOverviewRequest,
+  uploadFileToLibrary,
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
@@ -120,7 +122,7 @@ function formatUploaded(iso: string): string {
 }
 
 function embedLinkCell(row: StoredFileDTO): ReactNode {
-  if (row.memory_type === "rag" && row.rag_source_id) {
+  if (row.instance_id && row.memory_type === "rag" && row.rag_source_id) {
     return (
       <Link
         href={`/instances/${row.instance_id}/files/${row.rag_source_id}`}
@@ -131,7 +133,7 @@ function embedLinkCell(row: StoredFileDTO): ReactNode {
       </Link>
     );
   }
-  if (row.memory_type === "wiki" && row.wiki_source_id) {
+  if (row.instance_id && row.memory_type === "wiki" && row.wiki_source_id) {
     return (
       <Link
         href={`/instances/${row.instance_id}`}
@@ -167,6 +169,7 @@ function segClassForCategory(cat: string): string {
 }
 
 const PER_PAGE = 20;
+const NO_ATTACH_INSTANCE = "__none__";
 
 /** Mirrors backend/memory/extract.go — skip unsupported client-side so the batch continues. */
 const INGEST_EXT_ALLOWED = new Set([
@@ -245,7 +248,7 @@ export function FilesPageView() {
   const [page, setPage] = useState(1);
 
   const [dropOpen, setDropOpen] = useState(false);
-  const [uploadInstanceId, setUploadInstanceId] = useState("");
+  const [uploadInstanceId, setUploadInstanceId] = useState(NO_ATTACH_INSTANCE);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [uploadSession, setUploadSession] = useState<UploadSession | null>(null);
 
@@ -254,6 +257,9 @@ export function FilesPageView() {
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelFile, setPanelFile] = useState<StoredFileDTO | null>(null);
+  const [attachInstanceId, setAttachInstanceId] = useState("");
+  const [attachBusy, setAttachBusy] = useState(false);
+  const [attachMsg, setAttachMsg] = useState<string | null>(null);
 
   /** Server-side ingest jobs (queued/processing); survives page reload. */
   const [bgIngestTasks, setBgIngestTasks] = useState<FileIngestTaskDTO[]>([]);
@@ -307,8 +313,15 @@ export function FilesPageView() {
   }, [token]);
 
   useEffect(() => {
-    if (instances.length === 0) return;
-    setUploadInstanceId((prev) => prev || instances[0]!.id);
+    if (instances.length === 0) {
+      setAttachInstanceId("");
+      setUploadInstanceId(NO_ATTACH_INSTANCE);
+      return;
+    }
+    setUploadInstanceId((prev) =>
+      prev === NO_ATTACH_INSTANCE || instances.some((i) => i.id === prev) ? prev : NO_ATTACH_INSTANCE,
+    );
+    setAttachInstanceId((prev) => (prev && instances.some((i) => i.id === prev) ? prev : instances[0]!.id));
   }, [instances]);
 
   const categoryParam = useMemo(() => {
@@ -410,6 +423,10 @@ export function FilesPageView() {
   const openPanel = (f: StoredFileDTO) => {
     setPanelFile(f);
     setPanelOpen(true);
+    setAttachMsg(null);
+    if (instances.length > 0) {
+      setAttachInstanceId((prev) => prev || instances[0]!.id);
+    }
   };
 
   const closePanel = () => {
@@ -546,8 +563,8 @@ export function FilesPageView() {
 
   const runUploadQueue = useCallback(
     async (files: File[]) => {
-      if (!token || !files.length || !uploadInstanceId) {
-        setUploadErr("Choose an instance and files.");
+      if (!token || !files.length) {
+        setUploadErr("Choose files to upload.");
         return;
       }
       const rows: UploadRow[] = files.map((file, i) => {
@@ -617,34 +634,61 @@ export function FilesPageView() {
         );
 
         try {
-          const out = await ingestInstanceFile(token, instanceId, row.file, {
-            signal: ac.signal,
-            detach: true,
-            onUploadProgress: (loaded, tot) => {
-              const p = tot > 0 ? Math.min(100, Math.round((loaded / tot) * 100)) : 0;
-              setUploadSession((prev) =>
-                prev
-                  ? {
-                      ...prev,
-                      rows: prev.rows.map((r) => (r.id === row.id ? { ...r, progress: p } : r)),
-                    }
-                  : null,
-              );
-            },
-          });
-          if ("async" in out && out.async) {
+          if (instanceId === NO_ATTACH_INSTANCE) {
+            await uploadFileToLibrary(token, row.file, {
+              signal: ac.signal,
+              onUploadProgress: (loaded, tot) => {
+                const p = tot > 0 ? Math.min(100, Math.round((loaded / tot) * 100)) : 0;
+                setUploadSession((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        rows: prev.rows.map((r) => (r.id === row.id ? { ...r, progress: p } : r)),
+                      }
+                    : null,
+                );
+              },
+            });
             setUploadSession((prev) =>
               prev
                 ? {
                     ...prev,
                     rows: prev.rows.map((r) =>
-                      r.id === row.id
-                        ? { ...r, status: "processing" as const, progress: 0, taskId: out.task_id }
-                        : r,
+                      r.id === row.id ? { ...r, status: "done" as const, progress: 100 } : r,
                     ),
                   }
                 : null,
             );
+          } else {
+            const out = await ingestInstanceFile(token, instanceId, row.file, {
+              signal: ac.signal,
+              detach: true,
+              onUploadProgress: (loaded, tot) => {
+                const p = tot > 0 ? Math.min(100, Math.round((loaded / tot) * 100)) : 0;
+                setUploadSession((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        rows: prev.rows.map((r) => (r.id === row.id ? { ...r, progress: p } : r)),
+                      }
+                    : null,
+                );
+              },
+            });
+            if ("async" in out && out.async) {
+              setUploadSession((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      rows: prev.rows.map((r) =>
+                        r.id === row.id
+                          ? { ...r, status: "processing" as const, progress: 0, taskId: out.task_id }
+                          : r,
+                      ),
+                    }
+                  : null,
+              );
+            }
           }
         } catch (e) {
           const isAbort =
@@ -884,6 +928,7 @@ export function FilesPageView() {
                   value={uploadInstanceId}
                   onChange={(e) => setUploadInstanceId(e.target.value)}
                 >
+                  <option value={NO_ATTACH_INSTANCE}>Do not attach to instance (disk only)</option>
                   {instances.length === 0 ? <option value="">No instances</option> : null}
                   {instances.map((i) => (
                     <option key={i.id} value={i.id}>
@@ -897,7 +942,7 @@ export function FilesPageView() {
                   type="file"
                   multiple
                   className="drop-zone-file-input"
-                  disabled={uploadPipelineActive || !uploadInstanceId}
+                  disabled={uploadPipelineActive}
                   onChange={onUploadInputChange}
                 />
               </div>
@@ -1160,9 +1205,13 @@ export function FilesPageView() {
                       </div>
                     </div>
                     <div className="td">
-                      <span className={clsx("badge", badgeClass(row.memory_type))}>
-                        {instanceLabel(row.instance_name, row.memory_type)}
-                      </span>
+                      {row.instance_id ? (
+                        <span className={clsx("badge", badgeClass(row.memory_type))}>
+                          {instanceLabel(row.instance_name, row.memory_type)}
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-[var(--text3)]">Not attached</span>
+                      )}
                     </div>
                     <div className="td">
                       <span className="fmt-tag">{row.format}</span>
@@ -1268,7 +1317,10 @@ export function FilesPageView() {
                     marginTop: 1,
                   }}
                 >
-                  {panelFile.primary_source_id} · {instanceLabel(panelFile.instance_name, panelFile.memory_type)}
+                  {panelFile.primary_source_id} ·{" "}
+                  {panelFile.instance_id
+                    ? instanceLabel(panelFile.instance_name, panelFile.memory_type)
+                    : "Not attached to any instance"}
                 </div>
               </div>
               <button type="button" className="sp-close" onClick={closePanel}>
@@ -1324,20 +1376,28 @@ export function FilesPageView() {
                     <span className="lc-label">Original</span>
                     <span className="lc-val">{panelFile.filename}</span>
                   </div>
-                  <div className="lc-step">
-                    <div className="lc-dot" style={{ background: "#639922" }} />
-                    <span className="lc-label">In instance</span>
-                    <span className="lc-val">
-                      <Link
-                        href={`/instances/${panelFile.instance_id}`}
-                        className="text-accent underline"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        Open instance
-                      </Link>
-                    </span>
-                  </div>
-                  {panelFile.rag_source_id ? (
+                  {panelFile.instance_id ? (
+                    <div className="lc-step">
+                      <div className="lc-dot" style={{ background: "#639922" }} />
+                      <span className="lc-label">In instance</span>
+                      <span className="lc-val">
+                        <Link
+                          href={`/instances/${panelFile.instance_id}`}
+                          className="text-accent underline"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Open instance
+                        </Link>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="lc-step">
+                      <div className="lc-dot" style={{ background: "#9ca3af" }} />
+                      <span className="lc-label">In instance</span>
+                      <span className="lc-val">Not attached</span>
+                    </div>
+                  )}
+                  {panelFile.instance_id && panelFile.rag_source_id ? (
                     <div className="lc-step">
                       <div className="lc-dot" style={{ background: "#185fa5" }} />
                       <span className="lc-label">RAG source</span>
@@ -1353,7 +1413,7 @@ export function FilesPageView() {
                       </span>
                     </div>
                   ) : null}
-                  {panelFile.wiki_source_id ? (
+                  {panelFile.instance_id && panelFile.wiki_source_id ? (
                     <div className="lc-step">
                       <div className="lc-dot" style={{ background: "#534ab7" }} />
                       <span className="lc-label">Wiki source</span>
@@ -1365,6 +1425,48 @@ export function FilesPageView() {
             </div>
 
             <div className="sp-actions">
+              {instances.length > 0 ? (
+                <div className="flex w-full items-center gap-2">
+                  <select
+                    className="filter"
+                    value={attachInstanceId}
+                    onChange={(e) => setAttachInstanceId(e.target.value)}
+                    disabled={attachBusy}
+                  >
+                    {instances.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {instanceLabel(i.name, i.memory_type)}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-xs"
+                    disabled={attachBusy || !attachInstanceId}
+                    onClick={async () => {
+                      if (!token || !panelFile || !attachInstanceId) return;
+                      setAttachBusy(true);
+                      setAttachMsg(null);
+                      try {
+                        const out = await attachStoredFileRequest(token, panelFile.id, { instance_id: attachInstanceId });
+                        setAttachMsg(
+                          out.reused_vectors
+                            ? "Attached using existing vectors (no extra tokenization)."
+                            : "Attached and indexed for selected instance.",
+                        );
+                        await refreshAll();
+                      } catch (e) {
+                        setAttachMsg(e instanceof Error ? e.message : "Attach failed");
+                      } finally {
+                        setAttachBusy(false);
+                      }
+                    }}
+                  >
+                    {attachBusy ? "Attaching..." : "Attach to instance"}
+                  </button>
+                </div>
+              ) : null}
+              {attachMsg ? <div className="w-full text-[11px] text-[var(--text2)]">{attachMsg}</div> : null}
               <button
                 type="button"
                 className="btn-xs"
@@ -1380,19 +1482,21 @@ export function FilesPageView() {
               >
                 Download original
               </button>
-              <Link
-                href={`/instances/${panelFile.instance_id}`}
-                className="btn-xs"
-                style={{
-                  flex: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  textDecoration: "none",
-                }}
-              >
-                View in instance
-              </Link>
+              {panelFile.instance_id ? (
+                <Link
+                  href={`/instances/${panelFile.instance_id}`}
+                  className="btn-xs"
+                  style={{
+                    flex: 1,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    textDecoration: "none",
+                  }}
+                >
+                  View in instance
+                </Link>
+              ) : null}
               <button
                 type="button"
                 className="btn-xs danger"

@@ -117,22 +117,23 @@ func storedFileToJSON(f memory.StoredFile) map[string]any {
 		tokens = *f.RagTokensTotal
 	}
 	return map[string]any{
-		"id":                 f.ID.String(),
-		"instance_id":        f.InstanceID.String(),
-		"instance_name":      f.InstanceName,
-		"memory_type":        f.MemoryType,
-		"filename":           f.Filename,
-		"mime_type":          f.MimeType,
-		"format":             memory.FormatStoredFileKind(f.MimeType, f.Filename),
-		"byte_size":          f.ByteSize,
-		"object_key":         f.ObjectKey,
-		"rag_source_id":      nullableUUID(f.RagSourceID),
-		"wiki_source_id":     nullableUUID(f.WikiSourceID),
-		"primary_source_id":  sourceShort,
-		"tokens_rag_total":   tokens,
-		"status":             status,
-		"converter":          "Built-in extraction",
-		"created_at":         f.CreatedAt.UTC().Format(timeRFC3339Milli),
+		"id":                f.ID.String(),
+		"instance_id":       nullableUUID(f.InstanceID),
+		"instance_name":     f.InstanceName,
+		"memory_type":       f.MemoryType,
+		"filename":          f.Filename,
+		"mime_type":         f.MimeType,
+		"format":            memory.FormatStoredFileKind(f.MimeType, f.Filename),
+		"byte_size":         f.ByteSize,
+		"object_key":        f.ObjectKey,
+		"rag_source_id":     nullableUUID(f.RagSourceID),
+		"wiki_source_id":    nullableUUID(f.WikiSourceID),
+		"primary_source_id": sourceShort,
+		"tokens_rag_total":  tokens,
+		"attached_count":    f.AttachedCount,
+		"status":            status,
+		"converter":         "Built-in extraction",
+		"created_at":        f.CreatedAt.UTC().Format(timeRFC3339Milli),
 	}
 }
 
@@ -141,6 +142,132 @@ func nullableUUID(u *uuid.UUID) any {
 		return nil
 	}
 	return u.String()
+}
+
+type libraryUploadPresignBody struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	ByteSize    int64  `json:"byte_size"`
+}
+
+// UploadPresign is POST /files/upload/presign for library-only uploads.
+func (h *StoredFiles) UploadPresign(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	var body libraryUploadPresignBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	key, rawURL, hdr, err := h.svc.LibraryUploadPresign(r.Context(), p.UserID, body.Filename, body.ContentType, body.ByteSize)
+	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
+		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; ask the operator to configure object storage")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"object_key":  key,
+		"upload_url":  rawURL,
+		"headers":     hdr,
+		"expires_sec": 900,
+	}})
+}
+
+type libraryUploadCompleteBody struct {
+	ObjectKey string `json:"object_key"`
+	Filename  string `json:"filename"`
+	MimeType  string `json:"mime_type"`
+}
+
+// UploadComplete is POST /files/upload/complete for library-only uploads.
+func (h *StoredFiles) UploadComplete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	var body libraryUploadCompleteBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	id, err := h.svc.LibraryUploadComplete(r.Context(), p.UserID, strings.TrimSpace(body.ObjectKey), strings.TrimSpace(body.Filename), strings.TrimSpace(body.MimeType))
+	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
+		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; ask the operator to configure object storage")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"file_id": id.String(),
+		"status":  "uploaded",
+	}})
+}
+
+type attachStoredFileBody struct {
+	InstanceID string  `json:"instance_id"`
+	UserID     *string `json:"user_id"`
+}
+
+// Attach is POST /files/{id}/attach — attach a library file to an instance.
+func (h *StoredFiles) Attach(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	fileID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	var body attachStoredFileBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	instID, err := uuid.Parse(strings.TrimSpace(body.InstanceID))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid instance_id")
+		return
+	}
+	res, reused, err := h.svc.AttachStoredFileToInstance(r.Context(), p.UserID, fileID, instID, body.UserID)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "file or instance not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"reused_vectors":      reused,
+		"source_id":           res.SourceID.String(),
+		"chunks_added":        res.ChunksAdded,
+		"tokens_consumed":     res.TokensConsumed,
+		"embedding_model":     res.EmbeddingModel,
+		"wiki_concepts_added": res.WikiConceptsAdded,
+	}})
 }
 
 const timeRFC3339Milli = "2006-01-02T15:04:05.000Z07:00"
@@ -245,23 +372,23 @@ func (h *StoredFiles) BulkDelete(w http.ResponseWriter, r *http.Request) {
 
 func fileIngestTaskToJSON(t memory.FileIngestTask) map[string]any {
 	m := map[string]any{
-		"id":             t.ID.String(),
-		"instance_id":    t.InstanceID.String(),
-		"instance_name":  t.InstanceName,
-		"memory_type":    t.MemoryType,
-		"object_key":     t.ObjectKey,
-		"filename":       t.Filename,
-		"mime_type":      t.MimeType,
-		"byte_size":      t.ByteSize,
-		"status":         t.Status,
-		"progress":       t.Progress,
-		"stage":          t.Stage,
-		"error_message":  t.ErrorMessage,
-		"created_at":     t.CreatedAt.UTC().Format(timeRFC3339Milli),
-		"started_at":     nil,
-		"completed_at":   nil,
-		"result":         nil,
-		"user_id":        nil,
+		"id":            t.ID.String(),
+		"instance_id":   t.InstanceID.String(),
+		"instance_name": t.InstanceName,
+		"memory_type":   t.MemoryType,
+		"object_key":    t.ObjectKey,
+		"filename":      t.Filename,
+		"mime_type":     t.MimeType,
+		"byte_size":     t.ByteSize,
+		"status":        t.Status,
+		"progress":      t.Progress,
+		"stage":         t.Stage,
+		"error_message": t.ErrorMessage,
+		"created_at":    t.CreatedAt.UTC().Format(timeRFC3339Milli),
+		"started_at":    nil,
+		"completed_at":  nil,
+		"result":        nil,
+		"user_id":       nil,
 	}
 	if t.ScopeUserID != nil {
 		m["user_id"] = *t.ScopeUserID

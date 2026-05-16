@@ -255,10 +255,13 @@ func New(opts Options) http.Handler {
 
 		r.With(authRoute).Route("/files", func(r chi.Router) {
 			r.Get("/overview", storedFilesH.Overview)
+			r.Post("/upload/presign", storedFilesH.UploadPresign)
+			r.Post("/upload/complete", storedFilesH.UploadComplete)
 			r.Get("/ingest-tasks", storedFilesH.IngestTasksList)
 			r.Get("/ingest-tasks/{taskId}", storedFilesH.IngestTaskGet)
 			r.Get("/", storedFilesH.List)
 			r.Post("/bulk-delete", storedFilesH.BulkDelete)
+			r.Post("/{id}/attach", storedFilesH.Attach)
 			r.Get("/{id}/download-url", storedFilesH.DownloadURL)
 			r.Delete("/{id}", storedFilesH.Delete)
 		})

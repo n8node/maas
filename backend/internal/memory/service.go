@@ -315,9 +315,15 @@ func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
 
 func (s *Service) listStoredObjectKeysForInstance(ctx context.Context, userID, instanceID uuid.UUID) ([]string, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT f.object_key FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $2
-		WHERE f.instance_id = $1`, instanceID, userID)
+		SELECT DISTINCT f.object_key
+		FROM memory_file_attachments a
+		INNER JOIN memory_stored_files f ON f.id = a.file_id
+		INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $2
+		WHERE a.instance_id = $1
+		  AND NOT EXISTS (
+		    SELECT 1 FROM memory_file_attachments a2
+		    WHERE a2.file_id = a.file_id AND a2.instance_id <> $1
+		  )`, instanceID, userID)
 	if err != nil {
 		return nil, err
 	}

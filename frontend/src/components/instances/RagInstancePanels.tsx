@@ -5,12 +5,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
 import {
+  attachStoredFileRequest,
   billingMeRequest,
   deleteRagSource,
   getRagStats,
   getRagTopics,
   ingestInstance,
   ingestInstanceFile,
+  listStoredFilesRequest,
   listSources,
   patchInstance,
   queryInstance,
@@ -19,6 +21,7 @@ import {
   type RAGStatsDTO,
   type RAGTopicClusterDTO,
   type RAGSourceDTO,
+  type StoredFileDTO,
 } from "@/lib/api";
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { WikiHighlightedSnippet } from "@/components/instances/WikiHighlightedSnippet";
@@ -101,6 +104,10 @@ export function RagInstancePanels({
   const [sources, setSources] = useState<RAGSourceDTO[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(true);
   const [deletingSourceId, setDeletingSourceId] = useState<string | null>(null);
+  const [libraryFiles, setLibraryFiles] = useState<StoredFileDTO[]>([]);
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [selectedLibraryIds, setSelectedLibraryIds] = useState<string[]>([]);
+  const [attachBusy, setAttachBusy] = useState(false);
   const [topics, setTopics] = useState<RAGTopicClusterDTO[]>([]);
 
   const loadStats = useCallback(async () => {
@@ -137,6 +144,19 @@ export function RagInstancePanels({
       setSourcesLoading(false);
     }
   }, [token, instanceId]);
+
+  const loadLibraryFiles = useCallback(async () => {
+    if (!token) return;
+    setLibraryLoading(true);
+    try {
+      const res = await listStoredFilesRequest(token, { page: 1, per_page: 200, sort: "newest" });
+      setLibraryFiles(res.files);
+    } catch {
+      setLibraryFiles([]);
+    } finally {
+      setLibraryLoading(false);
+    }
+  }, [token]);
 
   const loadTopics = useCallback(async () => {
     if (!token) return;
@@ -179,9 +199,12 @@ export function RagInstancePanels({
   }, [loadStats, loadBilling, instanceId]);
 
   useEffect(() => {
-    if (tab === "documents") void loadDocuments();
+    if (tab === "documents") {
+      void loadDocuments();
+      void loadLibraryFiles();
+    }
     if (tab === "topics") void loadTopics();
-  }, [tab, loadDocuments, loadTopics]);
+  }, [tab, loadDocuments, loadLibraryFiles, loadTopics]);
 
   useEffect(() => {
     if (tab === "playground" && (ingestMsg || fileMsg)) {
@@ -231,6 +254,33 @@ export function RagInstancePanels({
       setFileMsg(ex instanceof Error ? ex.message : "Upload failed");
     } finally {
       setFileBusy(false);
+    }
+  }
+
+  async function onAttachSelectedLibraryFiles() {
+    if (!token || selectedLibraryIds.length === 0) return;
+    setAttachBusy(true);
+    setFileMsg(null);
+    const failed: string[] = [];
+    try {
+      for (const fileId of selectedLibraryIds) {
+        try {
+          await attachStoredFileRequest(token, fileId, { instance_id: instanceId, user_id: userScope.trim() || undefined });
+        } catch (e) {
+          failed.push(e instanceof Error ? e.message : "attach failed");
+        }
+      }
+      if (failed.length > 0) {
+        setFileMsg(`Some files were not attached: ${failed.slice(0, 2).join("; ")}`);
+      } else {
+        setFileMsg("Selected files attached from library.");
+      }
+      setSelectedLibraryIds([]);
+      void loadDocuments();
+      void loadStats();
+      void loadLibraryFiles();
+    } finally {
+      setAttachBusy(false);
     }
   }
 
@@ -570,6 +620,44 @@ export function RagInstancePanels({
                 />
                 {fileBusy ? "Uploading…" : "Upload file"}
               </label>
+            </div>
+            <div className="mb-4 rounded-[12px] border border-border bg-bg2/50 px-3 py-3">
+              <div className="mb-2 text-[11px] font-medium text-ink">Attach existing uploaded files</div>
+              {libraryLoading ? (
+                <p className="text-[12px] text-muted">Loading file library...</p>
+              ) : libraryFiles.length === 0 ? (
+                <p className="text-[12px] text-muted">No uploaded files available. Use Dashboard → Files to upload to disk.</p>
+              ) : (
+                <>
+                  <div className="max-h-[160px] space-y-1 overflow-auto pr-1">
+                    {libraryFiles.map((f) => (
+                      <label key={f.id} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-bg2">
+                        <input
+                          type="checkbox"
+                          checked={selectedLibraryIds.includes(f.id)}
+                          onChange={() =>
+                            setSelectedLibraryIds((prev) =>
+                              prev.includes(f.id) ? prev.filter((id) => id !== f.id) : [...prev, f.id],
+                            )
+                          }
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{f.filename}</span>
+                        <span className="text-[11px] text-subtle">{f.attached_count ?? 0} attached</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="mt-2 flex justify-end">
+                    <button
+                      type="button"
+                      className="rounded-md border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                      disabled={attachBusy || selectedLibraryIds.length === 0}
+                      onClick={() => void onAttachSelectedLibraryFiles()}
+                    >
+                      {attachBusy ? "Attaching..." : "Attach selected"}
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
             {fileMsg ? (
               <p className={clsx("mb-4 text-[12px]", fileMsg.includes("chunk") ? "text-[#3b6d11]" : "text-error")}>{fileMsg}</p>

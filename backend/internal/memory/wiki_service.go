@@ -116,33 +116,19 @@ func (s *Service) DeleteWikiSource(ctx context.Context, userID, instanceID, sour
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
-	rows, err := s.pool.Query(ctx, `
-		SELECT f.object_key FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $2
-		WHERE f.instance_id = $1 AND f.wiki_source_id = $3`,
-		instanceID, userID, sourceID)
-	if err != nil {
-		return err
-	}
-	var keys []string
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err != nil {
-			rows.Close()
-			return err
-		}
-		if strings.TrimSpace(k) != "" {
-			keys = append(keys, k)
-		}
-	}
-	rows.Close()
-	if s.obj != nil {
-		_ = s.obj.DeleteKeys(ctx, keys)
-	}
 	_, _ = s.pool.Exec(ctx, `
-		DELETE FROM memory_stored_files f USING memory_instances m
-		WHERE f.instance_id = $1 AND f.wiki_source_id = $2 AND m.id = f.instance_id AND m.user_id = $3`,
+		DELETE FROM memory_file_attachments a
+		USING memory_stored_files f, memory_instances m
+		WHERE a.file_id = f.id
+		  AND a.instance_id = $1
+		  AND a.wiki_source_id = $2
+		  AND m.id = a.instance_id
+		  AND m.user_id = $3`,
 		instanceID, sourceID, userID)
+	_, _ = s.pool.Exec(ctx, `
+		UPDATE memory_stored_files
+		SET wiki_source_id = NULL
+		WHERE wiki_source_id = $1`, sourceID)
 	ct, err := s.pool.Exec(ctx, `
 		DELETE FROM wiki_sources s
 		USING memory_instances m

@@ -28,14 +28,17 @@ import {
 } from "@/components/instances/ReflectiveMemoryWizard";
 import { useWorkingMemoryForm, WorkingMemoryWizardStep } from "@/components/instances/WorkingMemoryWizard";
 import {
+  attachStoredFileRequest,
   billingMeRequest,
   createInstance,
   ingestInstance,
   ingestInstanceFile,
+  listStoredFilesRequest,
   listInstances,
   putWorkingKey,
   type BillingMeData,
   type MeUser,
+  type StoredFileDTO,
 } from "@/lib/api";
 import { markOnboardingInstanceCreated } from "@/lib/onboardingStorage";
 import { getToken } from "@/lib/token";
@@ -492,6 +495,9 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
   const [seedText, setSeedText] = useState("");
   const [wizFiles, setWizFiles] = useState<File[]>([]);
+  const [existingFiles, setExistingFiles] = useState<StoredFileDTO[]>([]);
+  const [existingFilesLoading, setExistingFilesLoading] = useState(false);
+  const [existingFileIds, setExistingFileIds] = useState<string[]>([]);
 
   const [billing, setBilling] = useState<BillingMeData | null>(null);
   const [instanceTotal, setInstanceTotal] = useState(0);
@@ -550,6 +556,11 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     if (!token) return;
     billingMeRequest(token).then(setBilling).catch(() => setBilling(null));
     listInstances(token).then((l) => setInstanceTotal(l.length)).catch(() => setInstanceTotal(0));
+    setExistingFilesLoading(true);
+    listStoredFilesRequest(token, { page: 1, per_page: 200, sort: "newest" })
+      .then((res) => setExistingFiles(res.files))
+      .catch(() => setExistingFiles([]))
+      .finally(() => setExistingFilesLoading(false));
   }, [token]);
 
   useEffect(() => {
@@ -677,6 +688,10 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
     setWizFiles((prev) => prev.filter((_, j) => j !== i));
   }
 
+  function toggleExistingFile(fileID: string) {
+    setExistingFileIds((prev) => (prev.includes(fileID) ? prev.filter((id) => id !== fileID) : [...prev, fileID]));
+  }
+
   function canContinue(): boolean {
     if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 1) {
       const visible = filterMemoryTypePickerSpecs(typeFilter).some((s) => s.id === memoryType);
@@ -748,6 +763,13 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
           await ingestInstanceFile(token, id, file);
         } catch (e) {
           failures.push(`${file.name}: ${e instanceof Error ? e.message : "upload failed"}`);
+        }
+      }
+      for (const fileId of existingFileIds) {
+        try {
+          await attachStoredFileRequest(token, fileId, { instance_id: id });
+        } catch (e) {
+          failures.push(`Attach stored file: ${e instanceof Error ? e.message : "attach failed"}`);
         }
       }
       if (failures.length > 0) {
@@ -2148,6 +2170,34 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
                 <section className="mt-6">
                   <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                    Attach existing uploaded files (optional)
+                  </h2>
+                  {existingFilesLoading ? (
+                    <p className="text-[12px] text-subtle">Loading uploaded files...</p>
+                  ) : existingFiles.length === 0 ? (
+                    <p className="text-[12px] text-subtle">No uploaded files yet in `Dashboard → Files`.</p>
+                  ) : (
+                    <div className="max-h-[180px] space-y-1.5 overflow-auto rounded-lg border border-border bg-bg p-2">
+                      {existingFiles.map((f) => (
+                        <label
+                          key={f.id}
+                          className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[12px] hover:bg-bg2"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={existingFileIds.includes(f.id)}
+                            onChange={() => toggleExistingFile(f.id)}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-ink">{f.filename}</span>
+                          <span className="text-[11px] text-subtle">{f.attached_count ?? 0} attached</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                <section className="mt-6">
+                  <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
                     Quick text ingest (optional)
                   </h2>
                   <textarea
@@ -2173,7 +2223,10 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       ["Models", "Mnemoniqa defaults"],
                       ["User_id scoping", userScoping ? "Enabled" : "Disabled"],
                       ["Session_id scoping", sessionScoping ? "Enabled" : "Disabled"],
-                      ["Files at create", wizFiles.length ? `${wizFiles.length} file(s) — auto-ingest after Create` : "None"],
+                      [
+                        "Files at create",
+                        `${wizFiles.length ? `${wizFiles.length} new upload(s)` : "0 new"}${existingFileIds.length ? ` + ${existingFileIds.length} attached from library` : ""}`,
+                      ],
                       ["Plan", planLine],
                     ] as const
                   ).map(([k, v]) => (
@@ -2234,8 +2287,8 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
                 <div className="mt-4 rounded-lg bg-[#e6f1fb] px-3.5 py-2.5 text-[12px] leading-snug text-accent">
                   After you click <strong className="font-medium">Create instance</strong>, the wizard ingests any seed text
-                  and each queued file into this instance (same API as the Playground). Large files may take a moment; check
-                  the instance Playground for status.
+                  and each queued file into this instance (same API as the Playground), then attaches selected files from your
+                  uploaded library. Large files may take a moment; check the instance Playground for status.
                 </div>
 
                 {err ? (
@@ -2333,6 +2386,34 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
                   <div className="mt-6">
                     <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
+                      Attach existing uploaded files (optional)
+                    </h2>
+                    {existingFilesLoading ? (
+                      <p className="text-[12px] text-subtle">Loading uploaded files...</p>
+                    ) : existingFiles.length === 0 ? (
+                      <p className="text-[12px] text-subtle">No uploaded files yet in `Dashboard → Files`.</p>
+                    ) : (
+                      <div className="max-h-[180px] space-y-1.5 overflow-auto rounded-lg border border-border bg-bg p-2">
+                        {existingFiles.map((f) => (
+                          <label
+                            key={`${f.id}-special`}
+                            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[12px] hover:bg-bg2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={existingFileIds.includes(f.id)}
+                              onChange={() => toggleExistingFile(f.id)}
+                            />
+                            <span className="min-w-0 flex-1 truncate text-ink">{f.filename}</span>
+                            <span className="text-[11px] text-subtle">{f.attached_count ?? 0} attached</span>
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-6">
+                    <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
                       Quick text ingest (optional)
                     </h2>
                     <textarea
@@ -2343,10 +2424,11 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     />
                   </div>
 
-                  {(wizFiles.length > 0 || seedText.trim()) && (
+                  {(wizFiles.length > 0 || seedText.trim() || existingFileIds.length > 0) && (
                     <div className="mt-4 rounded-lg bg-[#e6f1fb] px-3.5 py-2.5 text-[12px] leading-snug text-accent">
-                      After <strong className="font-medium">Create instance</strong>, seed text and each queued file run
-                      automatically. If something fails, use the instance Playground to retry.
+                      After <strong className="font-medium">Create instance</strong>, seed text and queued uploads run
+                      automatically, and selected library files are attached. If something fails, use the instance Playground
+                      to retry.
                     </div>
                   )}
                 </section>

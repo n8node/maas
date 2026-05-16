@@ -11,12 +11,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/n8node/maas/backend/internal/objectstore"
 )
 
 // StoredFile is a row from memory_stored_files with instance context.
 type StoredFile struct {
 	ID             uuid.UUID
-	InstanceID     uuid.UUID
+	InstanceID     *uuid.UUID
 	InstanceName   string
 	MemoryType     string
 	Filename       string
@@ -26,17 +28,18 @@ type StoredFile struct {
 	RagSourceID    *uuid.UUID
 	WikiSourceID   *uuid.UUID
 	RagTokensTotal *int64
+	AttachedCount  int
 	CreatedAt      time.Time
 }
 
 // StoredFilesOverview aggregates for dashboard charts and badges.
 type StoredFilesOverview struct {
-	TotalFiles           int                      `json:"total_files"`
-	TotalBytes           int64                    `json:"total_bytes"`
-	InstanceCount        int                      `json:"instance_count"`
-	ObjectStorageEnabled bool                     `json:"object_storage_enabled"`
-	ByType               []StoredFilesTypeSlice   `json:"by_type"`
-	ByInstance           []StoredFilesInstSlice   `json:"by_instance"`
+	TotalFiles           int                    `json:"total_files"`
+	TotalBytes           int64                  `json:"total_bytes"`
+	InstanceCount        int                    `json:"instance_count"`
+	ObjectStorageEnabled bool                   `json:"object_storage_enabled"`
+	ByType               []StoredFilesTypeSlice `json:"by_type"`
+	ByInstance           []StoredFilesInstSlice `json:"by_instance"`
 }
 
 // StoredFilesTypeSlice is storage grouped by coarse mime category.
@@ -59,9 +62,14 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 	out.ObjectStorageEnabled = s.obj != nil && s.obj.IsActive(ctx)
 
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*)::int, COALESCE(SUM(f.byte_size), 0)::bigint, COUNT(DISTINCT f.instance_id)::int
+		SELECT
+		  COUNT(*)::int,
+		  COALESCE(SUM(f.byte_size), 0)::bigint,
+		  COALESCE((SELECT COUNT(DISTINCT a.instance_id)::int
+		            FROM memory_file_attachments a
+		            WHERE a.user_id = $1), 0)::int
 		FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $1`,
+		WHERE f.user_id = $1`,
 		userID).Scan(&out.TotalFiles, &out.TotalBytes, &out.InstanceCount)
 	if err != nil {
 		return out, err
@@ -80,7 +88,7 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 			END AS cat,
 			SUM(f.byte_size)::bigint
 		FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $1
+		WHERE f.user_id = $1
 		GROUP BY 1
 		ORDER BY SUM(f.byte_size) DESC`, userID)
 	if err != nil {
@@ -103,8 +111,9 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 
 	instRows, err := s.pool.Query(ctx, `
 		SELECT m.id, m.name, m.memory_type, SUM(f.byte_size)::bigint
-		FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $1
+		FROM memory_file_attachments a
+		INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+		INNER JOIN memory_stored_files f ON f.id = a.file_id
 		GROUP BY m.id, m.name, m.memory_type
 		ORDER BY SUM(f.byte_size) DESC
 		LIMIT 20`, userID)
@@ -148,12 +157,37 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 
 	base := `
 		FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $1
-		LEFT JOIN rag_sources rs ON rs.id = f.rag_source_id AND rs.instance_id = f.instance_id`
+		LEFT JOIN LATERAL (
+			SELECT
+				a.instance_id,
+				m.name AS instance_name,
+				m.memory_type,
+				a.rag_source_id,
+				a.wiki_source_id,
+				rs.tokens_total
+			FROM memory_file_attachments a
+			INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+			LEFT JOIN rag_sources rs ON rs.id = a.rag_source_id AND rs.instance_id = a.instance_id
+			WHERE a.file_id = f.id
+			ORDER BY a.created_at ASC
+			LIMIT 1
+		) att ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT COUNT(*)::int AS attached_count
+			FROM memory_file_attachments a
+			INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+			WHERE a.file_id = f.id
+		) ac ON TRUE
+		WHERE f.user_id = $1`
 	args := []any{userID}
 	argN := 2
 	if instanceID != nil {
-		base += fmt.Sprintf(" AND f.instance_id = $%d", argN)
+		base += fmt.Sprintf(` AND EXISTS (
+			SELECT 1
+			FROM memory_file_attachments a
+			INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+			WHERE a.file_id = f.id AND a.instance_id = $%d
+		)`, argN)
 		args = append(args, *instanceID)
 		argN++
 	}
@@ -187,8 +221,8 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 	limitArg := argN
 	offArg := argN + 1
 	sqlList := fmt.Sprintf(`
-		SELECT f.id, f.instance_id, m.name, m.memory_type, f.filename, f.mime_type, f.byte_size::bigint,
-		       f.object_key, f.rag_source_id, f.wiki_source_id, rs.tokens_total, f.created_at
+		SELECT f.id, att.instance_id, COALESCE(att.instance_name, ''), COALESCE(att.memory_type, ''), f.filename, f.mime_type, f.byte_size::bigint,
+		       f.object_key, att.rag_source_id, att.wiki_source_id, att.tokens_total, COALESCE(ac.attached_count, 0)::int, f.created_at
 		%s
 		ORDER BY %s
 		LIMIT $%d OFFSET $%d`, base, order, limitArg, offArg)
@@ -202,9 +236,15 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 	for rows.Next() {
 		var r StoredFile
 		var tok sql.NullInt64
-		if err := rows.Scan(&r.ID, &r.InstanceID, &r.InstanceName, &r.MemoryType, &r.Filename, &r.MimeType,
-			&r.ByteSize, &r.ObjectKey, &r.RagSourceID, &r.WikiSourceID, &tok, &r.CreatedAt); err != nil {
+		var instID sql.NullString
+		if err := rows.Scan(&r.ID, &instID, &r.InstanceName, &r.MemoryType, &r.Filename, &r.MimeType,
+			&r.ByteSize, &r.ObjectKey, &r.RagSourceID, &r.WikiSourceID, &tok, &r.AttachedCount, &r.CreatedAt); err != nil {
 			return nil, 0, err
+		}
+		if instID.Valid && strings.TrimSpace(instID.String) != "" {
+			if parsed, err := uuid.Parse(instID.String); err == nil {
+				r.InstanceID = &parsed
+			}
 		}
 		if tok.Valid {
 			v := tok.Int64
@@ -217,40 +257,74 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 
 // DeleteStoredFile removes the canonical record: for RAG/Wiki also deletes derived source data; otherwise only DB + object.
 func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID) error {
-	var inst uuid.UUID
 	var objectKey string
-	var ragID, wikiID *uuid.UUID
 	err := s.pool.QueryRow(ctx, `
-		SELECT f.instance_id, f.object_key, f.rag_source_id, f.wiki_source_id
+		SELECT f.object_key
 		FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $1
-		WHERE f.id = $2`,
-		userID, fileID).Scan(&inst, &objectKey, &ragID, &wikiID)
+		WHERE f.user_id = $1 AND f.id = $2`,
+		userID, fileID).Scan(&objectKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	if ragID != nil && *ragID != uuid.Nil {
-		return s.DeleteSource(ctx, userID, inst, *ragID)
+
+	type attachmentRow struct {
+		InstanceID uuid.UUID
+		RagID      *uuid.UUID
+		WikiID     *uuid.UUID
 	}
-	if wikiID != nil && *wikiID != uuid.Nil {
-		return s.DeleteWikiSource(ctx, userID, inst, *wikiID)
+	rows, err := s.pool.Query(ctx, `
+		SELECT a.instance_id, a.rag_source_id, a.wiki_source_id
+		FROM memory_file_attachments a
+		INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+		WHERE a.file_id = $2`, userID, fileID)
+	if err != nil {
+		return err
 	}
-	if s.obj != nil && strings.TrimSpace(objectKey) != "" {
-		_ = s.obj.DeleteKeys(ctx, []string{strings.TrimSpace(objectKey)})
+	var atts []attachmentRow
+	for rows.Next() {
+		var a attachmentRow
+		if err := rows.Scan(&a.InstanceID, &a.RagID, &a.WikiID); err != nil {
+			rows.Close()
+			return err
+		}
+		atts = append(atts, a)
 	}
-	ct, err := s.pool.Exec(ctx, `
-		DELETE FROM memory_stored_files f
-		USING memory_instances m
-		WHERE f.id = $1 AND m.id = f.instance_id AND m.user_id = $2`,
-		fileID, userID)
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for _, a := range atts {
+		if a.RagID != nil && *a.RagID != uuid.Nil {
+			_, _ = tx.Exec(ctx, `DELETE FROM rag_sources WHERE id = $1 AND instance_id = $2`, *a.RagID, a.InstanceID)
+		}
+		if a.WikiID != nil && *a.WikiID != uuid.Nil {
+			_, _ = tx.Exec(ctx, `DELETE FROM wiki_sources WHERE id = $1 AND instance_id = $2`, *a.WikiID, a.InstanceID)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE user_id = $1 AND file_id = $2`, userID, fileID); err != nil {
+		return err
+	}
+	ct, err := tx.Exec(ctx, `DELETE FROM memory_stored_files WHERE user_id = $1 AND id = $2`, userID, fileID)
 	if err != nil {
 		return err
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.obj != nil && strings.TrimSpace(objectKey) != "" {
+		_ = s.obj.DeleteKeys(ctx, []string{strings.TrimSpace(objectKey)})
 	}
 	return nil
 }
@@ -264,8 +338,7 @@ func (s *Service) PresignStoredFileDownload(ctx context.Context, userID, fileID 
 	err := s.pool.QueryRow(ctx, `
 		SELECT f.object_key
 		FROM memory_stored_files f
-		INNER JOIN memory_instances m ON m.id = f.instance_id AND m.user_id = $1
-		WHERE f.id = $2`,
+		WHERE f.user_id = $1 AND f.id = $2`,
 		userID, fileID).Scan(&key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", ErrNotFound
@@ -278,6 +351,216 @@ func (s *Service) PresignStoredFileDownload(ctx context.Context, userID, fileID 
 		return "", fmt.Errorf("missing object key")
 	}
 	return s.obj.PresignGet(ctx, key, 15*time.Minute)
+}
+
+// LibraryUploadPresign issues presigned URL for file-library uploads (without immediate instance attachment).
+func (s *Service) LibraryUploadPresign(ctx context.Context, userID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
+	if s.obj == nil || !s.obj.IsActive(ctx) {
+		return "", "", nil, ErrObjectStorageUnavailable
+	}
+	if declaredSize < 1 || declaredSize > int64(objectstore.MaxIngestFileBytes) {
+		return "", "", nil, fmt.Errorf("invalid file size")
+	}
+	name := filepath.Base(strings.TrimSpace(filename))
+	if name == "" || name == "." {
+		return "", "", nil, fmt.Errorf("filename required")
+	}
+	key := objectstore.BuildUserObjectKey(userID, name)
+	ct := strings.TrimSpace(contentType)
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	u, h, err := s.obj.PresignPut(ctx, key, ct, 15*time.Minute)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return key, u, h, nil
+}
+
+// LibraryUploadComplete registers uploaded bytes in file library.
+func (s *Service) LibraryUploadComplete(ctx context.Context, userID uuid.UUID, objectKey, filename, mime string) (uuid.UUID, error) {
+	if s.obj == nil || !s.obj.IsActive(ctx) {
+		return uuid.Nil, ErrObjectStorageUnavailable
+	}
+	if !objectstore.ObjectKeyBelongsToUser(userID, objectKey) {
+		return uuid.Nil, fmt.Errorf("invalid object key")
+	}
+	sz, detectedMime, err := s.obj.HeadObject(ctx, objectKey)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if sz <= 0 || sz > int64(objectstore.MaxIngestFileBytes) {
+		return uuid.Nil, fmt.Errorf("file too large or empty")
+	}
+	name := filepath.Base(strings.TrimSpace(filename))
+	if name == "" || name == "." {
+		name = objectKeyTail(objectKey)
+	}
+	useMime := strings.TrimSpace(mime)
+	if useMime == "" {
+		useMime = strings.TrimSpace(detectedMime)
+	}
+	if useMime == "" {
+		useMime = "application/octet-stream"
+	}
+	var fileID uuid.UUID
+	err = s.pool.QueryRow(ctx, `
+		INSERT INTO memory_stored_files (user_id, instance_id, object_key, filename, mime_type, byte_size)
+		VALUES ($1, NULL, $2, $3, $4, $5)
+		ON CONFLICT (object_key) DO UPDATE
+		  SET filename = EXCLUDED.filename,
+		      mime_type = EXCLUDED.mime_type,
+		      byte_size = EXCLUDED.byte_size,
+		      user_id = EXCLUDED.user_id
+		RETURNING id`,
+		userID, strings.TrimSpace(objectKey), name, useMime, sz).Scan(&fileID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return fileID, nil
+}
+
+func objectKeyTail(key string) string {
+	parts := strings.Split(strings.TrimSpace(key), "/")
+	if len(parts) == 0 {
+		return "upload.bin"
+	}
+	last := strings.TrimSpace(parts[len(parts)-1])
+	if last == "" {
+		return "upload.bin"
+	}
+	return last
+}
+
+func (s *Service) cloneRAGSourceAcrossInstances(ctx context.Context, targetInstanceID, sourceID uuid.UUID) (*uuid.UUID, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var filename, mimeType, embedModel string
+	var byteSize, tokensTotal int64
+	var chunkCount int
+	err = tx.QueryRow(ctx, `
+		SELECT filename, byte_size, mime_type, embedding_model, tokens_total, chunk_count
+		FROM rag_sources
+		WHERE id = $1`, sourceID).Scan(&filename, &byteSize, &mimeType, &embedModel, &tokensTotal, &chunkCount)
+	if err != nil {
+		return nil, err
+	}
+
+	var clonedID uuid.UUID
+	err = tx.QueryRow(ctx, `
+		INSERT INTO rag_sources (instance_id, filename, byte_size, mime_type, embedding_model, tokens_total, chunk_count)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING id`,
+		targetInstanceID, filename, byteSize, mimeType, embedModel, tokensTotal, chunkCount).Scan(&clonedID)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO rag_chunks (instance_id, user_scope, source_label, content, token_estimate, source_id, embedding)
+		SELECT $1, user_scope, source_label, content, token_estimate, $2, embedding
+		FROM rag_chunks
+		WHERE source_id = $3`,
+		targetInstanceID, clonedID, sourceID)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &clonedID, nil
+}
+
+// AttachStoredFileToInstance attaches one library file to an instance.
+// For RAG, if vectors already exist on another attachment for this file, it clones vectors without additional token usage.
+func (s *Service) AttachStoredFileToInstance(ctx context.Context, userID, fileID, instanceID uuid.UUID, userScope *string) (*FileIngestResult, bool, error) {
+	var alreadyRag, alreadyWiki *uuid.UUID
+	err := s.pool.QueryRow(ctx, `
+		SELECT rag_source_id, wiki_source_id
+		FROM memory_file_attachments
+		WHERE user_id = $1 AND file_id = $2 AND instance_id = $3`,
+		userID, fileID, instanceID).Scan(&alreadyRag, &alreadyWiki)
+	if err == nil {
+		var src uuid.UUID
+		if alreadyRag != nil {
+			src = *alreadyRag
+		}
+		if alreadyWiki != nil {
+			src = *alreadyWiki
+		}
+		return &FileIngestResult{SourceID: src, ChunksAdded: 0, TokensConsumed: 0}, true, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, err
+	}
+
+	var objectKey, filename, mimeType string
+	err = s.pool.QueryRow(ctx, `
+		SELECT object_key, filename, mime_type
+		FROM memory_stored_files
+		WHERE id = $1 AND user_id = $2`, fileID, userID).Scan(&objectKey, &filename, &mimeType)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, ErrNotFound
+	}
+	if err != nil {
+		return nil, false, err
+	}
+
+	inst, err := s.Get(ctx, userID, instanceID)
+	if err != nil {
+		return nil, false, err
+	}
+	if inst.MemoryType == "rag" {
+		var existingRagSource uuid.UUID
+		err = s.pool.QueryRow(ctx, `
+			SELECT a.rag_source_id
+			FROM memory_file_attachments a
+			INNER JOIN memory_instances m ON m.id = a.instance_id AND m.user_id = $1
+			WHERE a.file_id = $2
+			  AND a.rag_source_id IS NOT NULL
+			  AND a.instance_id <> $3
+			ORDER BY a.created_at ASC
+			LIMIT 1`,
+			userID, fileID, instanceID).Scan(&existingRagSource)
+		if err == nil && existingRagSource != uuid.Nil {
+			cloned, cerr := s.cloneRAGSourceAcrossInstances(ctx, instanceID, existingRagSource)
+			if cerr != nil {
+				return nil, false, cerr
+			}
+			s.linkStoredFileToInstance(ctx, userID, fileID, instanceID, cloned, nil)
+			return &FileIngestResult{
+				SourceID:       *cloned,
+				ChunksAdded:    0,
+				TokensConsumed: 0,
+				EmbeddingModel: "",
+			}, true, nil
+		}
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, false, err
+		}
+	}
+
+	k := strings.TrimSpace(objectKey)
+	res, err := s.IngestFileComplete(ctx, userID, instanceID, k, strings.TrimSpace(filename), strings.TrimSpace(mimeType), userScope)
+	if err != nil {
+		return nil, false, err
+	}
+	var ragID *uuid.UUID
+	var wikiID *uuid.UUID
+	if res.SourceID != uuid.Nil {
+		if inst.MemoryType == "rag" {
+			ragID = &res.SourceID
+		} else if inst.MemoryType == "wiki" {
+			wikiID = &res.SourceID
+		}
+	}
+	s.linkStoredFileToInstance(ctx, userID, fileID, instanceID, ragID, wikiID)
+	return res, false, nil
 }
 
 // FormatStoredFileKind returns a short format label for UI (vendor-neutral).

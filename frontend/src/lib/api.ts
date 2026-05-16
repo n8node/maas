@@ -3101,6 +3101,41 @@ export async function ingestInstanceFile(
   return data.data;
 }
 
+export async function uploadFileToLibrary(
+  token: string,
+  file: File,
+  options?: { signal?: AbortSignal; onUploadProgress?: (loaded: number, total: number) => void },
+): Promise<{ file_id: string; status: string }> {
+  const signal = options?.signal;
+  const onUploadProgress = options?.onUploadProgress;
+  const mime = file.type && file.type.length > 0 ? file.type : "application/octet-stream";
+  const prep = await uploadLibraryFilePresignRequest(token, {
+    filename: file.name,
+    content_type: mime,
+    byte_size: file.size,
+  });
+  const putHeaders = new Headers();
+  for (const [k, v] of Object.entries(prep.headers ?? {})) {
+    if (v) putHeaders.set(k, v);
+  }
+  if (!putHeaders.has("Content-Type")) {
+    putHeaders.set("Content-Type", mime);
+  }
+  const headerPairs: [string, string][] = [];
+  putHeaders.forEach((v, k) => headerPairs.push([k, v]));
+  if (onUploadProgress && file.size > 0) onUploadProgress(0, file.size);
+  await putFileXHR(prep.upload_url, file, headerPairs, {
+    signal,
+    onProgress: onUploadProgress,
+  });
+  if (onUploadProgress && file.size > 0) onUploadProgress(file.size, file.size);
+  return await uploadLibraryFileCompleteRequest(token, {
+    object_key: prep.object_key,
+    filename: file.name,
+    mime_type: mime,
+  });
+}
+
 export type StoredFilesOverviewDTO = {
   total_files: number;
   total_bytes: number;
@@ -3112,7 +3147,7 @@ export type StoredFilesOverviewDTO = {
 
 export type StoredFileDTO = {
   id: string;
-  instance_id: string;
+  instance_id: string | null;
   instance_name: string;
   memory_type: string;
   filename: string;
@@ -3124,10 +3159,64 @@ export type StoredFileDTO = {
   wiki_source_id: string | null;
   primary_source_id: string;
   tokens_rag_total: number | null;
+  attached_count: number;
   status: string;
   converter: string;
   created_at: string;
 };
+
+export async function uploadLibraryFilePresignRequest(
+  token: string,
+  payload: { filename: string; content_type: string; byte_size: number },
+): Promise<{ object_key: string; upload_url: string; headers: Record<string, string> }> {
+  const res = await fetch(`${API_BASE}/files/upload/presign`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await parseJson(res)) as {
+    data?: { object_key: string; upload_url: string; headers: Record<string, string> };
+  } & Partial<ApiErrBody>;
+  if (!res.ok || !data.data?.upload_url || !data.data.object_key) {
+    throw new Error(data.error?.message ?? "Could not prepare upload");
+  }
+  return data.data;
+}
+
+export async function uploadLibraryFileCompleteRequest(
+  token: string,
+  payload: { object_key: string; filename: string; mime_type: string },
+): Promise<{ file_id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/files/upload/complete`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await parseJson(res)) as { data?: { file_id: string; status: string } } & Partial<ApiErrBody>;
+  if (!res.ok || !data.data?.file_id) {
+    throw new Error(data.error?.message ?? "Could not finalize upload");
+  }
+  return data.data;
+}
+
+export async function attachStoredFileRequest(
+  token: string,
+  fileId: string,
+  payload: { instance_id: string; user_id?: string },
+): Promise<{ reused_vectors: boolean; source_id: string; chunks_added: number; tokens_consumed: number }> {
+  const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}/attach`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = (await parseJson(res)) as {
+    data?: { reused_vectors: boolean; source_id: string; chunks_added: number; tokens_consumed: number };
+  } & Partial<ApiErrBody>;
+  if (!res.ok || !data.data) {
+    throw new Error(data.error?.message ?? "Could not attach file");
+  }
+  return data.data;
+}
 
 export async function storedFilesOverviewRequest(token: string): Promise<StoredFilesOverviewDTO> {
   const res = await fetch(`${API_BASE}/files/overview`, {
