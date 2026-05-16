@@ -145,7 +145,7 @@ function embedLinkCell(row: StoredFileDTO): ReactNode {
     );
   }
   if (row.status === "stored") {
-    return <span className="text-[var(--text3)]">Attach to index</span>;
+    return <span className="text-[var(--text3)]">Attach</span>;
   }
   return (
     <span className="text-[var(--text3)]" title="No vector index for this memory type">
@@ -1307,7 +1307,7 @@ export function FilesPageView() {
                         <span className="mono">{row.tokens_rag_total.toLocaleString()}</span>
                       ) : row.status === "stored" ? (
                         <span className="mono" style={{ color: "var(--text3)" }}>
-                          Not indexed
+                          Pending
                         </span>
                       ) : (
                         <span className="mono" style={{ color: "var(--text3)" }}>

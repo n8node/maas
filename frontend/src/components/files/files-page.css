@@ -490,7 +490,8 @@
   border-bottom: 1px solid var(--border);
   background: var(--bg2);
   display: grid;
-  grid-template-columns: 28px 1fr 150px 80px 70px 110px 110px 80px 88px 110px 30px;
+  grid-template-columns: 28px minmax(220px, 1fr) 150px 80px 70px 110px 110px 110px 140px 110px 30px;
+  column-gap: 8px;
 }
 
 .mnq-files-page .th {
@@ -510,9 +511,10 @@
   border-bottom: 1px solid var(--border);
   cursor: pointer;
   display: grid;
-  grid-template-columns: 28px 1fr 150px 80px 70px 110px 110px 80px 88px 110px 30px;
+  grid-template-columns: 28px minmax(220px, 1fr) 150px 80px 70px 110px 110px 110px 140px 110px 30px;
   transition: background 0.1s;
   align-items: center;
+  column-gap: 8px;
 }
 
 .mnq-files-page .tbl-row:last-child {
@@ -537,10 +539,17 @@
   align-items: center;
   gap: 5px;
   overflow: hidden;
+  min-width: 0;
 }
 
 .mnq-files-page .td.r {
   justify-content: flex-end;
+}
+
+.mnq-files-page .th:nth-child(9),
+.mnq-files-page .td:nth-child(9) {
+  border-left: 1px solid var(--border);
+  padding-left: 10px;
 }
 
 .mnq-files-page .td.mono {
