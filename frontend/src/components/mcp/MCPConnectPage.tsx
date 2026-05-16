@@ -387,7 +387,18 @@ export function MCPConnectPage({ user, onLogout }: Props) {
             <span style={{ color: "#d3d1c7" }}>›</span>
             <span className="font-medium text-[#1a1a1a]">MCP Connect</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-3">
+            <Link href="/docs" className="text-[11px] font-medium text-[#185fa5] hover:underline">
+              API docs
+            </Link>
+            <a
+              href="/api/docs/index.html"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[11px] font-medium text-[#185fa5] hover:underline"
+            >
+              Swagger UI
+            </a>
             <span className="text-[11px] text-[#888780]">MCP available on Pro &amp; Business</span>
             <span className="rounded-full bg-[#eaf3de] px-2 py-0.5 text-[10px] font-medium text-[#3b6d11]">● {overview?.mcp_available ? "Active" : "Limited"}</span>
           </div>

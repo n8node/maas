@@ -4,6 +4,10 @@ export default function AgentsContextDocsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-6 py-10">
       <p className="text-[12px] text-muted">
+        <Link href="/docs" className="text-accent hover:underline">
+          API docs
+        </Link>
+        <span className="mx-1 text-border">›</span>
         <Link href="/agents" className="text-accent hover:underline">
           Agents
         </Link>

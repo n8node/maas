@@ -133,6 +133,14 @@ export default function ApiKeysPage() {
           <p className="text-[13px] text-muted">
             Use Mnemoniqa programmatically via <code className="rounded bg-bg2 px-1 font-mono text-[12px]">Authorization: Bearer mnq_*</code>{" "}
             on the REST API (<code className="font-mono text-[12px]">/api/v1</code>).
+            {" "}
+            <Link href="/docs" className="font-medium text-accent hover:underline">
+              API docs
+            </Link>
+            {" "}·{" "}
+            <a href="/api/docs/index.html" target="_blank" rel="noreferrer" className="font-medium text-accent hover:underline">
+              Swagger UI
+            </a>
           </p>
 
           <form onSubmit={(e) => void onCreate(e)} className="mt-6 flex flex-wrap items-end gap-3">
