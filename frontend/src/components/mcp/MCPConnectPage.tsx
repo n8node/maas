@@ -2,7 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { HelpCircle } from "lucide-react";
 
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import {
   billingMeRequest,
@@ -11,6 +14,7 @@ import {
   listInstances,
   listMCPCallLogs,
   listMCPConnections,
+  resolvePageHelp,
   listApiKeys,
   revokeMCPConnection,
   testMCPConnect,
@@ -223,6 +227,7 @@ tools = client.list_tools()`,
 
 export function MCPConnectPage({ user, onLogout }: Props) {
   const token = getToken() ?? "";
+  const pathname = usePathname();
 
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [agents, setAgents] = useState<AgentDTO[]>([]);
@@ -244,6 +249,8 @@ export function MCPConnectPage({ user, onLogout }: Props) {
   const [statusMeta, setStatusMeta] = useState("Click “Test connection” to verify the MCP endpoint");
   const [hasAPIKeys, setHasAPIKeys] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   const targets = useMemo(() => (targetType === "agent" ? agents : instances), [targetType, agents, instances]);
   const standardTools = useMemo(() => overview?.tools.filter((t) => t.kind === "standard") ?? [], [overview]);
@@ -320,6 +327,21 @@ export function MCPConnectPage({ user, onLogout }: Props) {
     return () => window.clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
+
   async function onTestConnection() {
     if (!token || !targetID) return;
     setBusy(true);
@@ -388,6 +410,15 @@ export function MCPConnectPage({ user, onLogout }: Props) {
             <span className="font-medium text-[#1a1a1a]">MCP Connect</span>
           </div>
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d3d1c7] bg-white px-3 py-1.5 text-[12px] font-medium text-[#1a1a1a] hover:bg-[#f8f8f7]"
+            >
+              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              What is this?
+              {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+            </button>
             <Link href="/docs" className="text-[11px] font-medium text-[#185fa5] hover:underline">
               API docs
             </Link>
@@ -686,6 +717,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
       {toast ? (
         <div className="fixed bottom-5 right-5 z-50 rounded-md bg-[#1a1a1a] px-4 py-2 text-[12px] text-white shadow">{toast}</div>
       ) : null}
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/mcp-connect"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

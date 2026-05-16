@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { HelpCircle } from "lucide-react";
 
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
-import { billingMeRequest, listAgents, listInstances, createApiKey, deleteApiKey, listApiKeys, meRequest, type ApiKeyDTO, type MeUser } from "@/lib/api";
+import { billingMeRequest, listAgents, listInstances, createApiKey, deleteApiKey, listApiKeys, meRequest, resolvePageHelp, type ApiKeyDTO, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 export default function ApiKeysPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const token = getToken() ?? "";
 
   const [user, setUser] = useState<MeUser | null>(null);
@@ -22,6 +25,8 @@ export default function ApiKeysPage() {
   const [nameDraft, setNameDraft] = useState("");
   const [newSecret, setNewSecret] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   const loadKeys = useCallback(async () => {
     if (!token) return;
@@ -65,6 +70,21 @@ export default function ApiKeysPage() {
       router.replace("/login");
     }
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -124,9 +144,20 @@ export default function ApiKeysPage() {
       <div className="min-h-screen">
         <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
           <span className="text-[15px] font-medium text-ink">API keys</span>
-          <Link href="/" className="text-[12px] font-medium text-accent hover:underline">
-            Overview
-          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+            >
+              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              What is this?
+              {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+            </button>
+            <Link href="/" className="text-[12px] font-medium text-accent hover:underline">
+              Overview
+            </Link>
+          </div>
         </header>
 
         <div className="max-w-3xl px-7 py-7 text-[13px]">
@@ -215,6 +246,7 @@ export default function ApiKeysPage() {
           </Link>
         </div>
       </div>
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/api-keys"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

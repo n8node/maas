@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { HelpCircle } from "lucide-react";
 
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import {
   billingMeRequest,
   createWebhookRequest,
@@ -12,6 +15,7 @@ import {
   listWebhookDeliveriesRequest,
   listWebhooksRequest,
   patchWebhookRequest,
+  resolvePageHelp,
   testWebhookRequest,
   type AgentDTO,
   type MemoryInstanceDTO,
@@ -165,6 +169,7 @@ function scopeLabel(item: WebhookDTO, instances: MemoryInstanceDTO[], agents: Ag
 
 export function WebhooksPageView() {
   const token = getToken() ?? "";
+  const pathname = usePathname();
   const [webhooks, setWebhooks] = useState<WebhookDTO[]>([]);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [agents, setAgents] = useState<AgentDTO[]>([]);
@@ -184,6 +189,8 @@ export function WebhooksPageView() {
   const [editing, setEditing] = useState<WebhookDTO | null>(null);
   const [editDraft, setEditDraft] = useState<{ url: string; events: string[] } | null>(null);
   const [testBusyId, setTestBusyId] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   const loadAll = useCallback(async () => {
     if (!token) return;
@@ -210,6 +217,21 @@ export function WebhooksPageView() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   const stats = useMemo(() => {
     const active = webhooks.filter((x) => x.enabled).length;
@@ -421,7 +443,17 @@ export function WebhooksPageView() {
             <span className="text-border2">›</span>
             <span className="font-medium text-ink">Webhooks</span>
           </div>
-          <div className="flex items-center gap-2">{/* reserved for actions */}</div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+            >
+              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              What is this?
+              {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+            </button>
+          </div>
         </header>
 
         {/* Page head */}
@@ -889,6 +921,7 @@ export function WebhooksPageView() {
           )}
         </div>
       </div>
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/webhooks"} onClose={() => setHelpOpen(false)} />
 
       {/* Payload panel */}
       <div

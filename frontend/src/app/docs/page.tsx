@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { HelpCircle } from "lucide-react";
 
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
-import { billingMeRequest, listAgents, listInstances, meRequest, type MeUser } from "@/lib/api";
+import { billingMeRequest, listAgents, listInstances, meRequest, resolvePageHelp, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 export default function DocsPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const token = getToken() ?? "";
 
   const [user, setUser] = useState<MeUser | null>(null);
@@ -17,6 +20,8 @@ export default function DocsPage() {
   const [planLabel, setPlanLabel] = useState("Free plan");
   const [instanceCount, setInstanceCount] = useState(0);
   const [agentCount, setAgentCount] = useState(0);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   useEffect(() => {
     if (!token) {
@@ -52,6 +57,21 @@ export default function DocsPage() {
     }
   }, [loading, user, router]);
 
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
+
   function logout() {
     clearToken();
     setUser(null);
@@ -80,14 +100,25 @@ export default function DocsPage() {
       <div className="min-h-screen">
         <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
           <span className="text-[15px] font-medium text-ink">API documentation</span>
-          <a
-            href="/api/docs/index.html"
-            target="_blank"
-            rel="noreferrer"
-            className="text-[12px] font-medium text-accent hover:underline"
-          >
-            Open Swagger UI
-          </a>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+            >
+              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              What is this?
+              {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+            </button>
+            <a
+              href="/api/docs/index.html"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[12px] font-medium text-accent hover:underline"
+            >
+              Open Swagger UI
+            </a>
+          </div>
         </header>
 
         <div className="max-w-5xl space-y-5 px-7 py-7">
@@ -145,6 +176,7 @@ export default function DocsPage() {
           </div>
         </div>
       </div>
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/docs"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

@@ -2,8 +2,11 @@
 
 import clsx from "clsx";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { HelpCircle } from "lucide-react";
 
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import {
   billingMeRequest,
@@ -11,6 +14,7 @@ import {
   listAgents,
   listInstances,
   listPlans,
+  resolvePageHelp,
   listTokenPackages,
   purchaseTokenPackage,
   subscribePlan,
@@ -83,6 +87,7 @@ function planBarClass(pct: number): string {
 
 export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: () => void }) {
   const token = getToken() ?? "";
+  const pathname = usePathname();
 
   const [tab, setTab] = useState<TabId>("overview");
   const [billing, setBilling] = useState<BillingMeData | null>(null);
@@ -101,6 +106,8 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
   const [buyBusy, setBuyBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelAtEnd, setCancelAtEnd] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -135,6 +142,21 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   const plan = billing?.plan;
   const sub = billing?.subscription;
@@ -304,6 +326,15 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
               ))}
             </nav>
           </div>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+          >
+            <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            What is this?
+            {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+          </button>
         </header>
 
         <div className="max-w-[900px] p-7 text-[13px]">
@@ -920,6 +951,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
           </div>
         </div>
       ) : null}
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/billing"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

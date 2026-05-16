@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
+import { HelpCircle } from "lucide-react";
 
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import {
   billingMeRequest,
@@ -13,6 +15,7 @@ import {
   listInstances,
   listUserLLMModels,
   meRequest,
+  resolvePageHelp,
   patchUserLLMSettings,
   storedFilesOverviewRequest,
   testUserLLMSettingsConnection,
@@ -104,6 +107,7 @@ function n(nr: number): string {
 
 export default function LLMSettingsPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const token = getToken() ?? "";
 
   const [user, setUser] = useState<MeUser | null>(null);
@@ -123,6 +127,8 @@ export default function LLMSettingsPage() {
   const [testResult, setTestResult] = useState<{ ok: boolean; latency_ms: number; message: string } | null>(null);
   const [providerModels, setProviderModels] = useState<string[]>([]);
   const [patchHint, setPatchHint] = useState<string | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   const load = useCallback(async (opts?: { trustServer?: boolean }) => {
     if (!token) return;
@@ -189,6 +195,21 @@ export default function LLMSettingsPage() {
       router.replace("/login");
     }
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   async function onSave(e: React.FormEvent) {
     e.preventDefault();
@@ -374,10 +395,17 @@ export default function LLMSettingsPage() {
           <div className="breadcrumb">
             <span>Dashboard</span><span className="sep">›</span><span>Settings</span><span className="sep">›</span><span className="cur">LLM Access</span>
           </div>
-          <div className="token-pill">
-            <span>Tokens</span>
-            <div className="token-bar"><div className="token-fill" style={{ width: `${progressPct}%` }} /></div>
-            <span>{progressPct}%</span>
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn-xs inline-flex items-center gap-1.5" onClick={() => setHelpOpen(true)}>
+              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              <span>What is this?</span>
+              {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+            </button>
+            <div className="token-pill">
+              <span>Tokens</span>
+              <div className="token-bar"><div className="token-fill" style={{ width: `${progressPct}%` }} /></div>
+              <span>{progressPct}%</span>
+            </div>
           </div>
         </div>
         <form className="page-layout" onSubmit={onSave}>
@@ -656,6 +684,7 @@ export default function LLMSettingsPage() {
         .status-row{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:8px;font-size:12px;margin-bottom:10px}
         .sr-err{background:#fef2f2;border:1px solid #fecaca;color:#a32d2d}
       `}</style>
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/settings/llm"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }
