@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -80,6 +81,37 @@ func (s *Service) billPlatformTokens(ctx context.Context, userID uuid.UUID, amou
 		return s.bill.ConsumeTokensWithUsage(ctx, userID, 0, ledger)
 	}
 	return s.bill.ConsumeTokensWithUsage(ctx, userID, amount, ledger)
+}
+
+// billPlatformTokensSplit debits sum(lines) once and records separate usage_events per line (platform mode).
+// Under BYOK, records a single zero-debit usage row (first line only) for compatibility.
+func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType string, lines []billing.UsageSplitLine) error {
+	var filtered []billing.UsageSplitLine
+	for _, l := range lines {
+		op := strings.TrimSpace(l.Operation)
+		if op == "" || l.Tokens <= 0 {
+			continue
+		}
+		filtered = append(filtered, billing.UsageSplitLine{Operation: op, Tokens: l.Tokens})
+	}
+	if len(filtered) == 0 {
+		return fmt.Errorf("billPlatformTokensSplit: no lines")
+	}
+	if s.userUsesBYOK(ctx, userID) {
+		return s.bill.ConsumeTokensWithUsage(ctx, userID, 0, &billing.UsageLedger{
+			Operation:  filtered[0].Operation,
+			InstanceID: instanceID,
+			MemoryType: memoryType,
+		})
+	}
+	if len(filtered) == 1 {
+		return s.billPlatformTokens(ctx, userID, filtered[0].Tokens, &billing.UsageLedger{
+			Operation:  filtered[0].Operation,
+			InstanceID: instanceID,
+			MemoryType: memoryType,
+		})
+	}
+	return s.bill.ConsumeTokensWithSplitUsage(ctx, userID, instanceID, memoryType, filtered)
 }
 
 // chatOverrideForLLMRole returns an explicit model id for CompleteWithModel when configured (BYOK or platform DB).

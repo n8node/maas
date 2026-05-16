@@ -167,6 +167,13 @@ type UsageLedger struct {
 	MemoryType string     // rag, wiki, episodic, ...
 }
 
+// UsageSplitLine attributes part of a single debit to an operation (for dashboards / breakdown).
+// Sum of Tokens across lines must equal the total amount debited in ConsumeTokensWithSplitUsage.
+type UsageSplitLine struct {
+	Operation string
+	Tokens    int64
+}
+
 func (s *Service) ConsumeTokens(ctx context.Context, userID uuid.UUID, amount int64) error {
 	return s.consumeTokens(ctx, userID, amount, nil)
 }
@@ -174,6 +181,155 @@ func (s *Service) ConsumeTokens(ctx context.Context, userID uuid.UUID, amount in
 // ConsumeTokensWithUsage records a usage_events row after a successful debit when ledger.Operation is non-empty.
 func (s *Service) ConsumeTokensWithUsage(ctx context.Context, userID uuid.UUID, amount int64, ledger *UsageLedger) error {
 	return s.consumeTokens(ctx, userID, amount, ledger)
+}
+
+// ConsumeTokensWithSplitUsage debits sum(lines.Tokens) once and inserts one usage_events row per line with that line's token attribution.
+func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType string, lines []UsageSplitLine) error {
+	mt := strings.TrimSpace(memoryType)
+	var amount int64
+	for _, l := range lines {
+		op := strings.TrimSpace(l.Operation)
+		if op == "" {
+			return fmt.Errorf("usage split line missing operation")
+		}
+		if l.Tokens < 0 {
+			return fmt.Errorf("usage split line negative tokens")
+		}
+		amount += l.Tokens
+	}
+	if amount <= 0 {
+		return fmt.Errorf("usage split total must be positive")
+	}
+	beforeRemaining, beforeTotal, _ := s.spendableTotals(ctx, userID)
+
+	// Demo instances: log zero-token usage rows, do not debit.
+	if instanceID != nil {
+		var demo bool
+		err := s.pool.QueryRow(ctx, `
+			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
+			*instanceID, userID).Scan(&demo)
+		if err == nil && demo {
+			for _, l := range lines {
+				if l.Tokens <= 0 {
+					continue
+				}
+				op := strings.TrimSpace(l.Operation)
+				_, err := s.pool.Exec(ctx, `
+					INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
+					VALUES ($1, $2, 0, $3, $4)`,
+					userID, op, instanceID, mt)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+
+	if err := s.reconcileActivePlanBucket(ctx, userID); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	remaining := amount
+	for remaining > 0 {
+		var id uuid.UUID
+		var total, used int64
+		err = tx.QueryRow(ctx, `
+			SELECT tb.id, tb.tokens_total, tb.tokens_used
+			FROM token_balances tb
+			LEFT JOIN subscriptions s ON s.id = tb.subscription_id
+			WHERE tb.user_id = $1
+			  AND tb.tokens_used < tb.tokens_total
+			  AND (tb.expires_at IS NULL OR tb.expires_at > now())
+			  AND (
+			    tb.bucket_type = 'purchase'
+			    OR (tb.bucket_type = 'plan' AND s.status = 'active')
+			  )
+			ORDER BY CASE tb.bucket_type WHEN 'plan' THEN 0 ELSE 1 END, tb.created_at ASC
+			LIMIT 1
+			FOR UPDATE OF tb
+		`, userID).Scan(&id, &total, &used)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				s.publishEvent(ctx, EventPublishInput{
+					UserID: userID,
+					Event:  "tokens.exhausted",
+					Payload: map[string]any{
+						"amount": amount,
+					},
+				})
+				return ErrTokensExhausted
+			}
+			return err
+		}
+		avail := total - used
+		take := remaining
+		if take > avail {
+			take = avail
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE token_balances SET tokens_used = tokens_used + $2 WHERE id = $1`,
+			id, take)
+		if err != nil {
+			return err
+		}
+		remaining -= take
+	}
+
+	for _, l := range lines {
+		if l.Tokens <= 0 {
+			continue
+		}
+		op := strings.TrimSpace(l.Operation)
+		_, err := tx.Exec(ctx, `
+			INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
+			VALUES ($1, $2, $3, $4, $5)`,
+			userID, op, l.Tokens, instanceID, mt)
+		if err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+
+	afterRemaining, afterTotal, _ := s.spendableTotals(ctx, userID)
+	if beforeRemaining > 0 && afterRemaining <= 0 {
+		s.publishEvent(ctx, EventPublishInput{
+			UserID: userID,
+			Event:  "tokens.exhausted",
+			Payload: map[string]any{
+				"amount": amount,
+			},
+		})
+		return nil
+	}
+	total := beforeTotal
+	if afterTotal > total {
+		total = afterTotal
+	}
+	if total > 0 {
+		beforeRatio := float64(beforeRemaining) / float64(total)
+		afterRatio := float64(afterRemaining) / float64(total)
+		if beforeRatio > 0.2 && afterRatio <= 0.2 {
+			s.publishEvent(ctx, EventPublishInput{
+				UserID: userID,
+				Event:  "tokens.threshold_reached",
+				Payload: map[string]any{
+					"threshold": 0.8,
+					"used":      total - afterRemaining,
+					"total":     total,
+				},
+			})
+		}
+	}
+	return nil
 }
 
 func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *UsageLedger) error {

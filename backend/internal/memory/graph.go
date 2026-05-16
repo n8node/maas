@@ -369,12 +369,16 @@ func (s *Service) ingestGraph(ctx context.Context, userID, instanceID uuid.UUID,
 		return nil, err
 	}
 
+	baseTok := estimateTokens(text)
 	instPtr := instanceID
-	if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
-		Operation:  "ingest",
-		InstanceID: &instPtr,
-		MemoryType: "graph",
-	}); err != nil {
+	var graphBillLines []billing.UsageSplitLine
+	if llmTok > 0 {
+		graphBillLines = append(graphBillLines, billing.UsageSplitLine{Operation: "sgr_extraction", Tokens: llmTok})
+	}
+	if baseTok > 0 {
+		graphBillLines = append(graphBillLines, billing.UsageSplitLine{Operation: "graph_index", Tokens: baseTok})
+	}
+	if err := s.billPlatformTokensSplit(ctx, userID, &instPtr, "graph", graphBillLines); err != nil {
 		return nil, err
 	}
 
@@ -414,7 +418,7 @@ func (s *Service) queryGraph(ctx context.Context, userID, instanceID uuid.UUID, 
 	}
 	qInstPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "query",
+		Operation:  "memory_query",
 		InstanceID: &qInstPtr,
 		MemoryType: "graph",
 	}); err != nil {
@@ -816,7 +820,7 @@ func (s *Service) GraphTraverse(ctx context.Context, userID, instanceID uuid.UUI
 	tok := int64(25 + depth*15)
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
-		Operation:  "query",
+		Operation:  "memory_query",
 		InstanceID: &instPtr,
 		MemoryType: "graph",
 	}); err != nil {

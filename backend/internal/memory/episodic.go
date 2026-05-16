@@ -87,7 +87,7 @@ func (s *Service) ingestEpisodic(
 	tokCost := estimateTokens(text)
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "ingest",
+		Operation:  "episodic_ingest",
 		InstanceID: &instPtr,
 		MemoryType: "episodic",
 	}); err != nil {
@@ -138,7 +138,7 @@ func (s *Service) queryEpisodic(
 	}
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "query",
+		Operation:  "memory_query",
 		InstanceID: &instPtr,
 		MemoryType: "episodic",
 	}); err != nil {

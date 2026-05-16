@@ -426,16 +426,16 @@ func (s *Service) ingestReflective(
 	}
 	preview := reflectivePreview(text, 400)
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
-	tokCost := estimateTokens(text)
-	if summaryTok > 0 {
-		tokCost += summaryTok
-	}
+	baseTok := estimateTokens(text)
 	instPtr := instanceID
-	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "ingest",
-		InstanceID: &instPtr,
-		MemoryType: "reflective",
-	}); err != nil {
+	var refBillLines []billing.UsageSplitLine
+	if summaryTok > 0 {
+		refBillLines = append(refBillLines, billing.UsageSplitLine{Operation: "reflective_synthesis", Tokens: summaryTok})
+	}
+	if baseTok > 0 {
+		refBillLines = append(refBillLines, billing.UsageSplitLine{Operation: "reflective_ingest", Tokens: baseTok})
+	}
+	if err := s.billPlatformTokensSplit(ctx, userID, &instPtr, "reflective", refBillLines); err != nil {
 		return nil, err
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -490,7 +490,7 @@ func (s *Service) ingestReflective(
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &IngestResult{ChunksAdded: 1, TokensConsumed: tokCost}, nil
+	return &IngestResult{ChunksAdded: 1, TokensConsumed: baseTok + summaryTok}, nil
 }
 
 func ptrStr(p *string) string {
@@ -977,7 +977,7 @@ func (s *Service) queryReflective(
 	}
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "query",
+		Operation:  "memory_query",
 		InstanceID: &instPtr,
 		MemoryType: "reflective",
 	}); err != nil {

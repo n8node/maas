@@ -439,7 +439,7 @@ func (s *Service) ingestRAG(ctx context.Context, userID uuid.UUID, inst *models.
 
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
-		Operation:  "ingest",
+		Operation:  "rag_text_index",
 		InstanceID: &instPtr,
 		MemoryType: "rag",
 	}); err != nil {
@@ -523,14 +523,6 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 		tokCost = 50
 	}
 	qInstPtr := instanceID
-	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "query",
-		InstanceID: &qInstPtr,
-		MemoryType: "rag",
-	}); err != nil {
-		return nil, err
-	}
-
 	embedder := s.embedForUser(ctx, userID)
 	useVec := embedder != nil
 	if useVec {
@@ -539,6 +531,26 @@ func (s *Service) queryRAG(ctx context.Context, userID, instanceID uuid.UUID, in
 			return nil, err
 		}
 		useVec = has
+	}
+	var ragBillLines []billing.UsageSplitLine
+	if useVec {
+		em := estimateTokens(q)
+		if em < 1 {
+			em = 1
+		}
+		if em > tokCost {
+			em = tokCost
+		}
+		rest := tokCost - em
+		ragBillLines = append(ragBillLines, billing.UsageSplitLine{Operation: "embedding", Tokens: em})
+		if rest > 0 {
+			ragBillLines = append(ragBillLines, billing.UsageSplitLine{Operation: "memory_query", Tokens: rest})
+		}
+	} else {
+		ragBillLines = append(ragBillLines, billing.UsageSplitLine{Operation: "memory_query", Tokens: tokCost})
+	}
+	if err := s.billPlatformTokensSplit(ctx, userID, &qInstPtr, "rag", ragBillLines); err != nil {
+		return nil, err
 	}
 
 	var rows pgx.Rows

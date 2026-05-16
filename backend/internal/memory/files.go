@@ -241,7 +241,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 
 		instPtr := instanceID
 		if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
-			Operation:  "ingest",
+			Operation:  "embedding",
 			InstanceID: &instPtr,
 			MemoryType: "rag",
 		}); err != nil {

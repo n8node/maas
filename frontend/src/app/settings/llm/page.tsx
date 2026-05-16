@@ -318,6 +318,7 @@ export default function LLMSettingsPage() {
       audio: 0,
       vision: 0,
       embeddings: 0,
+      other: 0,
     };
     for (const row of llmRows) {
       const op = `${row.operation || ""}`.toLowerCase();
@@ -334,11 +335,19 @@ export default function LLMSettingsPage() {
         out.vision += t;
       } else if (op.includes("synth")) {
         out.synthesis += t;
+      } else {
+        out.other += t;
       }
     }
     return out;
   })();
-  const llmTotal = roleTokens.extraction + roleTokens.gardener + roleTokens.synthesis + roleTokens.audio + roleTokens.vision;
+  const llmTotal =
+    roleTokens.extraction +
+    roleTokens.gardener +
+    roleTokens.synthesis +
+    roleTokens.audio +
+    roleTokens.vision +
+    roleTokens.other;
   const embTotal = roleTokens.embeddings;
   const totalUsed = llmTotal + embTotal;
   const planMonthly = billing?.plan?.monthly_tokens ?? 0;
@@ -438,6 +447,7 @@ export default function LLMSettingsPage() {
                       <div className="u-row"><span>Synthesis (Agent)</span><span>{n(roleTokens.synthesis)}</span></div>
                       <div className="u-row"><span>Audio transcription</span><span>{n(roleTokens.audio)}</span></div>
                       <div className="u-row"><span>Vision OCR</span><span>{n(roleTokens.vision)}</span></div>
+                      <div className="u-row"><span>Search, indexing &amp; storage (estimated)</span><span>{n(roleTokens.other)}</span></div>
                       <div className="u-row total"><span>Total</span><span>{n(llmTotal)}</span></div>
                     </div>
                     <div className="usage-card">

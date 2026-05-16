@@ -186,11 +186,14 @@ func (s *Service) ingestWiki(ctx context.Context, userID uuid.UUID, inst *models
 	}
 
 	instPtr := instanceID
-	if err := s.billPlatformTokens(ctx, userID, totalTok+llmTok, &billing.UsageLedger{
-		Operation:  "ingest",
-		InstanceID: &instPtr,
-		MemoryType: "wiki",
-	}); err != nil {
+	var billLines []billing.UsageSplitLine
+	if totalTok > 0 {
+		billLines = append(billLines, billing.UsageSplitLine{Operation: "wiki_index", Tokens: totalTok})
+	}
+	if llmTok > 0 {
+		billLines = append(billLines, billing.UsageSplitLine{Operation: "sgr_extraction", Tokens: llmTok})
+	}
+	if err := s.billPlatformTokensSplit(ctx, userID, &instPtr, "wiki", billLines); err != nil {
 		_, _ = s.pool.Exec(ctx, `DELETE FROM wiki_concepts WHERE source_id = $1`, srcID)
 		_, _ = s.pool.Exec(ctx, `DELETE FROM wiki_sources WHERE id = $1`, srcID)
 		return nil, err
@@ -231,7 +234,7 @@ func (s *Service) queryWiki(ctx context.Context, userID, instanceID uuid.UUID, i
 	}
 	instPtr := instanceID
 	if err := s.billPlatformTokens(ctx, userID, tokCost, &billing.UsageLedger{
-		Operation:  "query",
+		Operation:  "memory_query",
 		InstanceID: &instPtr,
 		MemoryType: "wiki",
 	}); err != nil {

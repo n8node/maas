@@ -31,7 +31,7 @@ func (s *Service) CompleteMultiTurn(ctx context.Context, userID uuid.UUID, model
 	}
 	op := strings.TrimSpace(operation)
 	if op == "" {
-		op = "agent_chat"
+		op = "agent_synthesis"
 	}
 	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
 		Operation:  op,
