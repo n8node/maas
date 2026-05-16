@@ -310,7 +310,11 @@ func (h *HelpContent) resolve(ctx context.Context, pathname, audience, locale st
 		FROM help_article_assignments asn
 		JOIN help_articles a ON a.id = asn.article_id
 		WHERE asn.enabled = true
-		  AND (asn.audience = 'both' OR asn.audience = $1)
+		  AND (
+		    asn.audience = 'both'
+		    OR asn.audience = $1
+		    OR ($1 = 'superadmin' AND asn.audience = 'user')
+		  )
 		  AND (`+statusFilter+`)
 	`, audience)
 	if err != nil {
