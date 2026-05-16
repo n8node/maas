@@ -48,7 +48,7 @@ func NewAdmin(cfg *config.Config, pool *pgxpool.Pool, users *repository.UserRepo
 func (a *Admin) Overview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	totalUsers, _ := a.users.AdminCountUsers(ctx)
-	mrr, _ := a.bill.AdminMRRRub(ctx)
+	mrr, _ := a.bill.AdminMRRUSD(ctx)
 	paying, _ := a.bill.AdminCountPayingSubs(ctx)
 	since30 := time.Now().UTC().AddDate(0, 0, -30)
 	tokSum, evtCnt, _ := a.bill.UsageTotalsSince(ctx, since30)
@@ -62,7 +62,7 @@ func (a *Admin) Overview(w http.ResponseWriter, r *http.Request) {
 		"data": map[string]any{
 			"users_total":          totalUsers,
 			"paying_subscribers":   paying,
-			"mrr_rub":              mrr,
+			"mrr_usd":              mrr,
 			"instances_total":      instCnt,
 			"agents_total":         agentCnt,
 			"usage_tokens_30d":     tokSum,

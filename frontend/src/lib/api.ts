@@ -71,10 +71,11 @@ export type PlanDTO = {
   id: string;
   name: string;
   slug: string;
-  price_monthly_rub: number;
-  price_yearly_rub: number;
+  price_monthly_usd: number;
+  price_yearly_usd: number;
   max_instances: number;
   max_agents: number;
+  api_requests_per_day: number;
   monthly_tokens: number;
   max_storage_mb: number;
   allowed_memory_types: string[];
@@ -258,7 +259,7 @@ export type TokenPackageDTO = {
   id: string;
   name: string;
   tokens: number;
-  price_rub: number;
+  price_usd: number;
   sort_order: number;
 };
 
@@ -304,10 +305,11 @@ export async function cancelSubscription(token: string, cancelAtPeriodEnd: boole
 export type PlanUpsertPayload = {
   name: string;
   slug: string;
-  price_monthly_rub: number;
-  price_yearly_rub: number;
+  price_monthly_usd: number;
+  price_yearly_usd: number;
   max_instances: number;
   max_agents: number;
+  api_requests_per_day: number;
   monthly_tokens: number;
   max_storage_mb: number;
   allowed_memory_types: string[];
@@ -367,6 +369,66 @@ export async function adminDeletePlan(token: string, id: string): Promise<void> 
   if (!res.ok) {
     const data = (await parseJson(res)) as Partial<ApiErrBody>;
     throw new Error(data.error?.message ?? "Could not delete plan");
+  }
+}
+
+export type AdminPackageDTO = {
+  id: string;
+  name: string;
+  tokens: number;
+  price_usd: number;
+  is_active: boolean;
+  sort_order: number;
+  created_at: string;
+};
+
+export type PackageUpsertPayload = {
+  name: string;
+  tokens: number;
+  price_usd: number;
+  sort_order: number;
+  is_active: boolean;
+};
+
+export async function adminListPackages(token: string): Promise<AdminPackageDTO[]> {
+  const res = await fetch(`${API_BASE}/admin/packages`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { packages?: AdminPackageDTO[] } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load packages");
+  }
+  return data.data?.packages ?? [];
+}
+
+export async function adminCreatePackage(token: string, body: PackageUpsertPayload): Promise<string> {
+  const res = await fetch(`${API_BASE}/admin/packages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { id?: string } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not create package");
+  }
+  return String(data.data?.id ?? "");
+}
+
+export async function adminUpdatePackage(token: string, id: string, body: PackageUpsertPayload): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/packages/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not update package");
   }
 }
 

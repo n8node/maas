@@ -10,10 +10,11 @@ type Plan struct {
 	ID                 uuid.UUID
 	Name               string
 	Slug               string
-	PriceMonthlyRUB    int
-	PriceYearlyRUB     int
+	PriceMonthlyUSD    int
+	PriceYearlyUSD     int
 	MaxInstances       int
 	MaxAgents          int
+	APIRequestsPerDay  int
 	MonthlyTokens      int64
 	MaxStorageMB       int64
 	AllowedMemoryTypes []string
@@ -58,7 +59,7 @@ type TokenPackage struct {
 	ID        uuid.UUID
 	Name      string
 	Tokens    int64
-	PriceRUB  int
+	PriceUSD  int
 	IsActive  bool
 	SortOrder int
 	CreatedAt time.Time

@@ -17,10 +17,11 @@ function emptyPayload(): PlanUpsertPayload {
   return {
     name: "",
     slug: "",
-    price_monthly_rub: 0,
-    price_yearly_rub: 0,
+    price_monthly_usd: 0,
+    price_yearly_usd: 0,
     max_instances: 2,
     max_agents: 1,
+    api_requests_per_day: 1000,
     monthly_tokens: 100_000,
     max_storage_mb: 1024,
     allowed_memory_types: ["rag"],
@@ -35,10 +36,11 @@ function dtoToPayload(p: PlanDTO): PlanUpsertPayload {
   return {
     name: p.name,
     slug: p.slug,
-    price_monthly_rub: p.price_monthly_rub,
-    price_yearly_rub: p.price_yearly_rub,
+    price_monthly_usd: p.price_monthly_usd,
+    price_yearly_usd: p.price_yearly_usd,
     max_instances: p.max_instances,
     max_agents: p.max_agents,
+    api_requests_per_day: p.api_requests_per_day,
     monthly_tokens: Number(p.monthly_tokens),
     max_storage_mb: Number(p.max_storage_mb),
     allowed_memory_types: p.allowed_memory_types?.length ? [...p.allowed_memory_types] : ["rag"],
@@ -171,8 +173,9 @@ export default function SuperadminPlansPage() {
             <tr className="border-b border-border bg-bg2">
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Name</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Slug</th>
-              <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">₽ / mo</th>
+              <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">$ / mo</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Limits</th>
+              <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">API req / day</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Tokens / mo</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Sort</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Flags</th>
@@ -186,10 +189,11 @@ export default function SuperadminPlansPage() {
                 <td className="px-4 py-3 text-muted">
                   <code className="rounded bg-bg2 px-1 text-xs">{p.slug}</code>
                 </td>
-                <td className="px-4 py-3 text-ink">{formatRub(p.price_monthly_rub)}</td>
+                <td className="px-4 py-3 text-ink">{formatRub(p.price_monthly_usd)}</td>
                 <td className="px-4 py-3 text-muted">
                   {p.max_instances} inst / {p.max_agents} agents
                 </td>
+                <td className="px-4 py-3 text-muted">{p.api_requests_per_day.toLocaleString("en-US")}</td>
                 <td className="px-4 py-3 text-muted">{Number(p.monthly_tokens).toLocaleString("en-US")}</td>
                 <td className="px-4 py-3 text-muted">{p.sort_order}</td>
                 <td className="px-4 py-3 text-xs text-muted">
@@ -250,23 +254,23 @@ export default function SuperadminPlansPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs text-muted">Price monthly (₽)</label>
+                  <label className="mb-1 block text-xs text-muted">Price monthly ($)</label>
                   <input
                     type="number"
                     min={0}
                     className="h-[34px] w-full rounded-lg border border-border2 px-3 text-[13px] text-ink focus:border-muted focus:outline-none"
-                    value={draft.price_monthly_rub}
-                    onChange={(e) => setDraft((d) => ({ ...d, price_monthly_rub: Number(e.target.value) || 0 }))}
+                    value={draft.price_monthly_usd}
+                    onChange={(e) => setDraft((d) => ({ ...d, price_monthly_usd: Number(e.target.value) || 0 }))}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs text-muted">Price yearly (₽)</label>
+                  <label className="mb-1 block text-xs text-muted">Price yearly ($)</label>
                   <input
                     type="number"
                     min={0}
                     className="h-[34px] w-full rounded-lg border border-border2 px-3 text-[13px] text-ink focus:border-muted focus:outline-none"
-                    value={draft.price_yearly_rub}
-                    onChange={(e) => setDraft((d) => ({ ...d, price_yearly_rub: Number(e.target.value) || 0 }))}
+                    value={draft.price_yearly_usd}
+                    onChange={(e) => setDraft((d) => ({ ...d, price_yearly_usd: Number(e.target.value) || 0 }))}
                   />
                 </div>
               </div>
@@ -300,6 +304,16 @@ export default function SuperadminPlansPage() {
                   className="h-[34px] w-full rounded-lg border border-border2 px-3 text-[13px] text-ink focus:border-muted focus:outline-none"
                   value={draft.max_agents}
                   onChange={(e) => setDraft((d) => ({ ...d, max_agents: Number(e.target.value) || 0 }))}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-muted">API requests / day</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="h-[34px] w-full rounded-lg border border-border2 px-3 text-[13px] text-ink focus:border-muted focus:outline-none"
+                  value={draft.api_requests_per_day}
+                  onChange={(e) => setDraft((d) => ({ ...d, api_requests_per_day: Number(e.target.value) || 0 }))}
                 />
               </div>
               <div>

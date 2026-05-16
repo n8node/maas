@@ -24,7 +24,7 @@ export default function SuperadminRevenuePage() {
     if (!token) return;
     try {
       const [o, pays] = await Promise.all([adminOverview(token), adminListPayments(token, 100)]);
-      setMrr(o.mrr_rub);
+      setMrr(o.mrr_usd);
       setPaying(o.paying_subscribers);
       setPayments(pays as PayRow[]);
       setErr(null);
@@ -43,7 +43,7 @@ export default function SuperadminRevenuePage() {
 
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <div className="rounded-[12px] border border-border bg-bg p-4">
-          <div className="text-[10px] font-medium uppercase tracking-wider text-subtle">MRR (RUB)</div>
+          <div className="text-[10px] font-medium uppercase tracking-wider text-subtle">MRR (USD)</div>
           <div className="mt-1 text-2xl font-medium">{mrr != null ? formatRub(mrr) : "—"}</div>
         </div>
         <div className="rounded-[12px] border border-border bg-bg p-4">
@@ -54,7 +54,7 @@ export default function SuperadminRevenuePage() {
 
       <div className="mb-6 rounded-[12px] border border-border bg-bg p-5">
         <h2 className="text-[11px] font-medium uppercase tracking-wider text-subtle">Record manual payment</h2>
-        <p className="mt-1 text-[12px] text-muted">Creates a payment row (kopecks). Useful for offline invoicing.</p>
+        <p className="mt-1 text-[12px] text-muted">Creates a payment row (USD cents). Useful for offline invoicing.</p>
         <div className="mt-3 flex flex-wrap gap-3">
           <input
             value={uid}
@@ -65,7 +65,7 @@ export default function SuperadminRevenuePage() {
           <input
             value={amountRub}
             onChange={(e) => setAmountRub(e.target.value)}
-            placeholder="Amount RUB"
+            placeholder="Amount USD"
             className="w-[120px] rounded-lg border border-border2 px-3 py-2"
           />
           <input
@@ -78,9 +78,9 @@ export default function SuperadminRevenuePage() {
             type="button"
             className="rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-bg"
             onClick={() => {
-              const rub = Number(amountRub.replace(",", "."));
-              if (!uid.trim() || !Number.isFinite(rub)) return;
-              const kopecks = Math.round(rub * 100);
+              const usd = Number(amountRub.replace(",", "."));
+              if (!uid.trim() || !Number.isFinite(usd)) return;
+              const kopecks = Math.round(usd * 100);
               adminRecordManualPayment(token, { user_id: uid.trim(), amount_kopecks: kopecks, notes: notes.trim() || "manual" })
                 .then(() => {
                   setUid("");

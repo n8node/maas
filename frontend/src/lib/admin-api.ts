@@ -19,7 +19,7 @@ function authHdr(token: string) {
 export type AdminOverviewDTO = {
   users_total: number;
   paying_subscribers: number;
-  mrr_rub: number;
+  mrr_usd: number;
   instances_total: number;
   agents_total: number;
   usage_tokens_30d: number;

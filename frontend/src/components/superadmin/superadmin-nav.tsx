@@ -71,6 +71,7 @@ export function getSuperadminNav(): SuperadminNavSection[] {
         { href: "/superadmin/revenue", label: "Revenue & MRR", icon: ico(LineChart) },
         { href: "/superadmin/tokens", label: "Tokens & usage", icon: ico(Coins) },
         { href: "/superadmin/plans", label: "Plans & pricing", icon: ico(CreditCard) },
+        { href: "/superadmin/packages", label: "Token packages", icon: ico(Coins) },
         { href: "/superadmin/promos", label: "Promo codes", icon: ico(TicketPercent) },
       ],
     },

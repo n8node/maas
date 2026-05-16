@@ -55,7 +55,7 @@ export default function SuperadminDashboardPage() {
     void load();
   }, [load]);
 
-  const mrrVal = ov ? formatRub(ov.mrr_rub) : "—";
+  const mrrVal = ov ? formatRub(ov.mrr_usd) : "—";
   const payers = ov ? String(ov.paying_subscribers) : "—";
   const users = ov ? String(ov.users_total) : "—";
   const tok30 = ov ? formatTokens(Number(ov.usage_tokens_30d)) : "—";
@@ -69,10 +69,10 @@ export default function SuperadminDashboardPage() {
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           accentClass="before:bg-[#185fa5]"
-          label="MRR (RUB)"
+          label="MRR (USD)"
           value={mrrVal}
           delta={<span>Paying subscriptions (monthly price sum)</span>}
-          barWidth={ov && ov.mrr_rub > 0 ? Math.min(100, 20 + (ov.mrr_rub % 60)) : 8}
+          barWidth={ov && ov.mrr_usd > 0 ? Math.min(100, 20 + (ov.mrr_usd % 60)) : 8}
         />
         <KpiCard
           accentClass="before:bg-[#3b6d11]"

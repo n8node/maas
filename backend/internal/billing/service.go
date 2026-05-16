@@ -420,7 +420,7 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		SELECT s.id, s.user_id, s.plan_id, s.status, s.current_period_start, s.current_period_end,
 		       s.cancel_at_period_end, s.created_at, s.updated_at,
 		       p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
-		       p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
+		       p.api_requests_per_day, p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
 		       p.gardener_enabled, p.reflective_enabled, p.bi_temporal_enabled,
 		       p.custom_models, p.priority_workers, p.support_level,
 		       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
@@ -430,8 +430,8 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		LIMIT 1`, userID).Scan(
 		&sub.ID, &sub.UserID, &sub.PlanID, &sub.Status, &sub.CurrentPeriodStart, &sub.CurrentPeriodEnd,
 		&sub.CancelAtPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
-		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyRUB, &plan.PriceYearlyRUB, &plan.MaxInstances, &plan.MaxAgents,
-		&plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
+		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
+		&plan.APIRequestsPerDay, &plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
 		&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
 		&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel,
 		&plan.IsPublic, &plan.IsArchived, &plan.SortOrder, &plan.CreatedAt, &plan.UpdatedAt,
@@ -586,7 +586,7 @@ func (s *Service) Cancel(ctx context.Context, userID uuid.UUID, in CancelInput) 
 
 func (s *Service) ListPlansPublic(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, monthly_tokens, max_storage_mb,
+		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
 		       custom_models, priority_workers, support_level, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans WHERE is_public = true AND is_archived = false ORDER BY sort_order ASC, name ASC`)
@@ -599,7 +599,7 @@ func (s *Service) ListPlansPublic(ctx context.Context) ([]models.Plan, error) {
 
 func (s *Service) ListPlansAdmin(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, monthly_tokens, max_storage_mb,
+		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
 		       custom_models, priority_workers, support_level, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans ORDER BY sort_order ASC, name ASC`)
@@ -615,8 +615,8 @@ func scanPlans(rows pgx.Rows) ([]models.Plan, error) {
 	for rows.Next() {
 		var p models.Plan
 		if err := rows.Scan(
-			&p.ID, &p.Name, &p.Slug, &p.PriceMonthlyRUB, &p.PriceYearlyRUB, &p.MaxInstances, &p.MaxAgents,
-			&p.MonthlyTokens, &p.MaxStorageMB, &p.AllowedMemoryTypes,
+			&p.ID, &p.Name, &p.Slug, &p.PriceMonthlyUSD, &p.PriceYearlyUSD, &p.MaxInstances, &p.MaxAgents,
+			&p.APIRequestsPerDay, &p.MonthlyTokens, &p.MaxStorageMB, &p.AllowedMemoryTypes,
 			&p.GardenerEnabled, &p.ReflectiveEnabled, &p.BiTemporalEnabled,
 			&p.CustomModels, &p.PriorityWorkers, &p.SupportLevel,
 			&p.IsPublic, &p.IsArchived, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
@@ -631,10 +631,11 @@ func scanPlans(rows pgx.Rows) ([]models.Plan, error) {
 type PlanUpsert struct {
 	Name               string
 	Slug               string
-	PriceMonthlyRUB    int
-	PriceYearlyRUB     int
+	PriceMonthlyUSD    int
+	PriceYearlyUSD     int
 	MaxInstances       int
 	MaxAgents          int
+	APIRequestsPerDay  int
 	MonthlyTokens      int64
 	MaxStorageMB       int64
 	AllowedMemoryTypes []string
@@ -647,10 +648,10 @@ type PlanUpsert struct {
 func (s *Service) AdminCreatePlan(ctx context.Context, in PlanUpsert) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, monthly_tokens, max_storage_mb,
+		INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 			allowed_memory_types, gardener_enabled, sort_order, is_public, is_archived)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-		in.Name, in.Slug, in.PriceMonthlyRUB, in.PriceYearlyRUB, in.MaxInstances, in.MaxAgents, in.MonthlyTokens, in.MaxStorageMB,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+		in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,
 		in.AllowedMemoryTypes, in.GardenerEnabled, in.SortOrder, in.IsPublic, in.IsArchived,
 	).Scan(&id)
 	return id, err
@@ -660,11 +661,11 @@ func (s *Service) AdminUpdatePlan(ctx context.Context, id uuid.UUID, in PlanUpse
 	_, err := s.pool.Exec(ctx, `
 		UPDATE plans SET
 			name = $2, slug = $3, price_monthly_rub = $4, price_yearly_rub = $5,
-			max_instances = $6, max_agents = $7, monthly_tokens = $8, max_storage_mb = $9,
-			allowed_memory_types = $10, gardener_enabled = $11, sort_order = $12, is_public = $13, is_archived = $14,
+			max_instances = $6, max_agents = $7, api_requests_per_day = $8, monthly_tokens = $9, max_storage_mb = $10,
+			allowed_memory_types = $11, gardener_enabled = $12, sort_order = $13, is_public = $14, is_archived = $15,
 			updated_at = now()
 		WHERE id = $1`,
-		id, in.Name, in.Slug, in.PriceMonthlyRUB, in.PriceYearlyRUB, in.MaxInstances, in.MaxAgents, in.MonthlyTokens, in.MaxStorageMB,
+		id, in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,
 		in.AllowedMemoryTypes, in.GardenerEnabled, in.SortOrder, in.IsPublic, in.IsArchived,
 	)
 	return err
@@ -711,7 +712,7 @@ func (s *Service) ListTokenPackages(ctx context.Context, activeOnly bool) ([]mod
 	var out []models.TokenPackage
 	for rows.Next() {
 		var p models.TokenPackage
-		if err := rows.Scan(&p.ID, &p.Name, &p.Tokens, &p.PriceRUB, &p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Tokens, &p.PriceUSD, &p.IsActive, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -722,7 +723,7 @@ func (s *Service) ListTokenPackages(ctx context.Context, activeOnly bool) ([]mod
 type PackageUpsert struct {
 	Name      string
 	Tokens    int64
-	PriceRUB  int
+	PriceUSD  int
 	SortOrder int
 	IsActive  bool
 }
@@ -732,7 +733,7 @@ func (s *Service) AdminCreatePackage(ctx context.Context, in PackageUpsert) (uui
 	err := s.pool.QueryRow(ctx, `
 		INSERT INTO token_packages (name, tokens, price_rub, sort_order, is_active)
 		VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-		in.Name, in.Tokens, in.PriceRUB, in.SortOrder, in.IsActive).Scan(&id)
+		in.Name, in.Tokens, in.PriceUSD, in.SortOrder, in.IsActive).Scan(&id)
 	return id, err
 }
 
@@ -740,7 +741,7 @@ func (s *Service) AdminUpdatePackage(ctx context.Context, id uuid.UUID, in Packa
 	_, err := s.pool.Exec(ctx, `
 		UPDATE token_packages SET name=$2, tokens=$3, price_rub=$4, sort_order=$5, is_active=$6, updated_at=now()
 		WHERE id=$1`,
-		id, in.Name, in.Tokens, in.PriceRUB, in.SortOrder, in.IsActive)
+		id, in.Name, in.Tokens, in.PriceUSD, in.SortOrder, in.IsActive)
 	return err
 }
 
@@ -764,8 +765,8 @@ func (s *Service) RecordManualPayment(ctx context.Context, in ManualPaymentInput
 	}
 	var payID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO payments (user_id, type, amount_kopecks, status, plan_id, package_id, notes, completed_at)
-		VALUES ($1, $2, $3, 'completed', $4, $5, $6, now())
+		INSERT INTO payments (user_id, type, amount_kopecks, currency, status, plan_id, package_id, notes, completed_at)
+		VALUES ($1, $2, $3, 'USD', 'completed', $4, $5, $6, now())
 		RETURNING id`,
 		in.UserID, payType, in.AmountKopecks, in.PlanID, in.PackageID, nullIfEmpty(in.Notes),
 	).Scan(&payID)
@@ -798,25 +799,25 @@ func nullIfEmpty(s string) *string {
 
 // PurchaseTokenPackage records a completed package payment for the authenticated user,
 // increments their purchase-token bucket via RecordManualPayment. price_rub on the catalog
-// row is interpreted as whole rubles; stored payment amount_kopecks = price_rub * 100.
+// row is interpreted as whole USD units; stored payment amount_kopecks carries USD cents.
 func (s *Service) PurchaseTokenPackage(ctx context.Context, userID, packageID uuid.UUID) (uuid.UUID, error) {
-	var priceRub int
+	var priceUSD int
 	var active bool
-	err := s.pool.QueryRow(ctx, `SELECT price_rub, is_active FROM token_packages WHERE id = $1`, packageID).Scan(&priceRub, &active)
+	err := s.pool.QueryRow(ctx, `SELECT price_rub, is_active FROM token_packages WHERE id = $1`, packageID).Scan(&priceUSD, &active)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("package: %w", err)
 	}
 	if !active {
 		return uuid.Nil, fmt.Errorf("package is not active")
 	}
-	if priceRub < 0 {
+	if priceUSD < 0 {
 		return uuid.Nil, fmt.Errorf("invalid package price")
 	}
 	pid := packageID
 	return s.RecordManualPayment(ctx, ManualPaymentInput{
 		UserID:        userID,
 		PackageID:     &pid,
-		AmountKopecks: priceRub * 100,
+		AmountKopecks: priceUSD * 100,
 		Notes:         "Token package (dashboard purchase)",
 	})
 }
@@ -902,8 +903,8 @@ func (s *Service) AdminGrantTokens(ctx context.Context, userID uuid.UUID, tokens
 	defer tx.Rollback(ctx)
 	var payID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO payments (user_id, type, amount_kopecks, status, notes, completed_at)
-		VALUES ($1, 'manual', 0, 'completed', $2, now())
+		INSERT INTO payments (user_id, type, amount_kopecks, currency, status, notes, completed_at)
+		VALUES ($1, 'manual', 0, 'USD', 'completed', $2, now())
 		RETURNING id`,
 		userID, nullIfEmpty(notes),
 	).Scan(&payID)
@@ -951,8 +952,8 @@ func (s *Service) UsageByMemoryTypeSince(ctx context.Context, since time.Time) (
 	return out, rows.Err()
 }
 
-// AdminMRRRub monthly recurring revenue estimate: sum of active subscribers' monthly plan prices (RUB).
-func (s *Service) AdminMRRRub(ctx context.Context) (int64, error) {
+// AdminMRRUSD monthly recurring revenue estimate: sum of active subscribers' monthly plan prices (USD).
+func (s *Service) AdminMRRUSD(ctx context.Context) (int64, error) {
 	var mrr int64
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(SUM(p.price_monthly_rub), 0)::bigint
@@ -977,10 +978,11 @@ func PlanToJSON(p models.Plan) map[string]any {
 		"id":                   p.ID.String(),
 		"name":                 p.Name,
 		"slug":                 p.Slug,
-		"price_monthly_rub":    p.PriceMonthlyRUB,
-		"price_yearly_rub":     p.PriceYearlyRUB,
+		"price_monthly_usd":    p.PriceMonthlyUSD,
+		"price_yearly_usd":     p.PriceYearlyUSD,
 		"max_instances":        p.MaxInstances,
 		"max_agents":           p.MaxAgents,
+		"api_requests_per_day": p.APIRequestsPerDay,
 		"monthly_tokens":       p.MonthlyTokens,
 		"max_storage_mb":       p.MaxStorageMB,
 		"allowed_memory_types": p.AllowedMemoryTypes,

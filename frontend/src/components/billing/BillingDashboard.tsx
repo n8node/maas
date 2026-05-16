@@ -102,9 +102,6 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelAtEnd, setCancelAtEnd] = useState(true);
 
-  const [promo, setPromo] = useState("");
-  const [promoOk, setPromoOk] = useState(false);
-
   const load = useCallback(async () => {
     if (!token) return;
     setErr(null);
@@ -166,7 +163,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
   const wPurch = T > 0 ? (remPurch / T) * 100 : 0;
 
   const renewalLabel = sub?.current_period_end ? formatRenewalDate(sub.current_period_end) : "—";
-  const priceMonth = plan?.price_monthly_rub ?? 0;
+  const priceMonth = plan?.price_monthly_usd ?? 0;
 
   const planLabel = plan ? `${plan.name} plan` : "No plan";
 
@@ -218,14 +215,14 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
   const cheapest = packages[0];
   const pkgSavingPct = (pkg: TokenPackageDTO) => {
     if (!cheapest || cheapest.tokens <= 0 || pkg.tokens <= 0) return null;
-    const base = cheapest.price_rub / cheapest.tokens;
-    const cur = pkg.price_rub / pkg.tokens;
+    const base = cheapest.price_usd / cheapest.tokens;
+    const cur = pkg.price_usd / pkg.tokens;
     if (base <= 0 || cur >= base) return null;
     return Math.round((1 - cur / base) * 100);
   };
 
   const recommendedPlan = useMemo(() => {
-    const paid = plans.filter((p) => p.price_monthly_rub > 0);
+    const paid = plans.filter((p) => p.price_monthly_usd > 0);
     if (paid.length === 0) return null;
     return paid.reduce((a, b) => (a.monthly_tokens > b.monthly_tokens ? a : b));
   }, [plans]);
@@ -445,10 +442,12 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                       </div>
                       <div>
                         <div className="mb-0.5 text-[10px] uppercase tracking-wide text-subtle">API requests / day</div>
-                        <div className="text-[13px] font-medium text-ink">{plan && plan.price_monthly_rub > 0 ? "∞" : "—"}</div>
+                        <div className="text-[13px] font-medium text-ink">
+                          {plan ? (plan.api_requests_per_day >= 100000 ? "∞" : plan.api_requests_per_day.toLocaleString("en-US")) : "—"}
+                        </div>
                         <div className="mt-1 h-0.5 overflow-hidden rounded-sm bg-bg2" />
                         <div className="mt-0.5 text-[10px] text-subtle">
-                          {plan && plan.price_monthly_rub > 0 ? "Included on paid plans" : "—"}
+                          {plan ? "Requests across API + MCP endpoints" : "—"}
                         </div>
                       </div>
                     </div>
@@ -580,8 +579,8 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         ) : null}
                         <div className="mb-0.5 text-lg font-medium tracking-tight text-ink">{formatTokens(pkg.tokens)}</div>
                         <div className="mb-3 text-[10px] text-subtle">tokens</div>
-                        <div className="mb-0.5 text-[22px] font-medium tracking-tight text-ink">{formatRub(pkg.price_rub)}</div>
-                        <div className="mb-3 text-[10px] text-subtle">{pricePer1kTokens(pkg.price_rub, pkg.tokens)}</div>
+                        <div className="mb-0.5 text-[22px] font-medium tracking-tight text-ink">{formatRub(pkg.price_usd)}</div>
+                        <div className="mb-3 text-[10px] text-subtle">{pricePer1kTokens(pkg.price_usd, pkg.tokens)}</div>
                         <div className={clsx("mb-2.5 text-[10px] font-medium text-success-text", !save && "invisible")}>
                           {save != null ? `Save ${save}%` : "—"}
                         </div>
@@ -606,29 +605,6 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                 </div>
                 {packages.length === 0 ? (
                   <p className="mt-3 text-[11px] text-subtle">No token packages are available yet.</p>
-                ) : null}
-                <div className="mt-3 flex gap-2">
-                  <input
-                    className="h-[34px] flex-1 rounded-lg border border-border2 bg-bg px-3 text-[13px] text-ink placeholder:text-subtle focus:border-muted focus:outline-none"
-                    placeholder="Promo code"
-                    value={promo}
-                    onChange={(e) => {
-                      setPromo(e.target.value);
-                      setPromoOk(false);
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (promo.trim()) setPromoOk(true);
-                    }}
-                    className="h-[34px] shrink-0 rounded-lg bg-ink px-4 text-xs font-medium text-bg hover:opacity-90"
-                  >
-                    Apply
-                  </button>
-                </div>
-                {promoOk ? (
-                  <p className="mt-1.5 text-[11px] text-success-text">Promo code applied — discount will apply at checkout (coming soon).</p>
                 ) : null}
               </section>
             </>
@@ -664,7 +640,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         </div>
                       ) : null}
                       <div className="mb-1 text-sm font-medium text-ink">{p.name}</div>
-                      <div className="mb-0.5 text-[22px] font-medium tracking-tight text-ink">{formatRub(p.price_monthly_rub)}</div>
+                      <div className="mb-0.5 text-[22px] font-medium tracking-tight text-ink">{formatRub(p.price_monthly_usd)}</div>
                       <div className="mb-3.5 text-[11px] text-subtle">per month</div>
                       <div className="space-y-1 border-b border-border py-1 text-xs text-muted last:border-0">
                         <div className="flex items-center gap-1.5 border-b border-border py-1">
@@ -682,6 +658,10 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         <div className="flex items-center gap-1.5 border-b border-border py-1">
                           <span className="text-success-text">✓</span>
                           {p.max_agents >= 100000 ? "Unlimited" : p.max_agents} agents
+                        </div>
+                        <div className="flex items-center gap-1.5 border-b border-border py-1">
+                          <span className="text-success-text">✓</span>
+                          {p.api_requests_per_day >= 100000 ? "Unlimited" : p.api_requests_per_day.toLocaleString("en-US")} API requests/day
                         </div>
                         <div className="flex items-center gap-1.5 py-1">
                           <span className={p.reflective_enabled ? "text-success-text" : "text-subtle"}>
@@ -705,7 +685,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                           onClick={() => onSubscribe(p.slug)}
                           className="mt-3.5 w-full rounded-lg bg-ink py-[7px] text-xs font-medium text-bg hover:opacity-90 disabled:opacity-60"
                         >
-                          {subscribeSlug === p.slug ? "Switching…" : p.price_monthly_rub > (plan?.price_monthly_rub ?? -1) ? "Upgrade" : "Switch plan"}
+                          {subscribeSlug === p.slug ? "Switching…" : p.price_monthly_usd > (plan?.price_monthly_usd ?? -1) ? "Upgrade" : "Switch plan"}
                         </button>
                       )}
                     </div>
@@ -878,7 +858,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
             </p>
             {buyPkg ? (
               <div className="mt-4 rounded-lg bg-bg2 px-3 py-2.5 text-[11px] leading-relaxed text-muted">
-                <strong className="text-ink">{formatRub(buyPkg.price_rub)}</strong> · {formatTokens(buyPkg.tokens)} tokens recorded as a completed purchase for your workspace.
+                <strong className="text-ink">{formatRub(buyPkg.price_usd)}</strong> · {formatTokens(buyPkg.tokens)} tokens recorded as a completed purchase for your workspace.
               </div>
             ) : null}
             <div className="mt-4">

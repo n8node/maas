@@ -183,7 +183,7 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                     <div className="mt-1 text-[12px] text-subtle">
                       {plan ? (
                         <>
-                          {formatRub(plan.price_monthly_rub)}/mo · renews {renewalLabel}
+                          {formatRub(plan.price_monthly_usd)}/mo · renews {renewalLabel}
                         </>
                       ) : (
                         "Choose a plan in Billing"

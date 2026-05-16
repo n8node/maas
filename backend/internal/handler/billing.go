@@ -56,7 +56,7 @@ func (h *Billing) ListTokenPackagesPublic(w http.ResponseWriter, r *http.Request
 			"id":         p.ID.String(),
 			"name":       p.Name,
 			"tokens":     p.Tokens,
-			"price_rub":  p.PriceRUB,
+			"price_usd":  p.PriceUSD,
 			"sort_order": p.SortOrder,
 		})
 	}
@@ -275,10 +275,11 @@ func (a *BillingAdmin) ListPlans(w http.ResponseWriter, r *http.Request) {
 type planBody struct {
 	Name               string   `json:"name"`
 	Slug               string   `json:"slug"`
-	PriceMonthlyRUB    int      `json:"price_monthly_rub"`
-	PriceYearlyRUB     int      `json:"price_yearly_rub"`
+	PriceMonthlyUSD    int      `json:"price_monthly_usd"`
+	PriceYearlyUSD     int      `json:"price_yearly_usd"`
 	MaxInstances       int      `json:"max_instances"`
 	MaxAgents          int      `json:"max_agents"`
+	APIRequestsPerDay  int      `json:"api_requests_per_day"`
 	MonthlyTokens      int64    `json:"monthly_tokens"`
 	MaxStorageMB       int64    `json:"max_storage_mb"`
 	AllowedMemoryTypes []string `json:"allowed_memory_types"`
@@ -304,9 +305,12 @@ func (a *BillingAdmin) CreatePlan(w http.ResponseWriter, r *http.Request) {
 	if body.MaxAgents <= 0 {
 		body.MaxAgents = 1
 	}
+	if body.APIRequestsPerDay <= 0 {
+		body.APIRequestsPerDay = 1000
+	}
 	id, err := a.svc.AdminCreatePlan(r.Context(), billing.PlanUpsert{
-		Name: body.Name, Slug: body.Slug, PriceMonthlyRUB: body.PriceMonthlyRUB, PriceYearlyRUB: body.PriceYearlyRUB,
-		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
+		Name: body.Name, Slug: body.Slug, PriceMonthlyUSD: body.PriceMonthlyUSD, PriceYearlyUSD: body.PriceYearlyUSD,
+		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, APIRequestsPerDay: body.APIRequestsPerDay, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		SortOrder: body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	})
@@ -338,9 +342,12 @@ func (a *BillingAdmin) UpdatePlan(w http.ResponseWriter, r *http.Request) {
 	if body.MaxAgents <= 0 {
 		body.MaxAgents = 1
 	}
+	if body.APIRequestsPerDay <= 0 {
+		body.APIRequestsPerDay = 1000
+	}
 	if err := a.svc.AdminUpdatePlan(r.Context(), id, billing.PlanUpsert{
-		Name: body.Name, Slug: body.Slug, PriceMonthlyRUB: body.PriceMonthlyRUB, PriceYearlyRUB: body.PriceYearlyRUB,
-		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
+		Name: body.Name, Slug: body.Slug, PriceMonthlyUSD: body.PriceMonthlyUSD, PriceYearlyUSD: body.PriceYearlyUSD,
+		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, APIRequestsPerDay: body.APIRequestsPerDay, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		SortOrder: body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	}); err != nil {
@@ -379,7 +386,7 @@ func (a *BillingAdmin) DeletePlan(w http.ResponseWriter, r *http.Request) {
 type pkgBody struct {
 	Name      string `json:"name"`
 	Tokens    int64  `json:"tokens"`
-	PriceRUB  int    `json:"price_rub"`
+	PriceUSD  int    `json:"price_usd"`
 	SortOrder int    `json:"sort_order"`
 	IsActive  bool   `json:"is_active"`
 }
@@ -397,7 +404,7 @@ func (a *BillingAdmin) ListPackages(w http.ResponseWriter, r *http.Request) {
 	list := make([]map[string]any, 0, len(pkgs))
 	for _, p := range pkgs {
 		list = append(list, map[string]any{
-			"id": p.ID.String(), "name": p.Name, "tokens": p.Tokens, "price_rub": p.PriceRUB,
+			"id": p.ID.String(), "name": p.Name, "tokens": p.Tokens, "price_usd": p.PriceUSD,
 			"is_active": p.IsActive, "sort_order": p.SortOrder,
 			"created_at": p.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		})
@@ -416,7 +423,7 @@ func (a *BillingAdmin) CreatePackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, err := a.svc.AdminCreatePackage(r.Context(), billing.PackageUpsert{
-		Name: body.Name, Tokens: body.Tokens, PriceRUB: body.PriceRUB, SortOrder: body.SortOrder, IsActive: body.IsActive,
+		Name: body.Name, Tokens: body.Tokens, PriceUSD: body.PriceUSD, SortOrder: body.SortOrder, IsActive: body.IsActive,
 	})
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -441,7 +448,7 @@ func (a *BillingAdmin) UpdatePackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.svc.AdminUpdatePackage(r.Context(), id, billing.PackageUpsert{
-		Name: body.Name, Tokens: body.Tokens, PriceRUB: body.PriceRUB, SortOrder: body.SortOrder, IsActive: body.IsActive,
+		Name: body.Name, Tokens: body.Tokens, PriceUSD: body.PriceUSD, SortOrder: body.SortOrder, IsActive: body.IsActive,
 	}); err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return

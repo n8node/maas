@@ -7,17 +7,17 @@ export function formatTokens(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-export function formatRub(rub: number): string {
-  return `₽${rub.toLocaleString("en-US")}`;
+export function formatRub(amount: number): string {
+  return `$${amount.toLocaleString("en-US")}`;
 }
 
 export function formatKopecksAsRub(kopecks: number): string {
   return formatRub(Math.round(kopecks / 100));
 }
 
-export function pricePer1kTokens(priceRub: number, tokens: number): string {
+export function pricePer1kTokens(price: number, tokens: number): string {
   if (tokens <= 0) return "—";
-  const perK = (priceRub / tokens) * 1000;
+  const perK = (price / tokens) * 1000;
   return `${formatRub(Math.round(perK * 100) / 100)} / 1K`;
 }
 
