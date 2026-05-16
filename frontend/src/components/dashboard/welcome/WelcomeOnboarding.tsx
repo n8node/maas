@@ -544,7 +544,7 @@ export function WelcomeOnboarding({ user }: Props) {
   };
 
   const skipAll = () => {
-    toast("Taking you to the dashboard…");
+    router.push("/?skip_welcome=1");
   };
 
   const stepClass = (i: number) => {

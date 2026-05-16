@@ -13,6 +13,7 @@ function DashboardHomeContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const welcomePreviewRequested = searchParams.get("welcome_preview") === "1";
+  const skipWelcomeRequested = searchParams.get("skip_welcome") === "1";
 
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -76,7 +77,7 @@ function DashboardHomeContent() {
     );
   }
 
-  if (user && (showWelcome === true || superadminWelcomePreview)) {
+  if (user && (showWelcome === true || superadminWelcomePreview) && !skipWelcomeRequested) {
     return (
       <WelcomeOnboarding
         user={user}
