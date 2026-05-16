@@ -31,7 +31,8 @@ type DraftSettings = {
   chat_model: string;
   embedding_model: string;
   extraction_model: string;
-  gardener_model: string;
+  gardener_triage_model: string;
+  gardener_refactor_model: string;
   compilation_model: string;
   reflective_model: string;
   audio_model: string;
@@ -42,7 +43,8 @@ type DraftSettings = {
 
 type DraftModelKey =
   | "extraction_model"
-  | "gardener_model"
+  | "gardener_triage_model"
+  | "gardener_refactor_model"
   | "compilation_model"
   | "reflective_model"
   | "chat_model"
@@ -59,7 +61,8 @@ function toDraft(cfg: UserLLMSettingsDTO): DraftSettings {
     chat_model: cfg.chat_model || "",
     embedding_model: cfg.embedding_model || "",
     extraction_model: cfg.extraction_model || cfg.chat_model || "",
-    gardener_model: cfg.gardener_model || cfg.chat_model || "",
+    gardener_triage_model: cfg.gardener_triage_model || "",
+    gardener_refactor_model: cfg.gardener_refactor_model || cfg.gardener_model || cfg.chat_model || "",
     compilation_model: cfg.compilation_model || cfg.chat_model || "",
     reflective_model: cfg.reflective_model || cfg.chat_model || "",
     audio_model: cfg.audio_model || "",
@@ -82,7 +85,8 @@ function mergeDraftWithServer(prev: DraftSettings | null, st: UserLLMSettingsDTO
       chat_model: prev.chat_model || base.chat_model,
       embedding_model: prev.embedding_model || base.embedding_model,
       extraction_model: prev.extraction_model || base.extraction_model,
-      gardener_model: prev.gardener_model || base.gardener_model,
+      gardener_triage_model: prev.gardener_triage_model || base.gardener_triage_model,
+      gardener_refactor_model: prev.gardener_refactor_model || base.gardener_refactor_model,
       compilation_model: prev.compilation_model || base.compilation_model,
       reflective_model: prev.reflective_model || base.reflective_model,
       audio_model: prev.audio_model || base.audio_model,
@@ -197,7 +201,8 @@ export default function LLMSettingsPage() {
           chat_model: draft.chat_model.trim() || "openai/gpt-4o-mini",
           embedding_model: draft.embedding_model.trim() || "openai/text-embedding-3-small",
           extraction_model: draft.extraction_model.trim(),
-          gardener_model: draft.gardener_model.trim(),
+          gardener_triage_model: draft.gardener_triage_model.trim(),
+          gardener_refactor_model: draft.gardener_refactor_model.trim(),
           compilation_model: draft.compilation_model.trim(),
           reflective_model: draft.reflective_model.trim(),
           audio_model: draft.audio_model.trim(),
@@ -516,7 +521,7 @@ export default function LLMSettingsPage() {
                         className="btn-xs"
                         disabled={providerModels.length === 0}
                         onClick={applyRecommendedBYOKModels}
-                        title="Fills roles from your provider catalog: fast models for extraction, a capable model for gardener (single field), synthesis, and reflective; plus chat, embeddings, audio, vision when available."
+                        title="Fills mappings from your provider list: low-cost models for extraction and gardener triage, capable models for gardener refactor, compilation, and reflective, plus chat, embeddings, audio, and vision when available."
                       >
                         Apply recommended models
                       </button>
@@ -530,11 +535,17 @@ export default function LLMSettingsPage() {
                   {patchHint ? (
                     <p className="section-body border-b border-border py-2 text-[12px] text-[#3b6d11]">{patchHint}</p>
                   ) : null}
+                  {modelsUnlocked ? (
+                    <div className="section-body border-b border-border py-3 text-[12px] leading-snug" style={{ background: "#f0f4fb", borderColor: "#c8d8f0", color: "#1d3a6b" }}>
+                      <strong className="font-medium">Save on gardener usage.</strong> Wiki memory runs <em>triage</em> often (cheap batch proposals) and <em>refactor</em> only when needed (higher-quality edits). Use a smaller, faster model for <strong>Gardener triage</strong> and keep a stronger model for <strong>Gardener refactor</strong>—same pattern as the platform gateway. If triage is left empty, your chat model is used as a fallback.
+                    </div>
+                  ) : null}
                   <datalist id="user-byok-models">{providerModels.map((m) => <option key={m} value={m} />)}</datalist>
                   <div className="section-body table">
                     {([
-                      ["Extraction (SGR)", "cheap, low reasoning", "extraction_model"],
-                      ["Gardener", "smart, high reasoning", "gardener_model"],
+                      ["Extraction (SGR)", "fast model · lower cost", "extraction_model"],
+                      ["Gardener triage", "Phase 0 · batch proposals · pick the cheapest that works", "gardener_triage_model"],
+                      ["Gardener refactor", "Phase 1 · merge/refine · use a capable model", "gardener_refactor_model"],
                       ["Compilation", "smart synthesis", "compilation_model"],
                       ["Reflective", "smart analysis", "reflective_model"],
                       ["Synthesis", "assistant / chat", "chat_model"],

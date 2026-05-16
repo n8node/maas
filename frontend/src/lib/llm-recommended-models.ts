@@ -44,11 +44,6 @@ const SMART_PREFS = [
   "google/gemini-2.5-pro-preview",
 ];
 
-/**
- * BYOK stores a single gardener_model used for both triage and refactor — prefer a capable model.
- */
-const GARDENER_UNIFIED_PREFS = SMART_PREFS;
-
 const AUDIO_PREFS = ["openai/whisper-1", "openai/whisper-large-v3-turbo", "google/gemini-2.0-flash-001"];
 
 const VISION_PREFS = ["openai/gpt-4o", "google/gemini-2.0-flash-001", "google/gemini-2.5-flash", "anthropic/claude-sonnet-4"];
@@ -109,7 +104,8 @@ export type RecommendedUserBYOKModels = Partial<{
   chat_model: string;
   embedding_model: string;
   extraction_model: string;
-  gardener_model: string;
+  gardener_triage_model: string;
+  gardener_refactor_model: string;
   compilation_model: string;
   reflective_model: string;
   audio_model: string;
@@ -122,15 +118,16 @@ export function resolveRecommendedUserBYOKModels(catalog: string[]): Recommended
   const chat = pick(CHAT_PREFS);
   const emb = pick(EMBEDDING_PREFS);
   const ext = pick(EXTRACTION_PREFS);
-  const gUnified = pick(GARDENER_UNIFIED_PREFS);
+  const gt = pick(GARDENER_TRIAGE_PREFS);
   const smart = pick(SMART_PREFS);
   const audio = pick(AUDIO_PREFS);
   const vision = pick(VISION_PREFS);
   if (chat) out.chat_model = chat;
   if (emb) out.embedding_model = emb;
   if (ext) out.extraction_model = ext;
-  if (gUnified) out.gardener_model = gUnified;
+  if (gt) out.gardener_triage_model = gt;
   if (smart) {
+    out.gardener_refactor_model = smart;
     out.compilation_model = smart;
     out.reflective_model = smart;
   }

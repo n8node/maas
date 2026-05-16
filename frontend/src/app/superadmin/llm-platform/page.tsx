@@ -253,7 +253,11 @@ export default function SuperadminLLMPlatformPage() {
         </div>
         {!canPickModels ? (
           <p className="mt-2 text-[12px] text-subtle">Requires a saved API key and a successful connection test.</p>
-        ) : null}
+        ) : (
+          <p className="mt-3 rounded-lg border px-3 py-2 text-[11px] leading-snug" style={{ borderColor: "#c8d8f0", background: "#f0f4fb", color: "#1d3a6b" }}>
+            <strong className="font-medium">Cost-aware defaults:</strong> use a <strong>faster, cheaper</strong> model for <strong>Gardener triage</strong> (Phase 0 runs often) and a <strong>capable</strong> model for <strong>Gardener refactor</strong> (Phase 1). The same split is available to tenants on <strong>Settings → LLM access</strong> when they use their own provider.
+          </p>
+        )}
         <datalist id="platform-llm-models">{modelOptions.map((m) => <option key={m} value={m} />)}</datalist>
 
         {(
@@ -261,8 +265,8 @@ export default function SuperadminLLMPlatformPage() {
             ["Primary chat / default", "chat_model", "Used when no role-specific model is set."],
             ["Embeddings", "embedding_model", "Must match vector dimension (1536) for this deployment."],
             ["Extraction (SGR)", "extraction_model", "Wiki & graph concept extraction."],
-            ["Gardener triage", "gardener_triage_model", "Wiki gardener Phase 0."],
-            ["Gardener refactor", "gardener_refactor_model", "Wiki gardener Phase 1."],
+            ["Gardener triage", "gardener_triage_model", "Phase 0 · prefer a low-cost model; runs frequently."],
+            ["Gardener refactor", "gardener_refactor_model", "Phase 1 · capable model for merge/refine."],
             ["RAG / compilation synthesis", "compilation_model", "Passage-to-answer synthesis."],
             ["Reflective rewrite", "reflective_model", "Reaction summaries."],
             ["Audio (future)", "audio_model", "Reserved."],

@@ -151,7 +151,12 @@ export type UserLLMSettingsDTO = {
   chat_model: string;
   embedding_model: string;
   extraction_model: string;
-  gardener_model: string;
+  /** Phase 0 triage — prefer a smaller/faster model to reduce cost. */
+  gardener_triage_model?: string;
+  /** Phase 1 refactor — capable model for merge/refine. */
+  gardener_refactor_model?: string;
+  /** @deprecated Same as refactor; kept for older API responses. */
+  gardener_model?: string;
   compilation_model: string;
   reflective_model: string;
   audio_model: string;
@@ -186,6 +191,9 @@ export type PatchUserLLMInput = {
   chat_model?: string;
   embedding_model?: string;
   extraction_model?: string;
+  gardener_triage_model?: string;
+  gardener_refactor_model?: string;
+  /** @deprecated Use gardener_refactor_model */
   gardener_model?: string;
   compilation_model?: string;
   reflective_model?: string;

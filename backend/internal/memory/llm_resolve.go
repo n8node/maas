@@ -128,11 +128,14 @@ func (s *Service) chatOverrideForLLMRole(ctx context.Context, userID uuid.UUID, 
 func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UUID) string {
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" {
-		if g := strings.TrimSpace(row.GardenerModel); g != "" {
+		if g := strings.TrimSpace(row.GardenerTriageModel); g != "" {
 			return g
 		}
 		if c := strings.TrimSpace(row.ChatModel); c != "" {
 			return c
+		}
+		if g := strings.TrimSpace(row.GardenerModel); g != "" {
+			return g
 		}
 	}
 	if p := s.resolvePlatformLLM(ctx); p.useDB {
@@ -150,6 +153,9 @@ func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UU
 func (s *Service) gardenerRefactorModelForCall(ctx context.Context, userID uuid.UUID) string {
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" {
+		if g := strings.TrimSpace(row.GardenerRefactorModel); g != "" {
+			return g
+		}
 		if g := strings.TrimSpace(row.GardenerModel); g != "" {
 			return g
 		}

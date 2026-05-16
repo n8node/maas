@@ -28,20 +28,22 @@ func NewUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecret
 }
 
 type userLLMPatch struct {
-	Mode                 string `json:"mode"`
-	Provider             string `json:"provider"`
-	BaseURL              string `json:"base_url"`
-	ChatModel            string `json:"chat_model"`
-	EmbeddingModel       string `json:"embedding_model"`
-	ExtractionModel      string `json:"extraction_model"`
-	GardenerModel        string `json:"gardener_model"`
-	CompilationModel     string `json:"compilation_model"`
-	ReflectiveModel      string `json:"reflective_model"`
-	AudioModel           string `json:"audio_model"`
-	VisionModel          string `json:"vision_model"`
-	FallbackToPlatform   *bool  `json:"fallback_to_platform"`
-	AlertOnProviderError *bool  `json:"alert_on_provider_error"`
-	APIKey               string `json:"api_key"`
+	Mode                  string `json:"mode"`
+	Provider              string `json:"provider"`
+	BaseURL               string `json:"base_url"`
+	ChatModel             string `json:"chat_model"`
+	EmbeddingModel        string `json:"embedding_model"`
+	ExtractionModel       string `json:"extraction_model"`
+	GardenerTriageModel   string `json:"gardener_triage_model"`
+	GardenerRefactorModel string `json:"gardener_refactor_model"`
+	GardenerModel         string `json:"gardener_model"` // legacy: used as refactor when gardener_refactor_model omitted
+	CompilationModel      string `json:"compilation_model"`
+	ReflectiveModel       string `json:"reflective_model"`
+	AudioModel            string `json:"audio_model"`
+	VisionModel           string `json:"vision_model"`
+	FallbackToPlatform    *bool  `json:"fallback_to_platform"`
+	AlertOnProviderError  *bool  `json:"alert_on_provider_error"`
+	APIKey                string `json:"api_key"`
 }
 
 func validOpenAICompatibleBaseURL(raw string) bool {
@@ -97,7 +99,7 @@ func (h *UserLLMSettings) Get(w http.ResponseWriter, r *http.Request) {
 		hasKey = len(row.APIKeyEnc) > 0
 		updated = row.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z")
 	}
-	var extraction, gardener, compilation, reflective, audio, vision string
+	var extraction, gardenerTriage, gardenerRefactor, gardenerLegacyMirror, compilation, reflective, audio, vision string
 	fallbackToPlatform := true
 	alertOnProviderError := true
 	var lastTestAt string
@@ -105,7 +107,12 @@ func (h *UserLLMSettings) Get(w http.ResponseWriter, r *http.Request) {
 	var lastTestLatencyMS *int
 	if row != nil {
 		extraction = strings.TrimSpace(row.ExtractionModel)
-		gardener = strings.TrimSpace(row.GardenerModel)
+		gardenerTriage = strings.TrimSpace(row.GardenerTriageModel)
+		gardenerRefactor = strings.TrimSpace(row.GardenerRefactorModel)
+		gardenerLegacyMirror = gardenerRefactor
+		if gardenerLegacyMirror == "" {
+			gardenerLegacyMirror = strings.TrimSpace(row.GardenerModel)
+		}
 		compilation = strings.TrimSpace(row.CompilationModel)
 		reflective = strings.TrimSpace(row.ReflectiveModel)
 		audio = strings.TrimSpace(row.AudioModel)
@@ -120,26 +127,28 @@ func (h *UserLLMSettings) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"mode":                    mode,
-			"provider":                provider,
-			"base_url":                baseURL,
-			"chat_model":              chat,
-			"embedding_model":         emb,
-			"extraction_model":        extraction,
-			"gardener_model":          gardener,
-			"compilation_model":       compilation,
-			"reflective_model":        reflective,
-			"audio_model":             audio,
-			"vision_model":            vision,
-			"fallback_to_platform":    fallbackToPlatform,
-			"alert_on_provider_error": alertOnProviderError,
-			"has_api_key":               hasKey,
-			"secrets_key_present":       secretsOK,
-			"secrets_key_dedicated":     secretsOK && h.secretsKeyUsesDedicated,
-			"last_test_ok":              lastTestOK,
-			"last_test_latency_ms":    lastTestLatencyMS,
-			"last_test_at":            lastTestAt,
-			"updated_at":              updated,
+			"mode":                     mode,
+			"provider":                 provider,
+			"base_url":                 baseURL,
+			"chat_model":               chat,
+			"embedding_model":          emb,
+			"extraction_model":         extraction,
+			"gardener_triage_model":    gardenerTriage,
+			"gardener_refactor_model":  gardenerRefactor,
+			"gardener_model":           gardenerLegacyMirror,
+			"compilation_model":        compilation,
+			"reflective_model":         reflective,
+			"audio_model":              audio,
+			"vision_model":             vision,
+			"fallback_to_platform":     fallbackToPlatform,
+			"alert_on_provider_error":  alertOnProviderError,
+			"has_api_key":              hasKey,
+			"secrets_key_present":      secretsOK,
+			"secrets_key_dedicated":    secretsOK && h.secretsKeyUsesDedicated,
+			"last_test_ok":             lastTestOK,
+			"last_test_latency_ms":     lastTestLatencyMS,
+			"last_test_at":             lastTestAt,
+			"updated_at":               updated,
 		},
 	})
 }
@@ -182,7 +191,12 @@ func (h *UserLLMSettings) Patch(w http.ResponseWriter, r *http.Request) {
 	ch := strings.TrimSpace(body.ChatModel)
 	em := strings.TrimSpace(body.EmbeddingModel)
 	extraction := strings.TrimSpace(body.ExtractionModel)
-	gardener := strings.TrimSpace(body.GardenerModel)
+	gt := strings.TrimSpace(body.GardenerTriageModel)
+	gr := strings.TrimSpace(body.GardenerRefactorModel)
+	leg := strings.TrimSpace(body.GardenerModel)
+	if gr == "" && leg != "" {
+		gr = leg
+	}
 	compilation := strings.TrimSpace(body.CompilationModel)
 	reflective := strings.TrimSpace(body.ReflectiveModel)
 	audio := strings.TrimSpace(body.AudioModel)
@@ -231,14 +245,14 @@ func (h *UserLLMSettings) Patch(w http.ResponseWriter, r *http.Request) {
 	if extraction == "" {
 		extraction = ch
 	}
-	if gardener == "" {
-		gardener = ch
-	}
 	if compilation == "" {
 		compilation = ch
 	}
 	if reflective == "" {
 		reflective = ch
+	}
+	if gr == "" {
+		gr = ch
 	}
 	if err := h.repo.SetBYOKMode(
 		r.Context(),
@@ -248,7 +262,8 @@ func (h *UserLLMSettings) Patch(w http.ResponseWriter, r *http.Request) {
 		ch,
 		em,
 		extraction,
-		gardener,
+		gt,
+		gr,
 		compilation,
 		reflective,
 		audio,
@@ -292,7 +307,7 @@ func (h *UserLLMSettings) writeCurrent(w http.ResponseWriter, ctx context.Contex
 		hasKey = len(row.APIKeyEnc) > 0
 		updated = row.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z")
 	}
-	var extraction, gardener, compilation, reflective, audio, vision string
+	var extraction, gardenerTriage, gardenerRefactor, gardenerLegacyMirror, compilation, reflective, audio, vision string
 	fallbackToPlatform := true
 	alertOnProviderError := true
 	var lastTestAt string
@@ -300,7 +315,12 @@ func (h *UserLLMSettings) writeCurrent(w http.ResponseWriter, ctx context.Contex
 	var lastTestLatencyMS *int
 	if row != nil {
 		extraction = strings.TrimSpace(row.ExtractionModel)
-		gardener = strings.TrimSpace(row.GardenerModel)
+		gardenerTriage = strings.TrimSpace(row.GardenerTriageModel)
+		gardenerRefactor = strings.TrimSpace(row.GardenerRefactorModel)
+		gardenerLegacyMirror = gardenerRefactor
+		if gardenerLegacyMirror == "" {
+			gardenerLegacyMirror = strings.TrimSpace(row.GardenerModel)
+		}
 		compilation = strings.TrimSpace(row.CompilationModel)
 		reflective = strings.TrimSpace(row.ReflectiveModel)
 		audio = strings.TrimSpace(row.AudioModel)
@@ -315,26 +335,28 @@ func (h *UserLLMSettings) writeCurrent(w http.ResponseWriter, ctx context.Contex
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"mode":                    mode,
-			"provider":                provider,
-			"base_url":                baseURL,
-			"chat_model":              chat,
-			"embedding_model":         emb,
-			"extraction_model":        extraction,
-			"gardener_model":          gardener,
-			"compilation_model":       compilation,
-			"reflective_model":        reflective,
-			"audio_model":             audio,
-			"vision_model":            vision,
-			"fallback_to_platform":    fallbackToPlatform,
-			"alert_on_provider_error": alertOnProviderError,
-			"has_api_key":               hasKey,
-			"secrets_key_present":       secretsOK,
-			"secrets_key_dedicated":     secretsOK && h.secretsKeyUsesDedicated,
-			"last_test_ok":              lastTestOK,
-			"last_test_latency_ms":    lastTestLatencyMS,
-			"last_test_at":            lastTestAt,
-			"updated_at":              updated,
+			"mode":                     mode,
+			"provider":                 provider,
+			"base_url":                 baseURL,
+			"chat_model":               chat,
+			"embedding_model":          emb,
+			"extraction_model":         extraction,
+			"gardener_triage_model":    gardenerTriage,
+			"gardener_refactor_model":  gardenerRefactor,
+			"gardener_model":           gardenerLegacyMirror,
+			"compilation_model":        compilation,
+			"reflective_model":         reflective,
+			"audio_model":              audio,
+			"vision_model":             vision,
+			"fallback_to_platform":     fallbackToPlatform,
+			"alert_on_provider_error":  alertOnProviderError,
+			"has_api_key":              hasKey,
+			"secrets_key_present":      secretsOK,
+			"secrets_key_dedicated":    secretsOK && h.secretsKeyUsesDedicated,
+			"last_test_ok":             lastTestOK,
+			"last_test_latency_ms":     lastTestLatencyMS,
+			"last_test_at":             lastTestAt,
+			"updated_at":               updated,
 		},
 	})
 }
