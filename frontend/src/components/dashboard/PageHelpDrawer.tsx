@@ -23,6 +23,8 @@ export function PageHelpDrawer({ open, path, onClose }: Props) {
     return p === "" ? "/" : p;
   }, [path]);
 
+  const headerTitle = !loading && !error && resolved?.found && resolved.article ? resolved.article.title : "Page help";
+
   useEffect(() => {
     if (!open || !token) return;
     let canceled = false;
@@ -69,8 +71,7 @@ export function PageHelpDrawer({ open, path, onClose }: Props) {
           )}
         >
           <div className="min-w-0 flex-1">
-            <div className="text-[15px] font-medium text-ink">Page guide</div>
-            <div className="mt-1 text-[11px] text-subtle">{normalizedPath}</div>
+            <div className="text-[18px] font-medium text-ink">{headerTitle}</div>
           </div>
           <button
             type="button"
@@ -92,9 +93,8 @@ export function PageHelpDrawer({ open, path, onClose }: Props) {
           ) : null}
           {!loading && !error && resolved?.found && resolved.article ? (
             <article>
-              <h2 className="text-[18px] font-medium text-ink">{resolved.article.title}</h2>
               <div
-                className="prose prose-sm mt-4 max-w-none text-[13px] leading-relaxed text-ink"
+                className="prose prose-sm max-w-none text-[13px] leading-relaxed text-ink"
                 dangerouslySetInnerHTML={{ __html: resolved.article.content_html }}
               />
             </article>
