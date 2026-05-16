@@ -9,6 +9,7 @@ import {
   adminPlatformLLMTest,
   type AdminPlatformLLMDTO,
 } from "@/lib/admin-api";
+import { countDefined, resolveRecommendedPlatformModels } from "@/lib/llm-recommended-models";
 import { getToken } from "@/lib/token";
 
 type Draft = {
@@ -141,6 +142,19 @@ export default function SuperadminLLMPlatformPage() {
     }
   }
 
+  function applyRecommendedModels() {
+    if (!draft) return;
+    const rec = resolveRecommendedPlatformModels(modelOptions);
+    const n = countDefined(rec);
+    if (!n) {
+      setErr("Load the model list first, or no recommended IDs matched your provider catalog.");
+      return;
+    }
+    setErr(null);
+    setDraft({ ...draft, ...rec });
+    setOk(`Applied ${n} recommended model field(s) from the loaded list. Save models to persist.`);
+  }
+
   const modelsUnlocked = testOk || cfg?.last_test_ok === true;
   const canPickModels = !!cfg?.has_api_key && modelsUnlocked;
 
@@ -217,14 +231,25 @@ export default function SuperadminLLMPlatformPage() {
       <div className={canPickModels ? "mt-4 rounded-[12px] border border-border bg-bg p-5" : "mt-4 rounded-[12px] border border-dashed border-border2 bg-bg2/60 p-5 opacity-70"}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[15px] font-medium text-text">Models by role</h2>
-          <button
-            type="button"
-            className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium"
-            disabled={!canPickModels || loadingModels}
-            onClick={() => void refreshModels()}
-          >
-            {loadingModels ? "Loading…" : "Refresh model list"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium"
+              disabled={!canPickModels || loadingModels}
+              onClick={() => void refreshModels()}
+            >
+              {loadingModels ? "Loading…" : "Refresh model list"}
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium"
+              disabled={!canPickModels || modelOptions.length === 0}
+              onClick={applyRecommendedModels}
+              title="Fills roles from the loaded catalog: fast models for extraction & triage, capable models for gardener refactor, compilation, and reflective."
+            >
+              Apply recommended models
+            </button>
+          </div>
         </div>
         {!canPickModels ? (
           <p className="mt-2 text-[12px] text-subtle">Requires a saved API key and a successful connection test.</p>

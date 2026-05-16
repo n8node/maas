@@ -40,7 +40,11 @@ func (h *AdminPlatformLLM) Get(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
 		return
 	}
-	row, err := h.repo.Get(r.Context())
+	h.writePlatformLLMJSON(w, r.Context())
+}
+
+func (h *AdminPlatformLLM) writePlatformLLMJSON(w http.ResponseWriter, ctx context.Context) {
+	row, err := h.repo.Get(ctx)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load platform LLM settings")
 		return
@@ -217,7 +221,7 @@ func (h *AdminPlatformLLM) Patch(w http.ResponseWriter, r *http.Request) {
 	if h.audit != nil {
 		_ = h.audit.Log(r.Context(), adminID, "platform.llm.patch", nil, map[string]any{"enabled": enabled})
 	}
-	h.Get(w, r)
+	h.writePlatformLLMJSON(w, r.Context())
 }
 
 // TestConnection checks provider /models with saved or inline credentials.

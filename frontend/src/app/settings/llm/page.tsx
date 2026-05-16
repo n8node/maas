@@ -20,6 +20,7 @@ import {
   type UserLLMSettingsDTO,
   type MeUser,
 } from "@/lib/api";
+import { countDefined, resolveRecommendedUserBYOKModels } from "@/lib/llm-recommended-models";
 import { clearToken, getToken } from "@/lib/token";
 
 type DraftSettings = {
@@ -92,10 +93,12 @@ export default function LLMSettingsPage() {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; latency_ms: number; message: string } | null>(null);
   const [providerModels, setProviderModels] = useState<string[]>([]);
+  const [patchHint, setPatchHint] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
     setErr(null);
+    setPatchHint(null);
     try {
       const [st, inst, ag, bill, overview] = await Promise.all([
         getUserLLMSettings(token),
@@ -188,6 +191,20 @@ export default function LLMSettingsPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function applyRecommendedBYOKModels() {
+    if (!draft || draft.mode !== "byok") return;
+    const rec = resolveRecommendedUserBYOKModels(providerModels);
+    const n = countDefined(rec);
+    if (!n) {
+      setErr("Load models (successful connection test) first, or no recommended IDs matched your provider catalog.");
+      return;
+    }
+    setErr(null);
+    setDraft({ ...draft, ...rec });
+    setSaveOk(false);
+    setPatchHint(`Applied ${n} recommended model field(s). Save settings to persist.`);
   }
 
   async function testConnection() {
@@ -450,11 +467,27 @@ export default function LLMSettingsPage() {
                   </div>
                 </div>
                 <div className="section">
-                  <div className="section-head"><div className="title">Model mapping</div></div>
+                  <div className="section-head">
+                    <div className="title">Model mapping</div>
+                    {modelsUnlocked ? (
+                      <button
+                        type="button"
+                        className="btn-xs"
+                        disabled={providerModels.length === 0}
+                        onClick={applyRecommendedBYOKModels}
+                        title="Fills roles from your provider catalog: fast models for extraction, a capable model for gardener (single field), synthesis, and reflective; plus chat, embeddings, audio, vision when available."
+                      >
+                        Apply recommended models
+                      </button>
+                    ) : null}
+                  </div>
                   {!modelsUnlocked ? (
                     <p className="section-body border-b border-border text-[12px] text-amber-800">
                       Run <strong>Test connection</strong> successfully to unlock model fields. Chat and embedding models default to common placeholders until you tune them.
                     </p>
+                  ) : null}
+                  {patchHint ? (
+                    <p className="section-body border-b border-border py-2 text-[12px] text-[#3b6d11]">{patchHint}</p>
                   ) : null}
                   <datalist id="user-byok-models">{providerModels.map((m) => <option key={m} value={m} />)}</datalist>
                   <div className="section-body table">
