@@ -2,7 +2,9 @@
 
 import clsx from "clsx";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { HelpCircle } from "lucide-react";
 
 import {
   attachStoredFileRequest,
@@ -12,6 +14,7 @@ import {
   listStoredFilesRequest,
   listActiveFileIngestTasksRequest,
   getFileIngestTaskRequest,
+  resolvePageHelp,
   storedFileDownloadUrlRequest,
   type FileIngestTaskDTO,
   type MemoryInstanceDTO,
@@ -22,6 +25,7 @@ import {
   storedFilesOverviewRequest,
   uploadFileToLibrary,
 } from "@/lib/api";
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { getToken } from "@/lib/token";
 
 import "./files-page.css";
@@ -273,6 +277,7 @@ function newLocalId(file: File, index: number): string {
 
 export function FilesPageView() {
   const token = getToken() ?? "";
+  const pathname = usePathname();
 
   const [overview, setOverview] = useState<StoredFilesOverviewDTO | null>(null);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
@@ -312,11 +317,28 @@ export function FilesPageView() {
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [masterChecked, setMasterChecked] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(search.trim()), 300);
     return () => clearTimeout(t);
   }, [search]);
+
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   useEffect(() => {
     setPage(1);
@@ -834,6 +856,11 @@ export function FilesPageView() {
             <span className="bc-cur">Files</span>
           </div>
           <div className="topbar-right">
+            <button type="button" className="btn-xs inline-flex items-center gap-1.5" onClick={() => setHelpOpen(true)}>
+              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+              <span>What is this?</span>
+              {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+            </button>
             <button type="button" className="btn-xs" onClick={() => setDropOpen((v) => !v)}>
               Upload files
             </button>
@@ -1587,6 +1614,7 @@ export function FilesPageView() {
           </>
         ) : null}
       </div>
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/files"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }
