@@ -768,3 +768,23 @@ export async function adminHelpResolve(
   if (!res.ok) throw new Error(data.error?.message ?? "resolve failed");
   return (data.data ?? { found: false, path: body.path }) as AdminHelpResolveDTO;
 }
+
+export type AdminHelpAssetUploadDTO = {
+  id: string;
+  url: string;
+  mime_type: string;
+  byte_size: number;
+};
+
+export async function adminHelpUploadAsset(token: string, file: File): Promise<AdminHelpAssetUploadDTO> {
+  const fd = new FormData();
+  fd.append("file", file);
+  const res = await fetch(`${API_BASE}/admin/help/assets`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: fd,
+  });
+  const data = (await parseJson(res)) as { data?: AdminHelpAssetUploadDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "upload failed");
+  return data.data as AdminHelpAssetUploadDTO;
+}

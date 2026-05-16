@@ -138,7 +138,7 @@ func New(opts Options) http.Handler {
 	snapshotsH := handler.NewSnapshots(snapshotSvc)
 	mcpConnectSvc := mcpconnect.NewService(opts.Pool)
 	mcpConnectH := handler.NewMCPConnect(mcpConnectSvc)
-	helpContentH := handler.NewHelpContent(opts.Pool)
+	helpContentH := handler.NewHelpContent(opts.Pool, objStore)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
@@ -290,6 +290,7 @@ func New(opts Options) http.Handler {
 			r.Get("/logs", mcpConnectH.ListLogs)
 		})
 		r.With(authRoute).Get("/help/resolve", helpContentH.Resolve)
+		r.Get("/help/assets/{id}", helpContentH.AssetGet)
 
 		r.With(authRoute, appmw.RequireSuperAdmin).Get("/admin/ping", handler.AdminPing)
 
@@ -348,6 +349,7 @@ func New(opts Options) http.Handler {
 			r.Patch("/help/assignments/{assignmentId}", helpContentH.AdminPatchAssignment)
 			r.Delete("/help/assignments/{assignmentId}", helpContentH.AdminDeleteAssignment)
 			r.Post("/help/resolve", helpContentH.AdminResolve)
+			r.Post("/help/assets", helpContentH.AdminUploadAsset)
 		})
 	})
 

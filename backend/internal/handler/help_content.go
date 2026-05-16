@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -14,14 +16,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/n8node/maas/backend/internal/auth"
+	"github.com/n8node/maas/backend/internal/objectstore"
 )
 
 type HelpContent struct {
 	pool *pgxpool.Pool
+	obj  *objectstore.Client
 }
 
-func NewHelpContent(pool *pgxpool.Pool) *HelpContent {
-	return &HelpContent{pool: pool}
+func NewHelpContent(pool *pgxpool.Pool, obj *objectstore.Client) *HelpContent {
+	return &HelpContent{pool: pool, obj: obj}
 }
 
 type helpArticleDTO struct {
@@ -692,4 +696,108 @@ func (h *HelpContent) AdminDeleteAssignment(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+const maxHelpAssetBytes = 10 << 20 // 10MB
+
+// AdminUploadAsset stores one image for help articles and returns a stable URL.
+func (h *HelpContent) AdminUploadAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	if h.obj == nil || !h.obj.IsActive(r.Context()) {
+		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "object storage is not configured")
+		return
+	}
+	if err := r.ParseMultipartForm(maxHelpAssetBytes + (1 << 20)); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_BODY", "invalid multipart body")
+		return
+	}
+	f, hdr, err := r.FormFile("file")
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "file is required")
+		return
+	}
+	defer f.Close()
+	body, err := io.ReadAll(io.LimitReader(f, maxHelpAssetBytes+1))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_BODY", "could not read upload")
+		return
+	}
+	if len(body) == 0 || len(body) > maxHelpAssetBytes {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "image must be between 1 byte and 10MB")
+		return
+	}
+	name := filepath.Base(strings.TrimSpace(hdr.Filename))
+	if name == "" || name == "." {
+		name = "image.bin"
+	}
+	contentType := strings.TrimSpace(hdr.Header.Get("Content-Type"))
+	if contentType == "" {
+		contentType = http.DetectContentType(body)
+	}
+	ct := strings.ToLower(contentType)
+	if !strings.HasPrefix(ct, "image/") {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "only image uploads are allowed")
+		return
+	}
+	safeName := strings.ReplaceAll(name, " ", "_")
+	objectKey := fmt.Sprintf("help-assets/%s/%s", uuid.New().String(), safeName)
+	if err := h.obj.Put(r.Context(), objectKey, contentType, body); err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not upload image to object storage")
+		return
+	}
+	var assetID uuid.UUID
+	if err := h.pool.QueryRow(r.Context(), `
+		INSERT INTO help_assets (object_key, mime_type, byte_size)
+		VALUES ($1, $2, $3)
+		RETURNING id
+	`, objectKey, contentType, int64(len(body))).Scan(&assetID); err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not save image metadata")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"id":        assetID.String(),
+			"url":       "/api/v1/help/assets/" + assetID.String(),
+			"mime_type": contentType,
+			"byte_size": len(body),
+		},
+	})
+}
+
+// AssetGet serves help image bytes by asset id.
+func (h *HelpContent) AssetGet(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	if h.obj == nil || !h.obj.IsActive(r.Context()) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "asset not found")
+		return
+	}
+	assetID, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "id")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid asset id")
+		return
+	}
+	var objectKey, mimeType string
+	if err := h.pool.QueryRow(r.Context(), `
+		SELECT object_key, mime_type
+		FROM help_assets
+		WHERE id = $1
+	`, assetID).Scan(&objectKey, &mimeType); err != nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "asset not found")
+		return
+	}
+	body, err := h.obj.GetObject(r.Context(), objectKey)
+	if err != nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "asset not found")
+		return
+	}
+	w.Header().Set("Content-Type", mimeType)
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }

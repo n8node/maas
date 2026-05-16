@@ -13,6 +13,7 @@ import {
   adminHelpPatchArticle,
   adminHelpPatchAssignment,
   adminHelpResolve,
+  adminHelpUploadAsset,
   type AdminHelpArticleDTO,
   type AdminHelpAssignmentDTO,
   type AdminHelpAudience,
@@ -24,9 +25,10 @@ import { getToken } from "@/lib/token";
 type EditorProps = {
   value: string;
   onChange: (next: string) => void;
+  onUploadImage: (file: File) => Promise<string>;
 };
 
-function HtmlEditor({ value, onChange }: EditorProps) {
+function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -58,14 +60,14 @@ function HtmlEditor({ value, onChange }: EditorProps) {
     run("insertImage", url.trim());
   };
 
-  const insertLocalImage = (file: File) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataURL = typeof reader.result === "string" ? reader.result : "";
-      if (!dataURL) return;
-      run("insertImage", dataURL);
-    };
-    reader.readAsDataURL(file);
+  const insertLocalImage = async (file: File) => {
+    try {
+      const url = await onUploadImage(file);
+      if (!url) return;
+      run("insertImage", url);
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "Image upload failed");
+    }
   };
 
   return (
@@ -119,7 +121,7 @@ function HtmlEditor({ value, onChange }: EditorProps) {
           onChange={(e) => {
             const f = e.target.files?.[0];
             e.currentTarget.value = "";
-            if (f) insertLocalImage(f);
+            if (f) void insertLocalImage(f);
           }}
         />
       </div>
@@ -435,6 +437,10 @@ export default function SuperadminHelpPage() {
               <HtmlEditor
                 value={article.content_html}
                 onChange={(next) => setArticle((prev) => (prev ? { ...prev, content_html: next } : prev))}
+                onUploadImage={async (file) => {
+                  const out = await adminHelpUploadAsset(token, file);
+                  return out.url;
+                }}
               />
             </div>
 
