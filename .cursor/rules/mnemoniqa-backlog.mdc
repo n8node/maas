@@ -14,3 +14,32 @@ Use this list when planning work. Remove or tick items here when done.
 1. **BYOK — fallback and provider-error alerts (settings exist, runtime missing)**  
    Dashboard **Language model (LLM) access** persists `fallback_to_platform` and `alert_on_provider_error` (`user_llm_settings`, `PATCH/GET /api/v1/user/llm-settings`). They are **not** read in LLM call paths today (e.g. `backend/internal/memory/llm_resolve.go` only picks BYOK vs platform; no retry on BYOK failure).  
    **To implement:** when `mode=byok` and `fallback_to_platform` is true, on transient/terminal errors from the tenant endpoint, retry the same operation via the platform chat/embed clients (and bill tokens accordingly). When `alert_on_provider_error` is true, detect repeated failures (threshold/TBD) and surface **in-app or email** notifications—reuse or extend the notifications subsystem; keep user-visible copy vendor-neutral per `mnemoniqa-llm-provider-privacy.mdc`.
+
+2. **Procedural memory spike — agent action-pattern memory (`when X -> do Y`)**  
+   Current six memory types cover facts/context/history/patterns, but do not explicitly model reusable **agent execution routines** (procedures/skills/policies). This item is a **research spike**, not a direct seventh type rollout.
+   **Goal:** validate whether storing and reusing action patterns improves task success without degrading safety.
+   **Scope (spike):**
+   - Define minimal data model for procedural rules:
+     - trigger/intent pattern (`when`),
+     - ordered action plan (`steps`),
+     - confidence + usage counters,
+     - versioning/rollback metadata.
+   - Define how rules are created:
+     - from successful agent/tool traces,
+     - from explicit operator-authored rules.
+   - Define retrieval/injection strategy during agent query loop:
+     - top-k matching procedures by trigger similarity,
+     - conflict handling with existing memory layers and system constraints.
+   - Define safety guardrails:
+     - blocklist of unsafe actions,
+     - confidence threshold before auto-apply,
+     - auditable action log for every applied procedure.
+   **DoD (spike completion):**
+   - RFC/design doc with architecture options and trade-offs (new memory type vs extension layer over Agent/Reflective).
+   - Proposed DB schema + API draft (read/write + versioning endpoints).
+   - Prototype plan for one narrow vertical slice (single scenario).
+   - Success metrics and evaluation plan:
+     - task completion lift,
+     - false-positive procedure application rate,
+     - rollback frequency / safety incidents.
+   **Priority:** low, post-current roadmap milestones; no production implementation until RFC review approved.
