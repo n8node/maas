@@ -288,6 +288,8 @@ export function FilesPageView() {
   const [attachInstanceId, setAttachInstanceId] = useState("");
   const [attachBusy, setAttachBusy] = useState(false);
   const [attachMsg, setAttachMsg] = useState<string | null>(null);
+  const [bulkAttachInstanceId, setBulkAttachInstanceId] = useState("");
+  const [bulkAttachBusy, setBulkAttachBusy] = useState(false);
 
   /** Server-side ingest jobs (queued/processing); survives page reload. */
   const [bgIngestTasks, setBgIngestTasks] = useState<FileIngestTaskDTO[]>([]);
@@ -343,6 +345,7 @@ export function FilesPageView() {
   useEffect(() => {
     if (instances.length === 0) {
       setAttachInstanceId("");
+      setBulkAttachInstanceId("");
       setUploadInstanceId(NO_ATTACH_INSTANCE);
       return;
     }
@@ -350,6 +353,7 @@ export function FilesPageView() {
       prev === NO_ATTACH_INSTANCE || instances.some((i) => i.id === prev) ? prev : NO_ATTACH_INSTANCE,
     );
     setAttachInstanceId((prev) => (prev && instances.some((i) => i.id === prev) ? prev : instances[0]!.id));
+    setBulkAttachInstanceId((prev) => (prev && instances.some((i) => i.id === prev) ? prev : instances[0]!.id));
   }, [instances]);
 
   const categoryParam = useMemo(() => {
@@ -544,6 +548,30 @@ export function FilesPageView() {
         break;
       }
     }
+  };
+
+  const onAttachSelected = async () => {
+    if (!token || selectedCount === 0 || !bulkAttachInstanceId || bulkAttachBusy) return;
+    const ids = Object.entries(selected)
+      .filter(([, v]) => v)
+      .map(([k]) => k);
+    if (ids.length === 0) return;
+    setBulkAttachBusy(true);
+    setError(null);
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await attachStoredFileRequest(token, id, { instance_id: bulkAttachInstanceId });
+      } catch {
+        failed += 1;
+      }
+    }
+    if (failed > 0) {
+      setError(`Attached ${ids.length - failed}/${ids.length} files. ${failed} failed.`);
+    }
+    clearSel();
+    await refreshAll();
+    setBulkAttachBusy(false);
   };
 
   const uploadPipelineActive = useMemo(
@@ -1081,6 +1109,29 @@ export function FilesPageView() {
             &nbsp;files selected
             <button type="button" className="btn-xs" style={{ marginLeft: 8 }} onClick={() => void onDownloadSelected()}>
               Download
+            </button>
+            <select
+              className="filter"
+              value={bulkAttachInstanceId}
+              onChange={(e) => setBulkAttachInstanceId(e.target.value)}
+              disabled={bulkAttachBusy || instances.length === 0}
+              style={{ marginLeft: 8, minWidth: 220 }}
+            >
+              {instances.length === 0 ? <option value="">No instances</option> : null}
+              {instances.map((i) => (
+                <option key={i.id} value={i.id}>
+                  {instanceLabel(i.name, i.memory_type)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn-xs dark"
+              disabled={bulkAttachBusy || !bulkAttachInstanceId || instances.length === 0}
+              onClick={() => void onAttachSelected()}
+              style={{ marginLeft: 8 }}
+            >
+              {bulkAttachBusy ? "Attaching..." : "Attach selected"}
             </button>
             <button type="button" className="btn-xs danger" onClick={() => void onBulkDelete()}>
               Delete
