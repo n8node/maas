@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -71,11 +72,22 @@ func normalizePath(path string) string {
 	if p == "" {
 		return "/"
 	}
+	if strings.HasPrefix(strings.ToLower(p), "http://") || strings.HasPrefix(strings.ToLower(p), "https://") {
+		if u, err := url.Parse(p); err == nil && strings.TrimSpace(u.Path) != "" {
+			p = u.Path
+		}
+	}
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
 		p = p[:i]
 	}
 	if !strings.HasPrefix(p, "/") {
 		p = "/" + p
+	}
+	if p == "/dashboard" {
+		p = "/"
+	}
+	if strings.HasPrefix(p, "/dashboard/") {
+		p = strings.TrimPrefix(p, "/dashboard")
 	}
 	if len(p) > 1 {
 		p = strings.TrimSuffix(p, "/")
@@ -84,6 +96,18 @@ func normalizePath(path string) string {
 		return "/"
 	}
 	return p
+}
+
+func normalizeSearchQuery(q string) string {
+	s := strings.TrimSpace(q)
+	if s == "" {
+		return ""
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") || strings.HasPrefix(s, "/") {
+		return normalizePath(s)
+	}
+	return s
 }
 
 func normalizeLocale(locale string) string {
@@ -329,7 +353,7 @@ func (h *HelpContent) AdminListArticles(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
 		return
 	}
-	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	q := normalizeSearchQuery(r.URL.Query().Get("q"))
 	locale := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("locale")))
 	status := strings.TrimSpace(strings.ToLower(r.URL.Query().Get("status")))
 	rows, err := h.pool.Query(r.Context(), `
@@ -337,7 +361,16 @@ func (h *HelpContent) AdminListArticles(w http.ResponseWriter, r *http.Request) 
 		       COALESCE((SELECT COUNT(*)::int FROM help_article_assignments x WHERE x.article_id = a.id), 0) AS assignments_count,
 		       a.updated_at
 		FROM help_articles a
-		WHERE ($1 = '' OR a.slug ILIKE '%' || $1 || '%' OR a.title ILIKE '%' || $1 || '%')
+		WHERE (
+		  $1 = ''
+		  OR a.slug ILIKE '%' || $1 || '%'
+		  OR a.title ILIKE '%' || $1 || '%'
+		  OR EXISTS (
+		    SELECT 1
+		    FROM help_article_assignments x
+		    WHERE x.article_id = a.id AND x.route_pattern ILIKE '%' || $1 || '%'
+		  )
+		)
 		  AND ($2 = '' OR a.locale = $2)
 		  AND ($3 = '' OR a.status = $3)
 		ORDER BY a.updated_at DESC

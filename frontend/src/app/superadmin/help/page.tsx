@@ -136,6 +136,35 @@ function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
   );
 }
 
+type PageCatalogItem = {
+  title: string;
+  pattern: string;
+  samplePath: string;
+  keywords: string;
+};
+
+const PAGE_CATALOG: PageCatalogItem[] = [
+  { title: "Overview", pattern: "/", samplePath: "/", keywords: "dashboard home main" },
+  { title: "Instances list", pattern: "/instances", samplePath: "/instances", keywords: "memory instances" },
+  { title: "Instance details", pattern: "/instances/:id", samplePath: "/instances/demo-id", keywords: "instance details" },
+  { title: "Files", pattern: "/files", samplePath: "/files", keywords: "uploads library storage" },
+  { title: "Tasks", pattern: "/tasks", samplePath: "/tasks", keywords: "queue jobs ingest" },
+  { title: "Agents list", pattern: "/agents", samplePath: "/agents", keywords: "agents list" },
+  { title: "Agent details", pattern: "/agents/:id", samplePath: "/agents/demo-id", keywords: "agent details workspace" },
+  { title: "Billing", pattern: "/billing", samplePath: "/billing", keywords: "plan usage payments" },
+  { title: "API keys", pattern: "/api-keys", samplePath: "/api-keys", keywords: "developer auth key" },
+  { title: "API docs", pattern: "/docs", samplePath: "/docs", keywords: "documentation quickstart" },
+  { title: "MCP Connect", pattern: "/mcp-connect", samplePath: "/mcp-connect", keywords: "mcp integration tools" },
+  { title: "LLM settings", pattern: "/settings/llm", samplePath: "/settings/llm", keywords: "byok llm provider model" },
+  { title: "Superadmin dashboard", pattern: "/superadmin", samplePath: "/superadmin", keywords: "admin overview" },
+  { title: "Superadmin users", pattern: "/superadmin/users", samplePath: "/superadmin/users", keywords: "admin users" },
+  { title: "Superadmin instances", pattern: "/superadmin/instances", samplePath: "/superadmin/instances", keywords: "admin instances" },
+  { title: "Superadmin agents", pattern: "/superadmin/agents", samplePath: "/superadmin/agents", keywords: "admin agents" },
+  { title: "Superadmin plans", pattern: "/superadmin/plans", samplePath: "/superadmin/plans", keywords: "admin plans pricing" },
+  { title: "Superadmin storage", pattern: "/superadmin/storage", samplePath: "/superadmin/storage", keywords: "admin s3 storage" },
+  { title: "Superadmin page help", pattern: "/superadmin/help", samplePath: "/superadmin/help", keywords: "admin page help docs" },
+];
+
 export default function SuperadminHelpPage() {
   const token = getToken() ?? "";
 
@@ -168,6 +197,7 @@ export default function SuperadminHelpPage() {
   const [resolveAudience, setResolveAudience] = useState<"user" | "superadmin">("user");
   const [resolveLocale, setResolveLocale] = useState("en");
   const [resolveResult, setResolveResult] = useState<string>("");
+  const [pageFinder, setPageFinder] = useState("");
 
   const loadList = useCallback(async () => {
     if (!token) return;
@@ -222,6 +252,21 @@ export default function SuperadminHelpPage() {
     if (!article) return false;
     return article.slug.trim() !== "" && article.title.trim() !== "";
   }, [article]);
+
+  const pageMatches = useMemo(() => {
+    const qv = pageFinder.trim().toLowerCase();
+    if (!qv) return PAGE_CATALOG.slice(0, 8);
+    return PAGE_CATALOG.filter((x) => {
+      const fullUrl = `https://mnemoniqa.com/dashboard${x.samplePath === "/" ? "" : x.samplePath}`.toLowerCase();
+      return (
+        x.title.toLowerCase().includes(qv) ||
+        x.pattern.toLowerCase().includes(qv) ||
+        x.samplePath.toLowerCase().includes(qv) ||
+        x.keywords.toLowerCase().includes(qv) ||
+        fullUrl.includes(qv)
+      );
+    }).slice(0, 12);
+  }, [pageFinder]);
 
   const createArticle = async () => {
     if (!token) return;
@@ -357,6 +402,41 @@ export default function SuperadminHelpPage() {
               </div>
             </button>
           ))}
+        </div>
+
+        <div className="mt-4 border-t border-border pt-4">
+          <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-subtle">Find page</div>
+          <input
+            value={pageFinder}
+            onChange={(e) => setPageFinder(e.target.value)}
+            placeholder="By title, path, or full URL"
+            className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px]"
+          />
+          <div className="mt-2 max-h-44 space-y-1 overflow-y-auto rounded-lg border border-border bg-bg2/40 p-2">
+            {pageMatches.map((p) => (
+              <button
+                key={`${p.pattern}-${p.title}`}
+                type="button"
+                className="w-full rounded-md border border-border bg-bg px-2 py-1.5 text-left hover:bg-bg2"
+                onClick={() => {
+                  setNewPattern(p.pattern);
+                  setNewMatchType(p.pattern.includes(":") ? "template" : "exact");
+                  setResolvePath(p.samplePath);
+                  if (p.pattern.startsWith("/superadmin")) {
+                    setNewAudience("superadmin");
+                    setResolveAudience("superadmin");
+                  } else {
+                    setNewAudience("user");
+                    setResolveAudience("user");
+                  }
+                }}
+              >
+                <div className="text-[12px] font-medium text-ink">{p.title}</div>
+                <div className="text-[11px] text-subtle">{p.pattern}</div>
+              </button>
+            ))}
+            {pageMatches.length === 0 ? <div className="text-[11px] text-subtle">No page match.</div> : null}
+          </div>
         </div>
 
         <div className="mt-4 border-t border-border pt-4">
