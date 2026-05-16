@@ -17,6 +17,7 @@ import {
   ServerCog,
   ShieldAlert,
   ShieldHalf,
+  Sparkles,
   TicketPercent,
   UserRound,
 } from "lucide-react";
@@ -98,6 +99,7 @@ export function getSuperadminNav(): SuperadminNavSection[] {
           badgeTone: "yellow",
         },
         { href: "/superadmin/llm-costs", label: "LLM costs", icon: ico(Activity) },
+        { href: "/superadmin/llm-platform", label: "LLM gateway", icon: ico(Sparkles) },
       ],
     },
     {

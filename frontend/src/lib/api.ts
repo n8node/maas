@@ -246,6 +246,17 @@ export async function testUserLLMSettingsConnection(
   };
 }
 
+export async function listUserLLMModels(token: string): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/user/llm-settings/models`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { models?: string[] } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list models");
+  }
+  return data.data?.models ?? [];
+}
+
 export async function listPlans(): Promise<PlanDTO[]> {
   const res = await fetch(`${API_BASE}/plans`);
   const data = (await parseJson(res)) as { data: { plans: PlanDTO[] } } & Partial<ApiErrBody>;

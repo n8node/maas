@@ -191,9 +191,11 @@ func (h *UserLLMSettings) Patch(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "base_url must be a valid http(s) URL to an OpenAI-compatible API root")
 		return
 	}
-	if ch == "" || em == "" {
-		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "chat_model and embedding_model are required for byok mode")
-		return
+	if ch == "" {
+		ch = "openai/gpt-4o-mini"
+	}
+	if em == "" {
+		em = "openai/text-embedding-3-small"
 	}
 
 	prev, err := h.repo.Get(r.Context(), p.UserID)
@@ -427,4 +429,62 @@ func (h *UserLLMSettings) TestConnection(w http.ResponseWriter, r *http.Request)
 			"checked_at":  time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 		},
 	})
+}
+
+// ListModels returns provider model ids (OpenAI-compatible /models) using saved BYOK credentials.
+func (h *UserLLMSettings) ListModels(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	row, err := h.repo.Get(r.Context(), p.UserID)
+	if err != nil || row == nil || strings.ToLower(strings.TrimSpace(row.Mode)) != "byok" || len(row.APIKeyEnc) == 0 {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "BYOK mode with a saved API key is required to list models")
+		return
+	}
+	if h.cipher == nil {
+		WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "encryption not initialized")
+		return
+	}
+	raw, err := h.cipher.Decrypt(row.APIKeyEnc)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not decrypt API key")
+		return
+	}
+	apiKey := strings.TrimSpace(string(raw))
+	baseURL := strings.TrimSpace(row.BaseURL)
+	if apiKey == "" || !validOpenAICompatibleBaseURL(baseURL) {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid saved credentials")
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, strings.TrimRight(baseURL, "/")+"/models", nil)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid base_url")
+		return
+	}
+	req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", apiKey))
+	req.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		WriteError(w, http.StatusBadGateway, "UPSTREAM_ERROR", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		WriteError(w, http.StatusBadGateway, "UPSTREAM_ERROR", "could not read models response")
+		return
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		WriteError(w, http.StatusBadGateway, "UPSTREAM_ERROR", fmt.Sprintf("provider HTTP %d", resp.StatusCode))
+		return
+	}
+	ids := extractModelIDsFromJSON(body)
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"models": ids}})
 }

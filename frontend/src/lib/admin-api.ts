@@ -480,3 +480,94 @@ export async function adminRecordManualPayment(
   if (!res.ok) throw new Error(data.error?.message ?? "payment record failed");
   return String(data.data?.payment_id ?? "");
 }
+
+export type AdminPlatformLLMDTO = {
+  enabled: boolean;
+  provider: string;
+  base_url: string;
+  has_api_key: boolean;
+  chat_model: string;
+  embedding_model: string;
+  extraction_model: string;
+  gardener_triage_model: string;
+  gardener_refactor_model: string;
+  compilation_model: string;
+  reflective_model: string;
+  audio_model: string;
+  vision_model: string;
+  last_test_ok?: boolean | null;
+  last_test_latency_ms?: number | null;
+  last_test_at?: string | null;
+  updated_at: string;
+  env_openrouter_key_present?: boolean;
+};
+
+export async function adminPlatformLLMGet(token: string): Promise<AdminPlatformLLMDTO> {
+  const res = await fetch(`${API_BASE}/admin/llm-platform`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: AdminPlatformLLMDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "load failed");
+  return data.data as AdminPlatformLLMDTO;
+}
+
+export type AdminPlatformLLMPatch = {
+  enabled?: boolean;
+  provider?: string;
+  base_url?: string;
+  api_key?: string;
+  chat_model?: string;
+  embedding_model?: string;
+  extraction_model?: string;
+  gardener_triage_model?: string;
+  gardener_refactor_model?: string;
+  compilation_model?: string;
+  reflective_model?: string;
+  audio_model?: string;
+  vision_model?: string;
+};
+
+export async function adminPlatformLLMPatch(token: string, body: AdminPlatformLLMPatch): Promise<AdminPlatformLLMDTO> {
+  const res = await fetch(`${API_BASE}/admin/llm-platform`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: AdminPlatformLLMDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "save failed");
+  return data.data as AdminPlatformLLMDTO;
+}
+
+export type AdminPlatformLLMTestResult = {
+  ok: boolean;
+  latency_ms: number;
+  status_code?: number;
+  message: string;
+  checked_at?: string;
+};
+
+export async function adminPlatformLLMTest(
+  token: string,
+  body?: { base_url?: string; api_key?: string },
+): Promise<AdminPlatformLLMTestResult> {
+  const res = await fetch(`${API_BASE}/admin/llm-platform/test`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body ?? {}),
+  });
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "test failed");
+  const d = data.data ?? {};
+  return {
+    ok: d.ok === true,
+    latency_ms: typeof d.latency_ms === "number" ? d.latency_ms : 0,
+    status_code: typeof d.status_code === "number" ? d.status_code : undefined,
+    message: typeof d.message === "string" ? d.message : "unknown",
+    checked_at: typeof d.checked_at === "string" ? d.checked_at : undefined,
+  };
+}
+
+export async function adminPlatformLLMModels(token: string): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/admin/llm-platform/models`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: { models?: string[] } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "models list failed");
+  return data.data?.models ?? [];
+}

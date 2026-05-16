@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -44,6 +45,9 @@ type Service struct {
 	gardenerRefactorModel string
 	obj                   *objectstore.Client
 	events                EventPublisher
+	platformLLMRepo       *repository.PlatformLLMSettingsRepo
+	platformMu            sync.Mutex
+	platformCached        *platformLLMResolved
 }
 
 type EventPublisher interface {

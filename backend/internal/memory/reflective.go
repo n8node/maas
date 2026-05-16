@@ -18,6 +18,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/openrouter"
 )
 
 var reflectiveAllowedStates = map[string]struct{}{
@@ -331,7 +332,15 @@ func (s *Service) rewriteReflectiveSummary(ctx context.Context, userID uuid.UUID
 		strings.Join(sig.TopicTags, ", "),
 		reflectivePreview(text, 320),
 	)
-	out, usage, err := chat.Complete(ctx, system, user)
+	override := s.chatOverrideForLLMRole(ctx, userID, "reflective")
+	var out string
+	var usage openrouter.ChatUsage
+	var err error
+	if strings.TrimSpace(override) != "" {
+		out, usage, err = chat.CompleteWithModel(ctx, override, system, user)
+	} else {
+		out, usage, err = chat.Complete(ctx, system, user)
+	}
 	if err != nil {
 		return fallbackReflectiveSummary(sig), 0, err
 	}

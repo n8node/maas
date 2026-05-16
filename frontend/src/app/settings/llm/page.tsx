@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import clsx from "clsx";
@@ -10,6 +11,7 @@ import {
   getUserLLMSettings,
   listAgents,
   listInstances,
+  listUserLLMModels,
   meRequest,
   patchUserLLMSettings,
   storedFilesOverviewRequest,
@@ -89,6 +91,7 @@ export default function LLMSettingsPage() {
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; latency_ms: number; message: string } | null>(null);
+  const [providerModels, setProviderModels] = useState<string[]>([]);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -136,6 +139,15 @@ export default function LLMSettingsPage() {
   }, [user, token, load]);
 
   useEffect(() => {
+    if (!token || draft?.mode !== "byok") return;
+    if (cfg?.last_test_ok !== true) return;
+    if (!cfg?.has_api_key) return;
+    void listUserLLMModels(token)
+      .then(setProviderModels)
+      .catch(() => setProviderModels([]));
+  }, [token, draft?.mode, cfg?.last_test_ok, cfg?.has_api_key]);
+
+  useEffect(() => {
     if (!loading && !user && !getToken()) {
       router.replace("/login");
     }
@@ -155,8 +167,8 @@ export default function LLMSettingsPage() {
           mode: "byok",
           provider: draft.provider.trim(),
           base_url: draft.base_url.trim(),
-          chat_model: draft.chat_model.trim(),
-          embedding_model: draft.embedding_model.trim(),
+          chat_model: draft.chat_model.trim() || "openai/gpt-4o-mini",
+          embedding_model: draft.embedding_model.trim() || "openai/text-embedding-3-small",
           extraction_model: draft.extraction_model.trim(),
           gardener_model: draft.gardener_model.trim(),
           compilation_model: draft.compilation_model.trim(),
@@ -189,6 +201,13 @@ export default function LLMSettingsPage() {
         api_key: draft.api_key.trim() || undefined,
       });
       setTestResult({ ok: res.ok, latency_ms: res.latency_ms, message: res.message });
+      if (res.ok && draft.mode === "byok") {
+        try {
+          setProviderModels(await listUserLLMModels(token));
+        } catch {
+          setProviderModels([]);
+        }
+      }
       await load();
     } catch (e) {
       setTestResult({
@@ -235,6 +254,7 @@ export default function LLMSettingsPage() {
   const isSuperadmin = user.role === "superadmin";
   const canUseOwnProvider = secretsOk;
   const mode = draft.mode;
+  const modelsUnlocked = cfg?.last_test_ok === true || testResult?.ok === true;
   const llmRows = billing?.usage_breakdown_recent?.rows ?? [];
   const roleTokens = (() => {
     const out = {
@@ -369,22 +389,18 @@ export default function LLMSettingsPage() {
                   </div>
                 </div>
                 <div className="section">
-                  <div className="section-head"><div className="title">Default models</div><span className="muted">Managed by platform</span></div>
-                  <div className="section-body table">
-                    {[
-                      ["Extraction (SGR)", "google/gemini-2.5-flash", "Cheap · fast"],
-                      ["Gardener", "anthropic/claude-sonnet-4", "Smart"],
-                      ["Compilation", "anthropic/claude-sonnet-4", "Smart"],
-                      ["Embeddings", "openai/text-embedding-3-large", "Required"],
-                      ["Audio transcription", "openai/whisper-1", "Optional"],
-                      ["Vision OCR", "google/gemini-2.5-flash", "Optional"],
-                    ].map(([role, model, badge]) => (
-                      <div className="row" key={role}>
-                        <div className="role">{role}</div>
-                        <div className="model">{model}</div>
-                        <div className="rtype">{badge}</div>
-                      </div>
-                    ))}
+                  <div className="section-head"><div className="title">Default models</div><span className="muted">Platform gateway</span></div>
+                  <div className="section-body">
+                    <p className="text-[12px] text-muted leading-relaxed">
+                      Model IDs for platform-managed access are set by the operator (database-backed gateway or server environment). They are not edited on this page.
+                    </p>
+                    {isSuperadmin ? (
+                      <p className="mt-2 text-[12px]">
+                        <Link className="text-[#185fa5] underline" href="/superadmin/llm-platform">
+                          Open superadmin LLM gateway settings
+                        </Link>
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               </>
@@ -435,6 +451,12 @@ export default function LLMSettingsPage() {
                 </div>
                 <div className="section">
                   <div className="section-head"><div className="title">Model mapping</div></div>
+                  {!modelsUnlocked ? (
+                    <p className="section-body border-b border-border text-[12px] text-amber-800">
+                      Run <strong>Test connection</strong> successfully to unlock model fields. Chat and embedding models default to common placeholders until you tune them.
+                    </p>
+                  ) : null}
+                  <datalist id="user-byok-models">{providerModels.map((m) => <option key={m} value={m} />)}</datalist>
                   <div className="section-body table">
                     {([
                       ["Extraction (SGR)", "cheap, low reasoning", "extraction_model"],
@@ -449,10 +471,12 @@ export default function LLMSettingsPage() {
                       <div className="row input" key={key}>
                         <div className="role">{role}<span>{hint}</span></div>
                         <input
+                          list="user-byok-models"
                           className="model-input"
                           value={draft[key]}
+                          disabled={!modelsUnlocked}
                           onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                          placeholder="model-name"
+                          placeholder="model-id"
                         />
                         <div className="rtype">Mapped</div>
                       </div>

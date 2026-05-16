@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/n8node/maas/backend/internal/billing"
+	"github.com/n8node/maas/backend/internal/openrouter"
 )
 
 const ragSynthMaxPassageRunes = 1200
@@ -54,7 +55,15 @@ Rules:
 
 	user := fmt.Sprintf("Question:\n%s\n\nPassages:\n%s", strings.TrimSpace(question), passages)
 
-	out, usage, err := chat.Complete(ctx, system, user)
+	override := s.chatOverrideForLLMRole(ctx, userID, "rag_synthesis")
+	var out string
+	var usage openrouter.ChatUsage
+	var err error
+	if strings.TrimSpace(override) != "" {
+		out, usage, err = chat.CompleteWithModel(ctx, override, system, user)
+	} else {
+		out, usage, err = chat.Complete(ctx, system, user)
+	}
 	if err != nil {
 		return "", 0, err
 	}

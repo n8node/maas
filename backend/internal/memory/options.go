@@ -44,6 +44,14 @@ func WithUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecre
 	}
 }
 
+// WithPlatformLLMSuperadmin stores superadmin-managed platform LLM credentials in the database (optional).
+func WithPlatformLLMSuperadmin(repo *repository.PlatformLLMSettingsRepo) ServiceOption {
+	return func(s *Service) {
+		s.platformLLMRepo = repo
+	}
+}
+
+// WithEventPublisher wires webhook/event dispatch for memory lifecycle notifications.
 func WithEventPublisher(pub EventPublisher) ServiceOption {
 	return func(s *Service) {
 		s.events = pub

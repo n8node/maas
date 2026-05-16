@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/openrouter"
 )
 
 type extractedConceptLite struct {
@@ -239,7 +240,15 @@ Use UTF-8. At most 12 items. Use clear, non-overlapping titles. If nothing usefu
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
 	}
-	out, usage, err := chat.Complete(ctx, system, user)
+	override := s.chatOverrideForLLMRole(ctx, userID, "extraction")
+	var out string
+	var usage openrouter.ChatUsage
+	var err error
+	if strings.TrimSpace(override) != "" {
+		out, usage, err = chat.CompleteWithModel(ctx, override, system, user)
+	} else {
+		out, usage, err = chat.Complete(ctx, system, user)
+	}
 	if err != nil {
 		_ = s.wikiLog(ctx, inst.ID, "extraction", "extract.failed", "source", &sourceID, map[string]any{"error": err.Error()}, "")
 		return nil, 0, err

@@ -14,6 +14,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/platformsettings"
 )
 
@@ -164,7 +165,15 @@ func (s *Service) graphLLMExtract(ctx context.Context, userID uuid.UUID, plainTe
 	if len(user) > 12000 {
 		user = user[:12000] + "…"
 	}
-	outStr, usage, err := chat.Complete(ctx, system, user)
+	override := s.chatOverrideForLLMRole(ctx, userID, "extraction")
+	var outStr string
+	var usage openrouter.ChatUsage
+	var err error
+	if strings.TrimSpace(override) != "" {
+		outStr, usage, err = chat.CompleteWithModel(ctx, override, system, user)
+	} else {
+		outStr, usage, err = chat.Complete(ctx, system, user)
+	}
 	if err != nil {
 		return empty, 0, err
 	}

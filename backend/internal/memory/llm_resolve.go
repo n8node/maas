@@ -42,11 +42,18 @@ func (s *Service) userUsesBYOK(ctx context.Context, userID uuid.UUID) bool {
 		strings.TrimSpace(row.EmbeddingModel) != ""
 }
 
-// chatForUser returns the chat client for this user (BYOK when configured and valid, else platform).
+// chatForUser returns the chat client for this user (BYOK when configured and valid, else platform DB or env).
 func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter.ChatClient {
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" && strings.TrimSpace(row.ChatModel) != "" {
 		return openrouter.NewChatClientRaw(row.BaseURL, key, row.ChatModel)
+	}
+	if p := s.resolvePlatformLLM(ctx); p.useDB {
+		chatModel := strings.TrimSpace(p.chatModel)
+		if chatModel == "" {
+			chatModel = "openai/gpt-4o-mini"
+		}
+		return openrouter.NewChatClientRaw(p.baseURL, p.apiKey, chatModel)
 	}
 	return s.chat
 }
@@ -56,6 +63,13 @@ func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openroute
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" && strings.TrimSpace(row.EmbeddingModel) != "" {
 		return openrouter.NewEmbeddingClientRaw(row.BaseURL, key, row.EmbeddingModel, openrouter.DefaultEmbedDim())
+	}
+	if p := s.resolvePlatformLLM(ctx); p.useDB {
+		emb := strings.TrimSpace(p.embeddingModel)
+		if emb == "" {
+			emb = "openai/text-embedding-3-small"
+		}
+		return openrouter.NewEmbeddingClientRaw(p.baseURL, p.apiKey, emb, openrouter.DefaultEmbedDim())
 	}
 	return s.embed
 }
@@ -68,27 +82,91 @@ func (s *Service) billPlatformTokens(ctx context.Context, userID uuid.UUID, amou
 	return s.bill.ConsumeTokensWithUsage(ctx, userID, amount, ledger)
 }
 
-// gardenerChatModelForUser returns BYOK chat model id when active (for CompleteWithModel override).
-func (s *Service) gardenerChatModelForUser(ctx context.Context, userID uuid.UUID) string {
+// chatOverrideForLLMRole returns an explicit model id for CompleteWithModel when configured (BYOK or platform DB).
+func (s *Service) chatOverrideForLLMRole(ctx context.Context, userID uuid.UUID, role string) string {
+	role = strings.ToLower(strings.TrimSpace(role))
 	row, key, err := s.resolveBYOK(ctx, userID)
-	if err == nil && row != nil && key != "" && strings.TrimSpace(row.ChatModel) != "" {
-		return strings.TrimSpace(row.ChatModel)
+	if err == nil && row != nil && key != "" {
+		switch role {
+		case "extraction":
+			if v := strings.TrimSpace(row.ExtractionModel); v != "" {
+				return v
+			}
+		case "compilation", "rag_synthesis":
+			if v := strings.TrimSpace(row.CompilationModel); v != "" {
+				return v
+			}
+		case "reflective":
+			if v := strings.TrimSpace(row.ReflectiveModel); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	p := s.resolvePlatformLLM(ctx)
+	if !p.useDB {
+		return ""
+	}
+	switch role {
+	case "extraction":
+		if v := strings.TrimSpace(p.extractionModel); v != "" {
+			return v
+		}
+	case "compilation", "rag_synthesis":
+		if v := strings.TrimSpace(p.compilationModel); v != "" {
+			return v
+		}
+	case "reflective":
+		if v := strings.TrimSpace(p.reflectiveModel); v != "" {
+			return v
+		}
 	}
 	return ""
 }
 
-// gardenerTriageModelForCall uses the tenant chat model when BYOK is active; otherwise platform gardener/chat defaults.
+// gardenerTriageModelForCall picks the Phase 0 model for this caller context.
 func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UUID) string {
-	if m := s.gardenerChatModelForUser(ctx, userID); m != "" {
-		return m
+	row, key, err := s.resolveBYOK(ctx, userID)
+	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" {
+		if g := strings.TrimSpace(row.GardenerModel); g != "" {
+			return g
+		}
+		if c := strings.TrimSpace(row.ChatModel); c != "" {
+			return c
+		}
+	}
+	if p := s.resolvePlatformLLM(ctx); p.useDB {
+		if g := strings.TrimSpace(p.gardenerTriage); g != "" {
+			return g
+		}
+		if c := strings.TrimSpace(p.chatModel); c != "" {
+			return c
+		}
 	}
 	return s.gardenerTriageModelResolved()
 }
 
-// gardenerRefactorModelForCall same as gardenerTriageModelForCall but for refactor step.
+// gardenerRefactorModelForCall picks the Phase 1 / refactor model for this caller context.
 func (s *Service) gardenerRefactorModelForCall(ctx context.Context, userID uuid.UUID) string {
-	if m := s.gardenerChatModelForUser(ctx, userID); m != "" {
-		return m
+	row, key, err := s.resolveBYOK(ctx, userID)
+	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" {
+		if g := strings.TrimSpace(row.GardenerModel); g != "" {
+			return g
+		}
+		if c := strings.TrimSpace(row.ChatModel); c != "" {
+			return c
+		}
+	}
+	if p := s.resolvePlatformLLM(ctx); p.useDB {
+		if g := strings.TrimSpace(p.gardenerRefactor); g != "" {
+			return g
+		}
+		if g := strings.TrimSpace(p.gardenerTriage); g != "" {
+			return g
+		}
+		if c := strings.TrimSpace(p.chatModel); c != "" {
+			return c
+		}
 	}
 	return s.gardenerRefactorModelResolved()
 }

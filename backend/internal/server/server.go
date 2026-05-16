@@ -66,6 +66,7 @@ func New(opts Options) http.Handler {
 	keysH := handler.NewAPIKeys(opts.Config, keyRepo)
 	billH := handler.NewBilling(bill)
 	llmUserRepo := repository.NewUserLLMSettingsRepo(opts.Pool)
+	platformLLMRepo := repository.NewPlatformLLMSettingsRepo(opts.Pool)
 	var llmCipher *usersecrets.Cipher
 	llmSecretsDedicated := false
 	if k := strings.TrimSpace(opts.Config.UserLLMSecretsKey); k != "" {
@@ -107,6 +108,7 @@ func New(opts Options) http.Handler {
 	var memOpts []memory.ServiceOption
 	memOpts = append(memOpts, memory.WithObjectStore(objStore))
 	memOpts = append(memOpts, memory.WithUserLLMSettings(llmUserRepo, llmCipher))
+	memOpts = append(memOpts, memory.WithPlatformLLMSuperadmin(platformLLMRepo))
 	memOpts = append(memOpts, memory.WithEventPublisher(webhookDispatcher))
 	if strings.TrimSpace(opts.Config.OpenRouterAPIKey) != "" {
 		memOpts = append(memOpts, memory.WithEmbedder(openrouter.NewEmbeddingClient(opts.Config)))
@@ -122,6 +124,7 @@ func New(opts Options) http.Handler {
 		memOpts = append(memOpts, memory.WithGardenerModels(gt, gr))
 	}
 	memSvc := memory.NewService(opts.Pool, bill, memOpts...)
+	platformLLMAdm := handler.NewAdminPlatformLLM(opts.Config, platformLLMRepo, llmCipher, memSvc, auditRepo)
 	if opts.Logger != nil {
 		go func() {
 			if err := memSvc.RecoverFileIngestTasks(context.Background()); err != nil {
@@ -162,6 +165,7 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Get("/user/llm-settings", userLLMH.Get)
 		r.With(authRoute).Patch("/user/llm-settings", userLLMH.Patch)
 		r.With(authRoute).Post("/user/llm-settings/test", userLLMH.TestConnection)
+		r.With(authRoute).Get("/user/llm-settings/models", userLLMH.ListModels)
 
 		r.With(authRoute).Get("/billing/me", billH.Me)
 		r.With(authRoute).Post("/billing/subscribe", billH.Subscribe)
@@ -304,6 +308,10 @@ func New(opts Options) http.Handler {
 			r.Get("/payments", billAdm.ListPayments)
 			r.Get("/llm/graph-ingest-system-prompt", llmPromptsAdm.GetGraphIngestSystemPrompt)
 			r.Patch("/llm/graph-ingest-system-prompt", llmPromptsAdm.PatchGraphIngestSystemPrompt)
+			r.Get("/llm-platform", platformLLMAdm.Get)
+			r.Patch("/llm-platform", platformLLMAdm.Patch)
+			r.Post("/llm-platform/test", platformLLMAdm.TestConnection)
+			r.Get("/llm-platform/models", platformLLMAdm.Models)
 
 			r.Get("/overview", adm.Overview)
 			r.Get("/users", adm.UsersList)
