@@ -1,18 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
+import { HelpCircle } from "lucide-react";
 
 import {
   billingMeRequest,
   deleteAgent,
   listAgents,
   listInstances,
+  resolvePageHelp,
   type AgentDTO,
   type MemoryInstanceDTO,
 } from "@/lib/api";
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 
 /** Matches design/17-agents-list.html :root */
 const C = {
@@ -106,6 +109,7 @@ type Props = {
 
 export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: Props) {
   const router = useRouter();
+  const pathname = usePathname();
   const [agents, setAgents] = useState<AgentDTO[]>([]);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [planMaxAgents, setPlanMaxAgents] = useState<number>(1);
@@ -115,6 +119,8 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<FilterKey>("all");
   const [sort, setSort] = useState<SortKey>("recent");
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -144,6 +150,21 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!token || !pathname) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHasHelpForPage(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHasHelpForPage(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   const agentCap = planMaxAgents;
   const unlimitedAgents = agentCap >= 100000;
@@ -233,6 +254,16 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
           Agents
         </span>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium"
+            style={{ borderColor: C.border2, color: C.text, backgroundColor: C.bg }}
+          >
+            <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            What is this?
+            {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+          </button>
           <Link
             href="/agents/new"
             aria-disabled={reachedAgentLimit}
@@ -746,6 +777,7 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
           </>
         )}
       </div>
+      <PageHelpDrawer open={helpOpen} path={pathname ?? "/agents"} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }
