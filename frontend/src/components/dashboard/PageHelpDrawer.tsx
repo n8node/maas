@@ -62,7 +62,12 @@ export function PageHelpDrawer({ open, path, onClose }: Props) {
         )}
         aria-label="Page help"
       >
-        <div className="flex items-start gap-2 border-b border-border px-5 py-4">
+        <div
+          className={clsx(
+            "flex items-start gap-2 border-b border-border px-5 py-4 transition-all duration-200 ease-out",
+            open ? "translate-y-0 opacity-100" : "translate-y-1 opacity-0",
+          )}
+        >
           <div className="min-w-0 flex-1">
             <div className="text-[15px] font-medium text-ink">Page guide</div>
             <div className="mt-1 text-[11px] text-subtle">{normalizedPath}</div>
@@ -75,7 +80,12 @@ export function PageHelpDrawer({ open, path, onClose }: Props) {
             Close
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div
+          className={clsx(
+            "min-h-0 flex-1 overflow-y-auto px-6 py-5 transition-all duration-200 ease-out",
+            open ? "translate-y-0 opacity-100 delay-75" : "translate-y-1 opacity-0",
+          )}
+        >
           {loading ? <p className="text-[13px] text-muted">Loading help…</p> : null}
           {!loading && error ? (
             <div className="rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">{error}</div>
