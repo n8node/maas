@@ -28,7 +28,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   const [storedFilesCount, setStoredFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
   const [helpOpen, setHelpOpen] = useState(false);
-  const [helpAvailable, setHelpAvailable] = useState(false);
+  const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -60,10 +60,10 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
     let canceled = false;
     resolvePageHelp(token, pathname)
       .then((d) => {
-        if (!canceled) setHelpAvailable(d.found === true);
+        if (!canceled) setHasHelpForPage(d.found === true);
       })
       .catch(() => {
-        if (!canceled) setHelpAvailable(false);
+        if (!canceled) setHasHelpForPage(false);
       });
     return () => {
       canceled = true;
@@ -87,16 +87,15 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
           <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
             <div className="text-[15px] font-medium text-ink">{title}</div>
             <div className="flex items-center gap-2">
-              {helpAvailable ? (
-                <button
-                  type="button"
-                  onClick={() => setHelpOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
-                >
-                  <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-                  What is this?
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => setHelpOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+              >
+                <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                What is this?
+                {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
+              </button>
               {headerRight}
             </div>
           </header>
