@@ -529,14 +529,6 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
                           >
                             Query
                           </Link>
-                          <button
-                            type="button"
-                            className="rounded-md border bg-transparent px-2.5 py-1 text-[11px] hover:bg-bg2"
-                            style={{ borderColor: C.border2, color: C.text2, borderRadius: "5px" }}
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            ⋯
-                          </button>
                         </div>
                       </div>
 
