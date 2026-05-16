@@ -138,6 +138,7 @@ func New(opts Options) http.Handler {
 	snapshotsH := handler.NewSnapshots(snapshotSvc)
 	mcpConnectSvc := mcpconnect.NewService(opts.Pool)
 	mcpConnectH := handler.NewMCPConnect(mcpConnectSvc)
+	helpContentH := handler.NewHelpContent(opts.Pool)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
@@ -288,6 +289,7 @@ func New(opts Options) http.Handler {
 			r.Post("/connections/{id}/revoke", mcpConnectH.RevokeConnection)
 			r.Get("/logs", mcpConnectH.ListLogs)
 		})
+		r.With(authRoute).Get("/help/resolve", helpContentH.Resolve)
 
 		r.With(authRoute, appmw.RequireSuperAdmin).Get("/admin/ping", handler.AdminPing)
 
@@ -336,6 +338,16 @@ func New(opts Options) http.Handler {
 			r.Get("/workers/status", adm.WorkersStatus)
 			r.Get("/audit-log", adm.AuditList)
 			r.Get("/usage/export.csv", adm.UsageExport)
+			r.Get("/help/articles", helpContentH.AdminListArticles)
+			r.Post("/help/articles", helpContentH.AdminCreateArticle)
+			r.Get("/help/articles/{id}", helpContentH.AdminGetArticle)
+			r.Patch("/help/articles/{id}", helpContentH.AdminPatchArticle)
+			r.Delete("/help/articles/{id}", helpContentH.AdminDeleteArticle)
+			r.Get("/help/articles/{id}/assignments", helpContentH.AdminListAssignments)
+			r.Post("/help/articles/{id}/assignments", helpContentH.AdminCreateAssignment)
+			r.Patch("/help/assignments/{assignmentId}", helpContentH.AdminPatchAssignment)
+			r.Delete("/help/assignments/{assignmentId}", helpContentH.AdminDeleteAssignment)
+			r.Post("/help/resolve", helpContentH.AdminResolve)
 		})
 	})
 

@@ -18,6 +18,7 @@ import {
   ShieldAlert,
   ShieldHalf,
   Sparkles,
+  CircleHelp,
   TicketPercent,
   UserRound,
 } from "lucide-react";
@@ -108,6 +109,7 @@ export function getSuperadminNav(): SuperadminNavSection[] {
         { href: "/superadmin/flags", label: "Feature flags", icon: ico(Flag) },
         { href: "/superadmin/storage", label: "Object storage (S3)", icon: ico(Cloud) },
         { href: "/superadmin/system-prompt", label: "System prompt", icon: ico(FileText) },
+        { href: "/superadmin/help", label: "Page help", icon: ico(CircleHelp) },
         { href: "/superadmin/security", label: "Content & safety", icon: ico(ShieldAlert) },
         { href: "/superadmin/audit-log", label: "Audit log", icon: ico(ScrollText) },
         { href: "/superadmin/health", label: "System health", icon: ico(ServerCog) },

@@ -30,6 +30,7 @@ type Props = {
   storedFilesCount?: number | null;
   isSuperadmin?: boolean;
   onLogout?: () => void;
+  onHelpClick?: () => void;
 };
 
 export function DashboardSidebar({
@@ -40,6 +41,7 @@ export function DashboardSidebar({
   storedFilesCount = null,
   isSuperadmin,
   onLogout,
+  onHelpClick,
 }: Props) {
   const pathname = usePathname();
   const homeActive = pathname === "/";
@@ -58,7 +60,16 @@ export function DashboardSidebar({
     <aside className="fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg">
       <div className="flex items-center gap-2 border-b border-border px-5 pb-4 pt-5">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ink">{logoIcon}</div>
-        <span className="text-sm font-medium text-ink">Mnemoniqa</span>
+        <span className="min-w-0 flex-1 text-sm font-medium text-ink">Mnemoniqa</span>
+        <button
+          type="button"
+          onClick={onHelpClick}
+          title="Page help"
+          aria-label="Open page help"
+          className="flex h-6 w-6 items-center justify-center rounded-md border border-border2 bg-bg text-[13px] font-semibold text-muted hover:bg-bg2 hover:text-ink"
+        >
+          ?
+        </button>
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-3 text-[13px]">
         <Link

@@ -3798,3 +3798,42 @@ export async function listMCPCallLogs(
   }
   return Array.isArray(data.data) ? data.data : [];
 }
+
+export type PageHelpResolvedDTO = {
+  path: string;
+  found: boolean;
+  article?: {
+    id: string;
+    slug: string;
+    title: string;
+    locale: string;
+    content_html: string;
+    updated_at: string;
+  };
+  assignment?: {
+    id: string;
+    match_type: "exact" | "template" | "prefix" | "global";
+    route_pattern: string;
+    audience: "user" | "superadmin" | "both";
+    priority: number;
+  };
+};
+
+export async function resolvePageHelp(token: string, path: string, locale?: string): Promise<PageHelpResolvedDTO> {
+  const qs = new URLSearchParams();
+  qs.set("path", path);
+  if (locale && locale.trim() !== "") {
+    qs.set("locale", locale.trim());
+  }
+  const res = await fetch(`${API_BASE}/help/resolve?${qs.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: PageHelpResolvedDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load page help");
+  }
+  if (!data.data) {
+    throw new Error("Invalid page help response");
+  }
+  return data.data;
+}

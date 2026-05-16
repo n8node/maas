@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
+import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { billingMeRequest, listAgents, listInstances, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
@@ -25,6 +26,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   const [agentCount, setAgentCount] = useState(0);
   const [storedFilesCount, setStoredFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
+  const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -61,6 +63,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         storedFilesCount={storedFilesCount}
         isSuperadmin={user.role === "superadmin"}
         onLogout={onLogout}
+        onHelpClick={() => setHelpOpen(true)}
       />
       <div className="flex min-h-screen flex-col">
         <ImpersonationBar />
@@ -72,6 +75,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         ) : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
       </div>
+      <PageHelpDrawer open={helpOpen} path={pathname} onClose={() => setHelpOpen(false)} />
     </div>
   );
 }

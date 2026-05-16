@@ -20,6 +20,7 @@ export function superadminTitle(pathname: string): string {
     "/superadmin/flags": "Feature flags",
     "/superadmin/storage": "Object storage",
     "/superadmin/system-prompt": "System prompt",
+    "/superadmin/help": "Page help",
     "/superadmin/security": "Content & safety",
     "/superadmin/health": "System health",
     "/superadmin/analytics": "Analytics",

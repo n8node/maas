@@ -571,3 +571,200 @@ export async function adminPlatformLLMModels(token: string): Promise<string[]> {
   if (!res.ok) throw new Error(data.error?.message ?? "models list failed");
   return data.data?.models ?? [];
 }
+
+export type AdminHelpMatchType = "exact" | "template" | "prefix" | "global";
+export type AdminHelpAudience = "user" | "superadmin" | "both";
+export type AdminHelpStatus = "draft" | "published" | "archived";
+
+export type AdminHelpArticleListRowDTO = {
+  id: string;
+  slug: string;
+  title: string;
+  locale: string;
+  status: AdminHelpStatus;
+  assignments_count: number;
+  updated_at: string;
+};
+
+export type AdminHelpArticleDTO = {
+  id: string;
+  slug: string;
+  title: string;
+  locale: string;
+  status: AdminHelpStatus;
+  content_html: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminHelpAssignmentDTO = {
+  id: string;
+  article_id: string;
+  match_type: AdminHelpMatchType;
+  route_pattern: string;
+  audience: AdminHelpAudience;
+  priority: number;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminHelpResolveDTO = {
+  found: boolean;
+  path: string;
+  article_id?: string;
+  title?: string;
+  slug?: string;
+  locale?: string;
+  status?: AdminHelpStatus;
+  assignment?: {
+    id: string;
+    match_type: AdminHelpMatchType;
+    route_pattern: string;
+    audience: AdminHelpAudience;
+    priority: number;
+  };
+};
+
+export async function adminHelpListArticles(
+  token: string,
+  params?: { q?: string; locale?: string; status?: string },
+): Promise<AdminHelpArticleListRowDTO[]> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set("q", params.q);
+  if (params?.locale) qs.set("locale", params.locale);
+  if (params?.status) qs.set("status", params.status);
+  const res = await fetch(`${API_BASE}/admin/help/articles${qs.size ? `?${qs.toString()}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: AdminHelpArticleListRowDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "help articles failed");
+  return data.data ?? [];
+}
+
+export async function adminHelpCreateArticle(
+  token: string,
+  body: { slug: string; title: string; locale: string; status: AdminHelpStatus; content_html: string },
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/admin/help/articles`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { id?: string } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "create article failed");
+  return String(data.data?.id ?? "");
+}
+
+export async function adminHelpGetArticle(token: string, id: string): Promise<AdminHelpArticleDTO> {
+  const res = await fetch(`${API_BASE}/admin/help/articles/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: AdminHelpArticleDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "load article failed");
+  return data.data as AdminHelpArticleDTO;
+}
+
+export async function adminHelpPatchArticle(
+  token: string,
+  id: string,
+  body: Partial<{ slug: string; title: string; locale: string; status: AdminHelpStatus; content_html: string }>,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/help/articles/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "save article failed");
+  }
+}
+
+export async function adminHelpDeleteArticle(token: string, id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/help/articles/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "delete article failed");
+  }
+}
+
+export async function adminHelpListAssignments(token: string, articleID: string): Promise<AdminHelpAssignmentDTO[]> {
+  const res = await fetch(`${API_BASE}/admin/help/articles/${encodeURIComponent(articleID)}/assignments`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: AdminHelpAssignmentDTO[] } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "load assignments failed");
+  return data.data ?? [];
+}
+
+export async function adminHelpCreateAssignment(
+  token: string,
+  articleID: string,
+  body: {
+    match_type: AdminHelpMatchType;
+    route_pattern: string;
+    audience: AdminHelpAudience;
+    priority: number;
+    enabled: boolean;
+  },
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/admin/help/articles/${encodeURIComponent(articleID)}/assignments`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: { id?: string } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "create assignment failed");
+  return String(data.data?.id ?? "");
+}
+
+export async function adminHelpPatchAssignment(
+  token: string,
+  assignmentID: string,
+  body: Partial<{
+    match_type: AdminHelpMatchType;
+    route_pattern: string;
+    audience: AdminHelpAudience;
+    priority: number;
+    enabled: boolean;
+  }>,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/help/assignments/${encodeURIComponent(assignmentID)}`, {
+    method: "PATCH",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "save assignment failed");
+  }
+}
+
+export async function adminHelpDeleteAssignment(token: string, assignmentID: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/help/assignments/${encodeURIComponent(assignmentID)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as ApiErr;
+    throw new Error(data.error?.message ?? "delete assignment failed");
+  }
+}
+
+export async function adminHelpResolve(
+  token: string,
+  body: { path: string; audience: "user" | "superadmin"; locale: string; include_drafts?: boolean },
+): Promise<AdminHelpResolveDTO> {
+  const res = await fetch(`${API_BASE}/admin/help/resolve`, {
+    method: "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as { data?: AdminHelpResolveDTO } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "resolve failed");
+  return (data.data ?? { found: false, path: body.path }) as AdminHelpResolveDTO;
+}

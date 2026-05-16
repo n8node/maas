@@ -1,0 +1,647 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import {
+  adminHelpCreateArticle,
+  adminHelpCreateAssignment,
+  adminHelpDeleteArticle,
+  adminHelpDeleteAssignment,
+  adminHelpGetArticle,
+  adminHelpListArticles,
+  adminHelpListAssignments,
+  adminHelpPatchArticle,
+  adminHelpPatchAssignment,
+  adminHelpResolve,
+  type AdminHelpArticleDTO,
+  type AdminHelpAssignmentDTO,
+  type AdminHelpAudience,
+  type AdminHelpMatchType,
+  type AdminHelpStatus,
+} from "@/lib/admin-api";
+import { getToken } from "@/lib/token";
+
+type EditorProps = {
+  value: string;
+  onChange: (next: string) => void;
+};
+
+function HtmlEditor({ value, onChange }: EditorProps) {
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    if (el.innerHTML !== value) {
+      el.innerHTML = value;
+    }
+  }, [value]);
+
+  const run = (cmd: string, arg?: string) => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    document.execCommand(cmd, false, arg);
+    onChange(el.innerHTML);
+  };
+
+  const insertLink = () => {
+    const url = window.prompt("Enter URL", "https://");
+    if (!url) return;
+    run("createLink", url.trim());
+  };
+
+  const insertImageUrl = () => {
+    const url = window.prompt("Image URL", "https://");
+    if (!url) return;
+    run("insertImage", url.trim());
+  };
+
+  const insertLocalImage = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataURL = typeof reader.result === "string" ? reader.result : "";
+      if (!dataURL) return;
+      run("insertImage", dataURL);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <div className="rounded-lg border border-border2 bg-bg">
+      <div className="flex flex-wrap gap-1 border-b border-border px-2 py-1.5">
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={() => run("bold")}>
+          Bold
+        </button>
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={() => run("italic")}>
+          Italic
+        </button>
+        <button
+          type="button"
+          className="rounded border border-border2 px-2 py-1 text-[11px]"
+          onClick={() => run("insertUnorderedList")}
+        >
+          List
+        </button>
+        <button
+          type="button"
+          className="rounded border border-border2 px-2 py-1 text-[11px]"
+          onClick={() => run("formatBlock", "h2")}
+        >
+          H2
+        </button>
+        <button
+          type="button"
+          className="rounded border border-border2 px-2 py-1 text-[11px]"
+          onClick={() => run("formatBlock", "h3")}
+        >
+          H3
+        </button>
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={insertLink}>
+          Link
+        </button>
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={insertImageUrl}>
+          Image URL
+        </button>
+        <button
+          type="button"
+          className="rounded border border-border2 px-2 py-1 text-[11px]"
+          onClick={() => imageInputRef.current?.click()}
+        >
+          Upload image
+        </button>
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.currentTarget.value = "";
+            if (f) insertLocalImage(f);
+          }}
+        />
+      </div>
+      <div
+        ref={editorRef}
+        contentEditable
+        suppressContentEditableWarning
+        onInput={() => onChange(editorRef.current?.innerHTML ?? "")}
+        className="min-h-[320px] px-3 py-2 text-[13px] leading-relaxed text-ink focus:outline-none"
+      />
+    </div>
+  );
+}
+
+export default function SuperadminHelpPage() {
+  const token = getToken() ?? "";
+
+  const [list, setList] = useState<AdminHelpArticleDTO[]>([]);
+  const [loadingList, setLoadingList] = useState(true);
+  const [listErr, setListErr] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("");
+  const [localeFilter, setLocaleFilter] = useState<string>("");
+
+  const [selectedID, setSelectedID] = useState<string>("");
+  const [article, setArticle] = useState<AdminHelpArticleDTO | null>(null);
+  const [assignments, setAssignments] = useState<AdminHelpAssignmentDTO[]>([]);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [detailErr, setDetailErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [createSlug, setCreateSlug] = useState("");
+  const [createTitle, setCreateTitle] = useState("");
+  const [createLocale, setCreateLocale] = useState<"en" | "ru">("en");
+
+  const [newMatchType, setNewMatchType] = useState<AdminHelpMatchType>("exact");
+  const [newPattern, setNewPattern] = useState("/");
+  const [newAudience, setNewAudience] = useState<AdminHelpAudience>("both");
+  const [newPriority, setNewPriority] = useState(0);
+  const [newEnabled, setNewEnabled] = useState(true);
+  const [assignBusy, setAssignBusy] = useState(false);
+
+  const [resolvePath, setResolvePath] = useState("/instances");
+  const [resolveAudience, setResolveAudience] = useState<"user" | "superadmin">("user");
+  const [resolveLocale, setResolveLocale] = useState("en");
+  const [resolveResult, setResolveResult] = useState<string>("");
+
+  const loadList = useCallback(async () => {
+    if (!token) return;
+    setLoadingList(true);
+    setListErr(null);
+    try {
+      const rows = await adminHelpListArticles(token, {
+        q: q.trim() || undefined,
+        locale: localeFilter || undefined,
+        status: statusFilter || undefined,
+      });
+      const full = await Promise.all(rows.map((x) => adminHelpGetArticle(token, x.id)));
+      setList(full);
+      if (!selectedID && full.length > 0) {
+        setSelectedID(full[0]!.id);
+      }
+    } catch (e) {
+      setListErr(e instanceof Error ? e.message : "Could not load help articles");
+    } finally {
+      setLoadingList(false);
+    }
+  }, [token, q, localeFilter, statusFilter, selectedID]);
+
+  const loadSelected = useCallback(async () => {
+    if (!token || !selectedID) {
+      setArticle(null);
+      setAssignments([]);
+      return;
+    }
+    setLoadingDetail(true);
+    setDetailErr(null);
+    try {
+      const [a, asn] = await Promise.all([adminHelpGetArticle(token, selectedID), adminHelpListAssignments(token, selectedID)]);
+      setArticle(a);
+      setAssignments(asn);
+    } catch (e) {
+      setDetailErr(e instanceof Error ? e.message : "Could not load article details");
+    } finally {
+      setLoadingDetail(false);
+    }
+  }, [token, selectedID]);
+
+  useEffect(() => {
+    void loadList();
+  }, [loadList]);
+
+  useEffect(() => {
+    void loadSelected();
+  }, [loadSelected]);
+
+  const canSave = useMemo(() => {
+    if (!article) return false;
+    return article.slug.trim() !== "" && article.title.trim() !== "";
+  }, [article]);
+
+  const createArticle = async () => {
+    if (!token) return;
+    const slug = createSlug.trim().toLowerCase();
+    const title = createTitle.trim();
+    if (!slug || !title) return;
+    try {
+      const id = await adminHelpCreateArticle(token, {
+        slug,
+        title,
+        locale: createLocale,
+        status: "draft",
+        content_html: `<h2>${title}</h2><p>Write help text here.</p>`,
+      });
+      setCreateSlug("");
+      setCreateTitle("");
+      await loadList();
+      setSelectedID(id);
+    } catch (e) {
+      setListErr(e instanceof Error ? e.message : "Could not create article");
+    }
+  };
+
+  const saveArticle = async () => {
+    if (!token || !article || !canSave) return;
+    setSaving(true);
+    setDetailErr(null);
+    try {
+      await adminHelpPatchArticle(token, article.id, {
+        slug: article.slug,
+        title: article.title,
+        locale: article.locale,
+        status: article.status,
+        content_html: article.content_html,
+      });
+      await loadList();
+      await loadSelected();
+    } catch (e) {
+      setDetailErr(e instanceof Error ? e.message : "Could not save article");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createAssignment = async () => {
+    if (!token || !article) return;
+    setAssignBusy(true);
+    try {
+      await adminHelpCreateAssignment(token, article.id, {
+        match_type: newMatchType,
+        route_pattern: newPattern,
+        audience: newAudience,
+        priority: Number.isFinite(newPriority) ? newPriority : 0,
+        enabled: newEnabled,
+      });
+      setNewPattern("/");
+      await loadSelected();
+    } catch (e) {
+      setDetailErr(e instanceof Error ? e.message : "Could not create assignment");
+    } finally {
+      setAssignBusy(false);
+    }
+  };
+
+  const removeArticle = async () => {
+    if (!token || !article) return;
+    if (!window.confirm("Delete this help article?")) return;
+    try {
+      await adminHelpDeleteArticle(token, article.id);
+      setSelectedID("");
+      await loadList();
+    } catch (e) {
+      setDetailErr(e instanceof Error ? e.message : "Could not delete article");
+    }
+  };
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <section className="rounded-[12px] border border-border bg-bg p-4">
+        <div className="mb-3 text-[12px] font-medium uppercase tracking-[0.08em] text-subtle">Help articles</div>
+        <div className="space-y-2">
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Search by slug or title"
+            className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] focus:outline-none"
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+            >
+              <option value="">All status</option>
+              <option value="draft">Draft</option>
+              <option value="published">Published</option>
+              <option value="archived">Archived</option>
+            </select>
+            <select
+              value={localeFilter}
+              onChange={(e) => setLocaleFilter(e.target.value)}
+              className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+            >
+              <option value="">All locales</option>
+              <option value="en">EN</option>
+              <option value="ru">RU</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadList()}
+            className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] hover:bg-bg2"
+          >
+            Refresh
+          </button>
+        </div>
+
+        <div className="mt-4 max-h-[420px] space-y-1 overflow-y-auto">
+          {loadingList ? <div className="text-[12px] text-muted">Loading…</div> : null}
+          {listErr ? <div className="text-[12px] text-error">{listErr}</div> : null}
+          {list.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              onClick={() => setSelectedID(row.id)}
+              className={`w-full rounded-lg border px-3 py-2 text-left ${
+                selectedID === row.id ? "border-accent bg-accent-bg" : "border-border hover:bg-bg2"
+              }`}
+            >
+              <div className="truncate text-[12px] font-medium text-ink">{row.title}</div>
+              <div className="mt-0.5 truncate text-[11px] text-subtle">
+                {row.slug} · {row.locale.toUpperCase()} · {row.status}
+              </div>
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-4 border-t border-border pt-4">
+          <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-subtle">Create new</div>
+          <div className="space-y-2">
+            <input
+              value={createSlug}
+              onChange={(e) => setCreateSlug(e.target.value)}
+              placeholder="slug e.g. files-overview"
+              className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px]"
+            />
+            <input
+              value={createTitle}
+              onChange={(e) => setCreateTitle(e.target.value)}
+              placeholder="Title"
+              className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px]"
+            />
+            <div className="flex items-center gap-2">
+              <select
+                value={createLocale}
+                onChange={(e) => setCreateLocale((e.target.value as "en" | "ru") ?? "en")}
+                className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+              >
+                <option value="en">EN</option>
+                <option value="ru">RU</option>
+              </select>
+              <button type="button" onClick={() => void createArticle()} className="rounded-lg bg-ink px-3 py-2 text-[12px] text-bg">
+                Create
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-[12px] border border-border bg-bg p-5">
+        {loadingDetail ? <div className="text-[12px] text-muted">Loading article…</div> : null}
+        {detailErr ? <div className="mb-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">{detailErr}</div> : null}
+        {!loadingDetail && !article ? (
+          <div className="text-[13px] text-muted">Select a help article from the left list.</div>
+        ) : null}
+        {article ? (
+          <>
+            <div className="grid gap-2 md:grid-cols-4">
+              <input
+                value={article.slug}
+                onChange={(e) => setArticle((prev) => (prev ? { ...prev, slug: e.target.value } : prev))}
+                className="rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] md:col-span-2"
+                placeholder="slug"
+              />
+              <select
+                value={article.locale}
+                onChange={(e) => setArticle((prev) => (prev ? { ...prev, locale: e.target.value } : prev))}
+                className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+              >
+                <option value="en">EN</option>
+                <option value="ru">RU</option>
+              </select>
+              <select
+                value={article.status}
+                onChange={(e) =>
+                  setArticle((prev) => (prev ? { ...prev, status: e.target.value as AdminHelpStatus } : prev))
+                }
+                className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+              >
+                <option value="draft">Draft</option>
+                <option value="published">Published</option>
+                <option value="archived">Archived</option>
+              </select>
+            </div>
+            <input
+              value={article.title}
+              onChange={(e) => setArticle((prev) => (prev ? { ...prev, title: e.target.value } : prev))}
+              className="mt-2 w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px]"
+              placeholder="Article title"
+            />
+
+            <div className="mt-3">
+              <HtmlEditor
+                value={article.content_html}
+                onChange={(next) => setArticle((prev) => (prev ? { ...prev, content_html: next } : prev))}
+              />
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={!canSave || saving}
+                onClick={() => void saveArticle()}
+                className="rounded-lg bg-ink px-4 py-2 text-[12px] text-bg disabled:opacity-50"
+              >
+                {saving ? "Saving…" : "Save article"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void removeArticle()}
+                className="rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error"
+              >
+                Delete article
+              </button>
+            </div>
+
+            <div className="mt-6 border-t border-border pt-4">
+              <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-subtle">Assignments</div>
+              <div className="mt-3 grid gap-2 md:grid-cols-6">
+                <select
+                  value={newMatchType}
+                  onChange={(e) => setNewMatchType(e.target.value as AdminHelpMatchType)}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                >
+                  <option value="exact">exact</option>
+                  <option value="template">template</option>
+                  <option value="prefix">prefix</option>
+                  <option value="global">global</option>
+                </select>
+                <input
+                  value={newPattern}
+                  onChange={(e) => setNewPattern(e.target.value)}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px] md:col-span-2"
+                  placeholder="/instances/:id"
+                />
+                <select
+                  value={newAudience}
+                  onChange={(e) => setNewAudience(e.target.value as AdminHelpAudience)}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                >
+                  <option value="both">both</option>
+                  <option value="user">user</option>
+                  <option value="superadmin">superadmin</option>
+                </select>
+                <input
+                  type="number"
+                  value={newPriority}
+                  onChange={(e) => setNewPriority(Number(e.target.value))}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                />
+                <label className="flex items-center gap-2 rounded-lg border border-border2 px-2 py-2 text-[12px]">
+                  <input type="checkbox" checked={newEnabled} onChange={(e) => setNewEnabled(e.target.checked)} />
+                  enabled
+                </label>
+              </div>
+              <button
+                type="button"
+                disabled={assignBusy}
+                onClick={() => void createAssignment()}
+                className="mt-2 rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] hover:bg-bg2 disabled:opacity-50"
+              >
+                Add assignment
+              </button>
+
+              <div className="mt-3 space-y-2">
+                {assignments.map((asn) => (
+                  <div key={asn.id} className="rounded-lg border border-border p-3">
+                    <div className="grid gap-2 md:grid-cols-6">
+                      <select
+                        value={asn.match_type}
+                        onChange={(e) =>
+                          setAssignments((prev) =>
+                            prev.map((x) => (x.id === asn.id ? { ...x, match_type: e.target.value as AdminHelpMatchType } : x)),
+                          )
+                        }
+                        className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                      >
+                        <option value="exact">exact</option>
+                        <option value="template">template</option>
+                        <option value="prefix">prefix</option>
+                        <option value="global">global</option>
+                      </select>
+                      <input
+                        value={asn.route_pattern}
+                        onChange={(e) =>
+                          setAssignments((prev) => prev.map((x) => (x.id === asn.id ? { ...x, route_pattern: e.target.value } : x)))
+                        }
+                        className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px] md:col-span-2"
+                      />
+                      <select
+                        value={asn.audience}
+                        onChange={(e) =>
+                          setAssignments((prev) =>
+                            prev.map((x) => (x.id === asn.id ? { ...x, audience: e.target.value as AdminHelpAudience } : x)),
+                          )
+                        }
+                        className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                      >
+                        <option value="both">both</option>
+                        <option value="user">user</option>
+                        <option value="superadmin">superadmin</option>
+                      </select>
+                      <input
+                        type="number"
+                        value={asn.priority}
+                        onChange={(e) =>
+                          setAssignments((prev) => prev.map((x) => (x.id === asn.id ? { ...x, priority: Number(e.target.value) } : x)))
+                        }
+                        className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                      />
+                      <label className="flex items-center gap-2 rounded-lg border border-border2 px-2 py-2 text-[12px]">
+                        <input
+                          type="checkbox"
+                          checked={asn.enabled}
+                          onChange={(e) =>
+                            setAssignments((prev) => prev.map((x) => (x.id === asn.id ? { ...x, enabled: e.target.checked } : x)))
+                          }
+                        />
+                        enabled
+                      </label>
+                    </div>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await adminHelpPatchAssignment(token, asn.id, {
+                            match_type: asn.match_type,
+                            route_pattern: asn.route_pattern,
+                            audience: asn.audience,
+                            priority: asn.priority,
+                            enabled: asn.enabled,
+                          });
+                          await loadSelected();
+                        }}
+                        className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px]"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm("Delete assignment?")) return;
+                          await adminHelpDeleteAssignment(token, asn.id);
+                          await loadSelected();
+                        }}
+                        className="rounded-lg border border-error-border bg-error-bg px-3 py-1.5 text-[12px] text-error"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {assignments.length === 0 ? <div className="text-[12px] text-muted">No assignment rules yet.</div> : null}
+              </div>
+            </div>
+
+            <div className="mt-6 border-t border-border pt-4">
+              <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-subtle">Resolver preview</div>
+              <div className="mt-2 grid gap-2 md:grid-cols-5">
+                <input
+                  value={resolvePath}
+                  onChange={(e) => setResolvePath(e.target.value)}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px] md:col-span-2"
+                  placeholder="/instances/123"
+                />
+                <select
+                  value={resolveAudience}
+                  onChange={(e) => setResolveAudience((e.target.value as "user" | "superadmin") ?? "user")}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                >
+                  <option value="user">user</option>
+                  <option value="superadmin">superadmin</option>
+                </select>
+                <select
+                  value={resolveLocale}
+                  onChange={(e) => setResolveLocale(e.target.value)}
+                  className="rounded-lg border border-border2 bg-bg px-2 py-2 text-[12px]"
+                >
+                  <option value="en">en</option>
+                  <option value="ru">ru</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const out = await adminHelpResolve(token, {
+                      path: resolvePath,
+                      audience: resolveAudience,
+                      locale: resolveLocale,
+                      include_drafts: true,
+                    });
+                    setResolveResult(out.found ? `${out.title} (${out.slug})` : "No matching article");
+                  }}
+                  className="rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px]"
+                >
+                  Resolve
+                </button>
+              </div>
+              {resolveResult ? <div className="mt-2 text-[12px] text-muted">{resolveResult}</div> : null}
+            </div>
+          </>
+        ) : null}
+      </section>
+    </div>
+  );
+}
