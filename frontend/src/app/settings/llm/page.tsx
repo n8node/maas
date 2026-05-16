@@ -72,7 +72,7 @@ function toDraft(cfg: UserLLMSettingsDTO): DraftSettings {
   };
 }
 
-/** Server stays on platform until BYOK is saved; keep in-progress BYOK draft when refetching. */
+/** Server stays on platform until BYOK is saved; keep in-progress BYOK draft when refetching (e.g. after connection test). */
 function mergeDraftWithServer(prev: DraftSettings | null, st: UserLLMSettingsDTO): DraftSettings {
   const base = toDraft(st);
   if (prev?.mode === "byok" && base.mode === "platform") {
@@ -124,10 +124,12 @@ export default function LLMSettingsPage() {
   const [providerModels, setProviderModels] = useState<string[]>([]);
   const [patchHint, setPatchHint] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { trustServer?: boolean }) => {
     if (!token) return;
     setErr(null);
-    setPatchHint(null);
+    if (!opts?.trustServer) {
+      setPatchHint(null);
+    }
     try {
       const [st, inst, ag, bill, overview] = await Promise.all([
         getUserLLMSettings(token),
@@ -137,7 +139,11 @@ export default function LLMSettingsPage() {
         storedFilesOverviewRequest(token).catch(() => null),
       ]);
       setCfg(st);
-      setDraft((prev) => mergeDraftWithServer(prev, st));
+      if (opts?.trustServer) {
+        setDraft(toDraft(st));
+      } else {
+        setDraft((prev) => mergeDraftWithServer(prev, st));
+      }
       setShowKey(false);
       setInstances(Array.isArray(inst) ? inst.length : 0);
       setAgents(Array.isArray(ag) ? ag.length : 0);
@@ -212,7 +218,7 @@ export default function LLMSettingsPage() {
           api_key: draft.api_key.trim() || undefined,
         });
       }
-      await load();
+      await load({ trustServer: true });
       setSaveOk(true);
       setTimeout(() => setSaveOk(false), 1600);
     } catch (e) {
