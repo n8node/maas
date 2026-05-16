@@ -1,8 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
+import { createAgent } from "@/lib/api";
+import { getToken } from "@/lib/token";
 import type { MeUser } from "@/lib/api";
 
 type Props = {
@@ -363,9 +366,12 @@ function formatSize(bytes: number): string {
 }
 
 export function WelcomeOnboarding({ user }: Props) {
+  const router = useRouter();
   const [cur, setCur] = useState<number>(2);
   const [seg, setSeg] = useState<string | null>(null);
   const [uploaded, setUploaded] = useState<boolean>(false);
+  const [creatingAgent, setCreatingAgent] = useState(false);
+  const [createdAgentsBySeg, setCreatedAgentsBySeg] = useState<Record<string, string>>({});
   const [uploadType, setUploadType] = useState<"file" | "text" | null>(null);
   const [pasteText, setPasteText] = useState("");
   const [uploadPreviewVisible, setUploadPreviewVisible] = useState(false);
@@ -396,10 +402,52 @@ export function WelcomeOnboarding({ user }: Props) {
     setToastKey((v) => v + 1);
   };
 
+  const ensureAgentCreated = async (): Promise<boolean> => {
+    if (!seg || !selectedConfig) return false;
+    if (createdAgentsBySeg[seg]) return true;
+    const token = getToken();
+    if (!token) {
+      toast("Auth token missing. Please log in again.");
+      return false;
+    }
+    try {
+      setCreatingAgent(true);
+      const layerWeights: Record<string, number> = {};
+      selectedConfig.layers.forEach((layer) => {
+        const mt = layer.n.toLowerCase();
+        if (mt.includes("rag")) layerWeights.rag = Number(layer.w) || 0;
+        else if (mt.includes("wiki")) layerWeights.wiki = Number(layer.w) || 0;
+        else if (mt.includes("episodic")) layerWeights.episodic = Number(layer.w) || 0;
+        else if (mt.includes("working")) layerWeights.working = Number(layer.w) || 0;
+        else if (mt.includes("graph")) layerWeights.graph = Number(layer.w) || 0;
+        else if (mt.includes("reflective")) layerWeights.reflective = Number(layer.w) || 0;
+      });
+
+      const agentId = await createAgent(token, selectedConfig.agent, selectedConfig.desc, {
+        merge_strategy: "weighted",
+        layer_weights: layerWeights,
+      });
+      setCreatedAgentsBySeg((prev) => ({ ...prev, [seg]: agentId }));
+      return true;
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not create agent");
+      return false;
+    } finally {
+      setCreatingAgent(false);
+    }
+  };
+
   const goTo = (n: number) => {
-    if (n === 3 && !seg) return;
-    setCur(n);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const run = async () => {
+      if (n === 3) {
+        if (!seg) return;
+        const ok = await ensureAgentCreated();
+        if (!ok) return;
+      }
+      setCur(n);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+    void run();
   };
 
   const pickSeg = (key: string) => {
@@ -618,8 +666,8 @@ export function WelcomeOnboarding({ user }: Props) {
 
                 <div className="onb-footer">
                   <span style={{ fontSize: "12px", color: "var(--text3)" }}>Not sure? Pick the closest one — everything is adjustable.</span>
-                  <button className="btn btn-primary btn-lg" onClick={() => goTo(3)} disabled={!seg}>
-                    Continue
+                  <button className="btn btn-primary btn-lg" onClick={() => goTo(3)} disabled={!seg || creatingAgent}>
+                    {creatingAgent ? "Creating agent…" : "Continue"}
                     <svg width="13" height="13" viewBox="0 0 12 12" fill="none"><path d="M2 6h8M7 3l3 3-3 3" stroke="white" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
                   </button>
                 </div>
@@ -861,7 +909,17 @@ export function WelcomeOnboarding({ user }: Props) {
                   <div className="ns-card" onClick={() => toast("Opening Playground…")}><div className="ns-icon">🧪</div><div className="ns-title">Try in Playground</div><div className="ns-desc">Query your agent interactively before writing any code.</div></div>
                 </div>
 
-                <Link href="/" className="btn btn-primary btn-lg" style={{ width: "100%", justifyContent: "center", marginTop: "4px" }}>
+                <Link
+                  href={seg && createdAgentsBySeg[seg] ? `/agents/${createdAgentsBySeg[seg]}` : "/"}
+                  className="btn btn-primary btn-lg"
+                  style={{ width: "100%", justifyContent: "center", marginTop: "4px" }}
+                  onClick={(e) => {
+                    if (seg && createdAgentsBySeg[seg]) {
+                      e.preventDefault();
+                      router.push(`/agents/${createdAgentsBySeg[seg]}`);
+                    }
+                  }}
+                >
                   Go to dashboard →
                 </Link>
                 <div style={{ marginTop: "10px", fontSize: "11px", color: "var(--text3)", textAlign: "center" }}>
