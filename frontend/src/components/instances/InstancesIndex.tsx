@@ -2,14 +2,12 @@
 
 import {
   Database,
-  HelpCircle,
   LayoutGrid,
   LayoutList,
   Plus,
   Sparkles,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
@@ -19,7 +17,6 @@ import {
   getRagStats,
   getWikiHealth,
   listInstances,
-  resolvePageHelp,
   type BillingMeData,
   type MeUser,
   type MemoryInstanceDTO,
@@ -84,7 +81,6 @@ function wikiHealthPercent(h: WikiHealthDTO): number {
 
 export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: () => void }) {
   const token = getToken() ?? "";
-  const pathname = usePathname();
   const [items, setItems] = useState<MemoryInstanceDTO[]>([]);
   const [billing, setBilling] = useState<BillingMeData | null>(null);
   const [metricsById, setMetricsById] = useState<Record<string, CardMetrics>>({});
@@ -97,7 +93,6 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
   const [activeOnly, setActiveOnly] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("updated");
   const [view, setView] = useState<ViewMode>("grid");
-  const [helpAvailable, setHelpAvailable] = useState(false);
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -118,21 +113,6 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
   useEffect(() => {
     load();
   }, [load]);
-
-  useEffect(() => {
-    if (!token) return;
-    let canceled = false;
-    resolvePageHelp(token, pathname)
-      .then((d) => {
-        if (!canceled) setHelpAvailable(d.found === true);
-      })
-      .catch(() => {
-        if (!canceled) setHelpAvailable(false);
-      });
-    return () => {
-      canceled = true;
-    };
-  }, [token, pathname]);
 
   useEffect(() => {
     if (!token || items.length === 0) {
@@ -225,16 +205,6 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
       title="Memory instances"
       headerRight={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          {helpAvailable ? (
-            <button
-              type="button"
-              onClick={() => window.dispatchEvent(new Event("mnq:open-help"))}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
-            >
-              <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
-              What is this?
-            </button>
-          ) : null}
           <Link
             href="/instances/new"
             className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"

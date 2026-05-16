@@ -2,11 +2,12 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { HelpCircle } from "lucide-react";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
 import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
-import { billingMeRequest, listAgents, listInstances, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
+import { billingMeRequest, listAgents, listInstances, resolvePageHelp, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
 type Props = {
@@ -27,6 +28,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   const [storedFilesCount, setStoredFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
   const [helpOpen, setHelpOpen] = useState(false);
+  const [helpAvailable, setHelpAvailable] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -54,10 +56,19 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   }, [token]);
 
   useEffect(() => {
-    const open = () => setHelpOpen(true);
-    window.addEventListener("mnq:open-help", open as EventListener);
-    return () => window.removeEventListener("mnq:open-help", open as EventListener);
-  }, []);
+    if (!token) return;
+    let canceled = false;
+    resolvePageHelp(token, pathname)
+      .then((d) => {
+        if (!canceled) setHelpAvailable(d.found === true);
+      })
+      .catch(() => {
+        if (!canceled) setHelpAvailable(false);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [token, pathname]);
 
   return (
     <div className="min-h-screen bg-bg3 pl-[220px]">
@@ -75,7 +86,19 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         {!omitHeader ? (
           <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
             <div className="text-[15px] font-medium text-ink">{title}</div>
-            {headerRight ? <div className="flex items-center gap-2">{headerRight}</div> : null}
+            <div className="flex items-center gap-2">
+              {helpAvailable ? (
+                <button
+                  type="button"
+                  onClick={() => setHelpOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
+                >
+                  <HelpCircle className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+                  What is this?
+                </button>
+              ) : null}
+              {headerRight}
+            </div>
           </header>
         ) : null}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
