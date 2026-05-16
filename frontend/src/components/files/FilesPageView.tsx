@@ -144,9 +144,37 @@ function embedLinkCell(row: StoredFileDTO): ReactNode {
       </Link>
     );
   }
+  if (row.status === "stored") {
+    return <span className="text-[var(--text3)]">Attach to index</span>;
+  }
   return (
-    <span className="text-[var(--text3)]" title="No vector index for this file type">
-      —
+    <span className="text-[var(--text3)]" title="No vector index for this memory type">
+      No vectors
+    </span>
+  );
+}
+
+function statusPill(row: StoredFileDTO): ReactNode {
+  if (row.status === "indexed") {
+    return (
+      <span className="st-pill st-indexed">
+        <span className="st-dot" />
+        Indexed
+      </span>
+    );
+  }
+  if (row.status === "stored") {
+    return (
+      <span className="st-pill st-processing">
+        <span className="st-dot" />
+        Stored only
+      </span>
+    );
+  }
+  return (
+    <span className="st-pill st-processing">
+      <span className="st-dot" />
+      Attached
     </span>
   );
 }
@@ -1218,10 +1246,7 @@ export function FilesPageView() {
                     </div>
                     <div className="td r mono">{formatBytes(row.byte_size)}</div>
                     <div className="td">
-                      <span className="st-pill st-indexed">
-                        <span className="st-dot" />
-                        Indexed
-                      </span>
+                      {statusPill(row)}
                     </div>
                     <div className="td">
                       <span className="conv-cell">{row.converter}</span>
@@ -1229,9 +1254,13 @@ export function FilesPageView() {
                     <div className="td r">
                       {row.tokens_rag_total != null ? (
                         <span className="mono">{row.tokens_rag_total.toLocaleString()}</span>
+                      ) : row.status === "stored" ? (
+                        <span className="mono" style={{ color: "var(--text3)" }}>
+                          Not indexed
+                        </span>
                       ) : (
                         <span className="mono" style={{ color: "var(--text3)" }}>
-                          —
+                          N/A
                         </span>
                       )}
                     </div>
@@ -1348,12 +1377,7 @@ export function FilesPageView() {
                   </div>
                   <div className="meta-item">
                     <div className="meta-k">Status</div>
-                    <div className="meta-v plain">
-                      <span className="st-pill st-indexed">
-                        <span className="st-dot" />
-                        Indexed
-                      </span>
-                    </div>
+                    <div className="meta-v plain">{statusPill(panelFile)}</div>
                   </div>
                   <div className="meta-item" style={{ gridColumn: "1 / -1" }}>
                     <div className="meta-k">Storage key</div>

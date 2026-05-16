@@ -103,7 +103,12 @@ func (h *StoredFiles) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func storedFileToJSON(f memory.StoredFile) map[string]any {
-	status := "indexed"
+	status := "attached"
+	if f.AttachedCount == 0 {
+		status = "stored"
+	} else if f.RagSourceID != nil || f.WikiSourceID != nil {
+		status = "indexed"
+	}
 	var sourceShort string
 	if f.RagSourceID != nil {
 		sourceShort = f.RagSourceID.String()
