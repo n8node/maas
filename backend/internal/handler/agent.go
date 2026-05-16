@@ -119,6 +119,10 @@ func (h *Agents) Create(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id, err := h.svc.Create(r.Context(), p.UserID, body.Name, body.Description, cfgJSON)
+	if errors.Is(err, agent.ErrLimitReached) {
+		WriteError(w, http.StatusForbidden, "LIMIT_REACHED", err.Error())
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return

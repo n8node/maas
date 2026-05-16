@@ -82,6 +82,8 @@ export function OverviewDashboard({ user, onLogout }: Props) {
 
   const instancesCap = plan?.max_instances ?? 2;
   const instancesDisplayCap = instancesCap >= 100000 ? "∞" : instancesCap;
+  const agentsCap = plan?.max_agents ?? 1;
+  const agentsDisplayCap = agentsCap >= 100000 ? "∞" : agentsCap;
   const storageCapMb = plan?.max_storage_mb ?? 0;
   const storageCapLabel = storageCapMb > 0 ? formatStorageGb(storageCapMb) : "—";
 
@@ -199,6 +201,9 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                     </div>
                     <p className="mt-1 text-[12px] text-subtle">
                       {instanceCount === 0 ? "No instances created yet" : `${instanceCount} active`}
+                    </p>
+                    <p className="mt-1 text-[11px] text-subtle">
+                      Agents: {agentCount} / {agentsDisplayCap}
                     </p>
                     <Link href="/instances/new" className="mt-3 inline-block text-[12px] font-medium text-accent hover:underline">
                       Create first →

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/memory"
 )
 
@@ -19,6 +20,7 @@ var (
 	ErrNotFound          = errors.New("agent not found")
 	ErrDupLayerType      = errors.New("this memory type is already attached to the agent")
 	ErrInstanceBusy      = errors.New("instance is already assigned to another agent")
+	ErrLimitReached      = errors.New("agent limit reached for your plan")
 	ErrBadTargetType     = errors.New("unsupported target_memory_type for ingest")
 	ErrNoLayerMatch      = errors.New("no enabled layer matches target_memory_type")
 	ErrScopeUserRequired = errors.New("user_id scope is required")
@@ -47,10 +49,42 @@ type LayerDetail struct {
 type Service struct {
 	pool *pgxpool.Pool
 	mem  *memory.Service
+	bill *billing.Service
 }
 
-func NewService(pool *pgxpool.Pool, mem *memory.Service) *Service {
-	return &Service{pool: pool, mem: mem}
+func NewService(pool *pgxpool.Pool, mem *memory.Service, bill *billing.Service) *Service {
+	return &Service{pool: pool, mem: mem, bill: bill}
+}
+
+func (s *Service) countAgents(ctx context.Context, userID uuid.UUID) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM agents WHERE user_id = $1`, userID).Scan(&n)
+	return n, err
+}
+
+func (s *Service) canCreateAgent(ctx context.Context, userID uuid.UUID) error {
+	if s.bill == nil {
+		return nil
+	}
+	sum, err := s.bill.GetSummary(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if sum.Plan == nil {
+		return fmt.Errorf("no active plan")
+	}
+	maxA := sum.Plan.MaxAgents
+	if maxA >= 100000 {
+		return nil
+	}
+	n, err := s.countAgents(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if n >= maxA {
+		return ErrLimitReached
+	}
+	return nil
 }
 
 func (s *Service) ownerAgent(ctx context.Context, agentID uuid.UUID, userID uuid.UUID) (*Agent, error) {
@@ -89,6 +123,12 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, des
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return uuid.Nil, fmt.Errorf("name required")
+	}
+	if s.bill != nil {
+		_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
+		if err := s.canCreateAgent(ctx, userID); err != nil {
+			return uuid.Nil, err
+		}
 	}
 	if len(configJSON) == 0 {
 		configJSON = DefaultAgentConfigJSON()

@@ -346,7 +346,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                       Renewal on {renewalLabel}
                       {plan ? ` · ${formatRub(priceMonth)}/month` : null}
                     </p>
-                    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
                       <div>
                         <div className="mb-0.5 text-[10px] uppercase tracking-wide text-subtle">Tokens / month</div>
                         <div className="text-[13px] font-medium text-ink">
@@ -389,6 +389,29 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                           ) : null}
                         </div>
                         <div className="mt-0.5 text-[10px] text-subtle">Agents attached: {agentCount}</div>
+                      </div>
+                      <div>
+                        <div className="mb-0.5 text-[10px] uppercase tracking-wide text-subtle">Agents</div>
+                        <div className="text-[13px] font-medium text-ink">
+                          {plan ? (
+                            <>
+                              {agentCount} / {plan.max_agents >= 100000 ? "∞" : plan.max_agents}
+                            </>
+                          ) : (
+                            `${agentCount} / —`
+                          )}
+                        </div>
+                        <div className="mt-1 h-0.5 overflow-hidden rounded-sm bg-bg2">
+                          {plan && plan.max_agents > 0 && plan.max_agents < 100000 ? (
+                            <div
+                              className={clsx("h-full rounded-sm", agentCount >= plan.max_agents ? "bg-warn" : "bg-accent")}
+                              style={{
+                                width: `${Math.min(100, (agentCount / Math.max(plan.max_agents, 1)) * 100)}%`,
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-subtle">Created agents</div>
                       </div>
                       <div>
                         <div className="mb-0.5 text-[10px] uppercase tracking-wide text-subtle">Storage</div>
@@ -641,10 +664,8 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                           {formatStorageGb(p.max_storage_mb)} storage
                         </div>
                         <div className="flex items-center gap-1.5 border-b border-border py-1">
-                          <span className={p.gardener_enabled ? "text-success-text" : "text-subtle"}>
-                            {p.gardener_enabled ? "✓" : "✗"}
-                          </span>
-                          Agents
+                          <span className="text-success-text">✓</span>
+                          {p.max_agents >= 100000 ? "Unlimited" : p.max_agents} agents
                         </div>
                         <div className="flex items-center gap-1.5 py-1">
                           <span className={p.reflective_enabled ? "text-success-text" : "text-subtle"}>

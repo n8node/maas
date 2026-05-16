@@ -74,6 +74,7 @@ export type PlanDTO = {
   price_monthly_rub: number;
   price_yearly_rub: number;
   max_instances: number;
+  max_agents: number;
   monthly_tokens: number;
   max_storage_mb: number;
   allowed_memory_types: string[];
@@ -303,6 +304,7 @@ export type PlanUpsertPayload = {
   price_monthly_rub: number;
   price_yearly_rub: number;
   max_instances: number;
+  max_agents: number;
   monthly_tokens: number;
   max_storage_mb: number;
   allowed_memory_types: string[];

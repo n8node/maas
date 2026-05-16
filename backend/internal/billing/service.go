@@ -418,7 +418,7 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 	err := s.pool.QueryRow(ctx, `
 		SELECT s.id, s.user_id, s.plan_id, s.status, s.current_period_start, s.current_period_end,
 		       s.cancel_at_period_end, s.created_at, s.updated_at,
-		       p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances,
+		       p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
 		       p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
 		       p.gardener_enabled, p.reflective_enabled, p.bi_temporal_enabled,
 		       p.custom_models, p.priority_workers, p.support_level,
@@ -429,7 +429,7 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		LIMIT 1`, userID).Scan(
 		&sub.ID, &sub.UserID, &sub.PlanID, &sub.Status, &sub.CurrentPeriodStart, &sub.CurrentPeriodEnd,
 		&sub.CancelAtPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
-		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyRUB, &plan.PriceYearlyRUB, &plan.MaxInstances,
+		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyRUB, &plan.PriceYearlyRUB, &plan.MaxInstances, &plan.MaxAgents,
 		&plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
 		&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
 		&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel,
@@ -569,7 +569,7 @@ func (s *Service) Cancel(ctx context.Context, userID uuid.UUID, in CancelInput) 
 
 func (s *Service) ListPlansPublic(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, monthly_tokens, max_storage_mb,
+		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
 		       custom_models, priority_workers, support_level, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans WHERE is_public = true AND is_archived = false ORDER BY sort_order ASC, name ASC`)
@@ -582,7 +582,7 @@ func (s *Service) ListPlansPublic(ctx context.Context) ([]models.Plan, error) {
 
 func (s *Service) ListPlansAdmin(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, monthly_tokens, max_storage_mb,
+		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
 		       custom_models, priority_workers, support_level, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans ORDER BY sort_order ASC, name ASC`)
@@ -598,7 +598,7 @@ func scanPlans(rows pgx.Rows) ([]models.Plan, error) {
 	for rows.Next() {
 		var p models.Plan
 		if err := rows.Scan(
-			&p.ID, &p.Name, &p.Slug, &p.PriceMonthlyRUB, &p.PriceYearlyRUB, &p.MaxInstances,
+			&p.ID, &p.Name, &p.Slug, &p.PriceMonthlyRUB, &p.PriceYearlyRUB, &p.MaxInstances, &p.MaxAgents,
 			&p.MonthlyTokens, &p.MaxStorageMB, &p.AllowedMemoryTypes,
 			&p.GardenerEnabled, &p.ReflectiveEnabled, &p.BiTemporalEnabled,
 			&p.CustomModels, &p.PriorityWorkers, &p.SupportLevel,
@@ -617,6 +617,7 @@ type PlanUpsert struct {
 	PriceMonthlyRUB    int
 	PriceYearlyRUB     int
 	MaxInstances       int
+	MaxAgents          int
 	MonthlyTokens      int64
 	MaxStorageMB       int64
 	AllowedMemoryTypes []string
@@ -629,10 +630,10 @@ type PlanUpsert struct {
 func (s *Service) AdminCreatePlan(ctx context.Context, in PlanUpsert) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, monthly_tokens, max_storage_mb,
+		INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, monthly_tokens, max_storage_mb,
 			allowed_memory_types, gardener_enabled, sort_order, is_public, is_archived)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-		in.Name, in.Slug, in.PriceMonthlyRUB, in.PriceYearlyRUB, in.MaxInstances, in.MonthlyTokens, in.MaxStorageMB,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+		in.Name, in.Slug, in.PriceMonthlyRUB, in.PriceYearlyRUB, in.MaxInstances, in.MaxAgents, in.MonthlyTokens, in.MaxStorageMB,
 		in.AllowedMemoryTypes, in.GardenerEnabled, in.SortOrder, in.IsPublic, in.IsArchived,
 	).Scan(&id)
 	return id, err
@@ -642,11 +643,11 @@ func (s *Service) AdminUpdatePlan(ctx context.Context, id uuid.UUID, in PlanUpse
 	_, err := s.pool.Exec(ctx, `
 		UPDATE plans SET
 			name = $2, slug = $3, price_monthly_rub = $4, price_yearly_rub = $5,
-			max_instances = $6, monthly_tokens = $7, max_storage_mb = $8,
-			allowed_memory_types = $9, gardener_enabled = $10, sort_order = $11, is_public = $12, is_archived = $13,
+			max_instances = $6, max_agents = $7, monthly_tokens = $8, max_storage_mb = $9,
+			allowed_memory_types = $10, gardener_enabled = $11, sort_order = $12, is_public = $13, is_archived = $14,
 			updated_at = now()
 		WHERE id = $1`,
-		id, in.Name, in.Slug, in.PriceMonthlyRUB, in.PriceYearlyRUB, in.MaxInstances, in.MonthlyTokens, in.MaxStorageMB,
+		id, in.Name, in.Slug, in.PriceMonthlyRUB, in.PriceYearlyRUB, in.MaxInstances, in.MaxAgents, in.MonthlyTokens, in.MaxStorageMB,
 		in.AllowedMemoryTypes, in.GardenerEnabled, in.SortOrder, in.IsPublic, in.IsArchived,
 	)
 	return err
@@ -962,6 +963,7 @@ func PlanToJSON(p models.Plan) map[string]any {
 		"price_monthly_rub":    p.PriceMonthlyRUB,
 		"price_yearly_rub":     p.PriceYearlyRUB,
 		"max_instances":        p.MaxInstances,
+		"max_agents":           p.MaxAgents,
 		"monthly_tokens":       p.MonthlyTokens,
 		"max_storage_mb":       p.MaxStorageMB,
 		"allowed_memory_types": p.AllowedMemoryTypes,

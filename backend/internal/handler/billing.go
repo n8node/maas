@@ -102,11 +102,11 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 	}
 	if sum.Subscription != nil {
 		data["subscription"] = map[string]any{
-			"id":                    sum.Subscription.ID.String(),
-			"status":                sum.Subscription.Status,
-			"current_period_start":  sum.Subscription.CurrentPeriodStart.UTC().Format("2006-01-02T15:04:05Z07:00"),
-			"current_period_end":    sum.Subscription.CurrentPeriodEnd.UTC().Format("2006-01-02T15:04:05Z07:00"),
-			"cancel_at_period_end":  sum.Subscription.CancelAtPeriodEnd,
+			"id":                   sum.Subscription.ID.String(),
+			"status":               sum.Subscription.Status,
+			"current_period_start": sum.Subscription.CurrentPeriodStart.UTC().Format("2006-01-02T15:04:05Z07:00"),
+			"current_period_end":   sum.Subscription.CurrentPeriodEnd.UTC().Format("2006-01-02T15:04:05Z07:00"),
+			"cancel_at_period_end": sum.Subscription.CancelAtPeriodEnd,
 		}
 	}
 	if sum.Plan != nil {
@@ -263,6 +263,7 @@ type planBody struct {
 	PriceMonthlyRUB    int      `json:"price_monthly_rub"`
 	PriceYearlyRUB     int      `json:"price_yearly_rub"`
 	MaxInstances       int      `json:"max_instances"`
+	MaxAgents          int      `json:"max_agents"`
 	MonthlyTokens      int64    `json:"monthly_tokens"`
 	MaxStorageMB       int64    `json:"max_storage_mb"`
 	AllowedMemoryTypes []string `json:"allowed_memory_types"`
@@ -285,9 +286,12 @@ func (a *BillingAdmin) CreatePlan(w http.ResponseWriter, r *http.Request) {
 	if body.AllowedMemoryTypes == nil {
 		body.AllowedMemoryTypes = []string{"rag"}
 	}
+	if body.MaxAgents <= 0 {
+		body.MaxAgents = 1
+	}
 	id, err := a.svc.AdminCreatePlan(r.Context(), billing.PlanUpsert{
 		Name: body.Name, Slug: body.Slug, PriceMonthlyRUB: body.PriceMonthlyRUB, PriceYearlyRUB: body.PriceYearlyRUB,
-		MaxInstances: body.MaxInstances, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
+		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		SortOrder: body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	})
@@ -316,9 +320,12 @@ func (a *BillingAdmin) UpdatePlan(w http.ResponseWriter, r *http.Request) {
 	if body.AllowedMemoryTypes == nil {
 		body.AllowedMemoryTypes = []string{"rag"}
 	}
+	if body.MaxAgents <= 0 {
+		body.MaxAgents = 1
+	}
 	if err := a.svc.AdminUpdatePlan(r.Context(), id, billing.PlanUpsert{
 		Name: body.Name, Slug: body.Slug, PriceMonthlyRUB: body.PriceMonthlyRUB, PriceYearlyRUB: body.PriceYearlyRUB,
-		MaxInstances: body.MaxInstances, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
+		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		SortOrder: body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	}); err != nil {

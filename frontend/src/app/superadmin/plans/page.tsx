@@ -20,6 +20,7 @@ function emptyPayload(): PlanUpsertPayload {
     price_monthly_rub: 0,
     price_yearly_rub: 0,
     max_instances: 2,
+    max_agents: 1,
     monthly_tokens: 100_000,
     max_storage_mb: 1024,
     allowed_memory_types: ["rag"],
@@ -37,6 +38,7 @@ function dtoToPayload(p: PlanDTO): PlanUpsertPayload {
     price_monthly_rub: p.price_monthly_rub,
     price_yearly_rub: p.price_yearly_rub,
     max_instances: p.max_instances,
+    max_agents: p.max_agents,
     monthly_tokens: Number(p.monthly_tokens),
     max_storage_mb: Number(p.max_storage_mb),
     allowed_memory_types: p.allowed_memory_types?.length ? [...p.allowed_memory_types] : ["rag"],
@@ -164,12 +166,13 @@ export default function SuperadminPlansPage() {
       {listErr ? <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-xs text-error">{listErr}</div> : null}
 
       <div className="overflow-x-auto rounded-lg border border-border bg-bg">
-        <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
+        <table className="w-full min-w-[820px] border-collapse text-left text-[13px]">
           <thead>
             <tr className="border-b border-border bg-bg2">
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Name</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Slug</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">₽ / mo</th>
+              <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Limits</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Tokens / mo</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Sort</th>
               <th className="px-4 py-2.5 text-[10px] font-medium uppercase tracking-wide text-subtle">Flags</th>
@@ -184,6 +187,9 @@ export default function SuperadminPlansPage() {
                   <code className="rounded bg-bg2 px-1 text-xs">{p.slug}</code>
                 </td>
                 <td className="px-4 py-3 text-ink">{formatRub(p.price_monthly_rub)}</td>
+                <td className="px-4 py-3 text-muted">
+                  {p.max_instances} inst / {p.max_agents} agents
+                </td>
                 <td className="px-4 py-3 text-muted">{Number(p.monthly_tokens).toLocaleString("en-US")}</td>
                 <td className="px-4 py-3 text-muted">{p.sort_order}</td>
                 <td className="px-4 py-3 text-xs text-muted">
@@ -285,6 +291,16 @@ export default function SuperadminPlansPage() {
                     onChange={(e) => setDraft((d) => ({ ...d, max_instances: Number(e.target.value) || 0 }))}
                   />
                 </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-muted">Max agents</label>
+                <input
+                  type="number"
+                  min={0}
+                  className="h-[34px] w-full rounded-lg border border-border2 px-3 text-[13px] text-ink focus:border-muted focus:outline-none"
+                  value={draft.max_agents}
+                  onChange={(e) => setDraft((d) => ({ ...d, max_agents: Number(e.target.value) || 0 }))}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs text-muted">Max storage (MB)</label>

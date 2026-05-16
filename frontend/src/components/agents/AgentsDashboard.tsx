@@ -28,18 +28,6 @@ const C = {
   rl: "12px",
 } as const;
 
-const PLAN_AGENT_LIMITS: Record<string, number> = {
-  free: 1,
-  starter: 3,
-  pro: 10,
-  business: 999,
-};
-
-function agentLimitFromPlanSlug(slug?: string): number {
-  const s = (slug ?? "free").toLowerCase();
-  return PLAN_AGENT_LIMITS[s] ?? 10;
-}
-
 const TC: Record<string, { bg: string; col: string; label: string }> = {
   rag: { bg: "#e6f1fb", col: "#185fa5", label: "RAG" },
   wiki: { bg: "#eeedfe", col: "#534ab7", label: "Wiki" },
@@ -112,15 +100,15 @@ type SortKey = "recent" | "queries" | "name";
 type Props = {
   token: string;
   planLabel: string;
-  planSlug?: string;
   onError: (msg: string | null) => void;
   onAgentsChanged?: () => void;
 };
 
-export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsChanged }: Props) {
+export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: Props) {
   const router = useRouter();
   const [agents, setAgents] = useState<AgentDTO[]>([]);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
+  const [planMaxAgents, setPlanMaxAgents] = useState<number>(1);
   const [loading, setLoading] = useState(true);
   const [queriesToday, setQueriesToday] = useState(0);
   const [usageWindowDays, setUsageWindowDays] = useState<number | null>(null);
@@ -143,6 +131,9 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
       const rows = bill?.usage_breakdown_recent?.rows ?? [];
       setQueriesToday(rows.reduce((s, r) => s + (typeof r.events === "number" ? r.events : 0), 0));
       setUsageWindowDays(typeof bill?.usage_breakdown_recent?.days === "number" ? bill.usage_breakdown_recent.days : null);
+      setPlanMaxAgents(
+        bill?.plan && typeof bill.plan.max_agents === "number" && bill.plan.max_agents > 0 ? bill.plan.max_agents : 1,
+      );
     } catch (e) {
       onError(e instanceof Error ? e.message : "Could not load agents");
     } finally {
@@ -154,8 +145,8 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
     void load();
   }, [load]);
 
-  const effectivePlanSlug = planSlug ?? "free";
-  const agentCap = agentLimitFromPlanSlug(effectivePlanSlug);
+  const agentCap = planMaxAgents;
+  const unlimitedAgents = agentCap >= 100000;
   const planNameShort = planLabel.replace(/\s*plan$/i, "").trim();
 
   const attachedInstanceIds = useMemo(() => {
@@ -173,9 +164,10 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
     [instances, attachedInstanceIds],
   );
 
-  const activeAgentsCount = useMemo(() => agents.filter((a) => a.status === "active").length, [agents]);
+  const createdAgentsCount = agents.length;
   const selfEditingCount = useMemo(() => agents.filter((a) => isSelfEditingConfig(a.config)).length, [agents]);
   const totalLayers = useMemo(() => agents.reduce((n, a) => n + (a.layers?.length ?? 0), 0), [agents]);
+  const reachedAgentLimit = !unlimitedAgents && createdAgentsCount >= agentCap;
 
   const filteredSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -243,8 +235,12 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
         <div className="flex items-center gap-2">
           <Link
             href="/agents/new"
+            aria-disabled={reachedAgentLimit}
+            onClick={(e) => {
+              if (reachedAgentLimit) e.preventDefault();
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border-none px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-85"
-            style={{ backgroundColor: C.text, borderRadius: C.r }}
+            style={{ backgroundColor: reachedAgentLimit ? C.border2 : C.text, borderRadius: C.r }}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
               <line x1="6" y1="1" x2="6" y2="11" stroke="white" strokeWidth="1.5" />
@@ -337,23 +333,28 @@ export function AgentsDashboard({ token, planLabel, planSlug, onError, onAgentsC
         <section className="mb-[18px] grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
             <div className="mb-0.5 text-[20px] font-medium tabular-nums tracking-[-0.02em]" style={{ color: C.text }}>
-              {activeAgentsCount}
+              {createdAgentsCount}
             </div>
             <div className="text-[10px] font-medium uppercase tracking-[0.06em]" style={{ color: C.text3 }}>
-              Active agents
+              Created agents
             </div>
             <div className="mt-0.5 text-[11px]" style={{ color: C.text3 }}>
-              of {agentCap} on {planNameShort} plan
+              of {unlimitedAgents ? "∞" : agentCap} on {planNameShort} plan
             </div>
             <div className="mt-2 h-[3px] overflow-hidden rounded-sm" style={{ backgroundColor: C.bg2 }}>
               <div
                 className="h-full rounded-sm"
                 style={{
-                  width: `${Math.min(100, agentCap > 0 ? (activeAgentsCount / agentCap) * 100 : 0)}%`,
+                  width: `${Math.min(100, !unlimitedAgents && agentCap > 0 ? (createdAgentsCount / agentCap) * 100 : 0)}%`,
                   backgroundColor: C.text,
                 }}
               />
             </div>
+            {reachedAgentLimit ? (
+              <div className="mt-1 text-[10px]" style={{ color: "#854f0b" }}>
+                Limit reached. Upgrade your plan to create more agents.
+              </div>
+            ) : null}
           </article>
           <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
             <div className="mb-0.5 text-[20px] font-medium tabular-nums tracking-[-0.02em]" style={{ color: C.text }}>

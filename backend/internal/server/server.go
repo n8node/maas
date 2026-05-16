@@ -130,7 +130,7 @@ func New(opts Options) http.Handler {
 		}()
 	}
 	go webhookDispatcher.Start(context.Background())
-	agentSvc := agent.NewService(opts.Pool, memSvc)
+	agentSvc := agent.NewService(opts.Pool, memSvc, bill)
 	snapshotSvc := agent.NewSnapshotService(opts.Pool, agentSvc)
 	snapshotsH := handler.NewSnapshots(snapshotSvc)
 	mcpConnectSvc := mcpconnect.NewService(opts.Pool)

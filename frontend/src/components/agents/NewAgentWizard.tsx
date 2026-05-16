@@ -7,8 +7,10 @@ import clsx from "clsx";
 
 import {
   addAgentLayer,
+  billingMeRequest,
   createAgent,
   deleteAgent,
+  listAgents,
   listInstances,
   patchAgentLayer,
   type MemoryInstanceDTO,
@@ -279,6 +281,8 @@ export function NewAgentWizard({ token }: Props) {
 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [agentCount, setAgentCount] = useState(0);
+  const [agentCap, setAgentCap] = useState<number>(1);
 
   const loadInstances = useCallback(async () => {
     if (!token) return;
@@ -289,6 +293,18 @@ export function NewAgentWizard({ token }: Props) {
   useEffect(() => {
     void loadInstances();
   }, [loadInstances]);
+
+  const loadAgentLimits = useCallback(async () => {
+    if (!token) return;
+    const [ag, bill] = await Promise.all([listAgents(token).catch(() => []), billingMeRequest(token).catch(() => null)]);
+    setAgentCount(Array.isArray(ag) ? ag.length : 0);
+    const planMaxAgents = bill?.plan?.max_agents;
+    setAgentCap(typeof planMaxAgents === "number" && planMaxAgents > 0 ? planMaxAgents : 1);
+  }, [token]);
+
+  useEffect(() => {
+    void loadAgentLimits();
+  }, [loadAgentLimits]);
 
   function pickStackFromTemplate(tid: TemplateId, list: MemoryInstanceDTO[]) {
     if (tid === "custom") {
@@ -441,9 +457,10 @@ export function NewAgentWizard({ token }: Props) {
   }, [step, name, stack.length, selfEditOk]);
 
   const canCreate = useMemo(
-    () => name.trim().length > 0 && stack.length > 0 && selfEditOk,
-    [name, stack.length, selfEditOk],
+    () => name.trim().length > 0 && stack.length > 0 && selfEditOk && (agentCap >= 100000 || agentCount < agentCap),
+    [name, stack.length, selfEditOk, agentCap, agentCount],
   );
+  const reachedAgentLimit = agentCap < 100000 && agentCount >= agentCap;
 
   function nextStep() {
     setErr(null);
@@ -482,6 +499,10 @@ export function NewAgentWizard({ token }: Props) {
 
   async function submit() {
     if (!token || submitLockRef.current || busy) return;
+    if (reachedAgentLimit) {
+      setErr("You have reached the agent limit for your current plan. Upgrade billing to create more agents.");
+      return;
+    }
     submitLockRef.current = true;
     setBusy(true);
     setErr(null);
@@ -550,6 +571,7 @@ export function NewAgentWizard({ token }: Props) {
     } finally {
       setBusy(false);
       submitLockRef.current = false;
+      void loadAgentLimits();
     }
   }
 
@@ -601,6 +623,11 @@ export function NewAgentWizard({ token }: Props) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex-1 overflow-y-auto px-5 py-7 md:px-8">
+          {reachedAgentLimit ? (
+            <div className="mb-4 rounded-lg border border-warn-border bg-warn-bg px-4 py-2 text-[12px] text-warn-text">
+              Agent limit reached: {agentCount}/{agentCap}. Upgrade your plan in Billing to create more agents.
+            </div>
+          ) : null}
           {err ? <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div> : null}
 
           {step === 1 ? (

@@ -15,7 +15,6 @@ export default function AgentsPage() {
   const [instancesCount, setInstancesCount] = useState(0);
   const [agentCount, setAgentCount] = useState(0);
   const [planLabel, setPlanLabel] = useState("Free plan");
-  const [planSlug, setPlanSlug] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
@@ -45,7 +44,6 @@ export default function AgentsPage() {
       setInstancesCount(Array.isArray(inst) ? inst.length : 0);
       if (bill?.plan) {
         setPlanLabel(`${bill.plan.name} plan`);
-        setPlanSlug(bill.plan.slug);
       }
     } catch {
       /* sidebar counts best-effort */
@@ -93,7 +91,6 @@ export default function AgentsPage() {
         <AgentsDashboard
           token={token}
           planLabel={planLabel}
-          planSlug={planSlug}
           onError={setErr}
           onAgentsChanged={refreshCounts}
         />
