@@ -8,6 +8,7 @@ import clsx from "clsx";
 import {
   addAgentLayer,
   createAgent,
+  deleteAgent,
   listInstances,
   patchAgentLayer,
   type MemoryInstanceDTO,
@@ -243,6 +244,7 @@ type Props = { token: string };
 
 export function NewAgentWizard({ token }: Props) {
   const router = useRouter();
+  const submitLockRef = useRef(false);
   const [step, setStep] = useState<Step>(1);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
 
@@ -479,9 +481,11 @@ export function NewAgentWizard({ token }: Props) {
   );
 
   async function submit() {
-    if (!token) return;
+    if (!token || submitLockRef.current || busy) return;
+    submitLockRef.current = true;
     setBusy(true);
     setErr(null);
+    let createdAgentId: string | null = null;
     try {
       const config: Record<string, unknown> = {
         synthesis_model: synthesisModel,
@@ -514,6 +518,7 @@ export function NewAgentWizard({ token }: Props) {
       }
 
       const agentId = await createAgent(token, name.trim(), desc.trim(), config);
+      createdAgentId = agentId;
       for (let i = 0; i < stack.length; i++) {
         const layer = stack[i];
         await addAgentLayer(token, agentId, {
@@ -527,9 +532,24 @@ export function NewAgentWizard({ token }: Props) {
       }
       router.push(`/agents/${agentId}`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not create agent");
+      if (createdAgentId) {
+        try {
+          await deleteAgent(token, createdAgentId);
+        } catch {
+          // Keep UX error-first: the key issue is that layer attach failed.
+        }
+      }
+      const rawMsg = e instanceof Error ? e.message : "Could not create agent";
+      if (rawMsg.toLowerCase().includes("already assigned")) {
+        setErr(
+          "One of the selected instances is already attached to another agent. Detach it first or pick another instance type.",
+        );
+      } else {
+        setErr(rawMsg);
+      }
     } finally {
       setBusy(false);
+      submitLockRef.current = false;
     }
   }
 
