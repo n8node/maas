@@ -69,6 +69,31 @@ function toDraft(cfg: UserLLMSettingsDTO): DraftSettings {
   };
 }
 
+/** Server stays on platform until BYOK is saved; keep in-progress BYOK draft when refetching. */
+function mergeDraftWithServer(prev: DraftSettings | null, st: UserLLMSettingsDTO): DraftSettings {
+  const base = toDraft(st);
+  if (prev?.mode === "byok" && base.mode === "platform") {
+    return {
+      ...base,
+      mode: "byok",
+      provider: prev.provider,
+      base_url: prev.base_url,
+      api_key: prev.api_key,
+      chat_model: prev.chat_model || base.chat_model,
+      embedding_model: prev.embedding_model || base.embedding_model,
+      extraction_model: prev.extraction_model || base.extraction_model,
+      gardener_model: prev.gardener_model || base.gardener_model,
+      compilation_model: prev.compilation_model || base.compilation_model,
+      reflective_model: prev.reflective_model || base.reflective_model,
+      audio_model: prev.audio_model || base.audio_model,
+      vision_model: prev.vision_model || base.vision_model,
+      fallback_to_platform: prev.fallback_to_platform,
+      alert_on_provider_error: prev.alert_on_provider_error,
+    };
+  }
+  return base;
+}
+
 function n(nr: number): string {
   return new Intl.NumberFormat("en-US").format(Math.max(0, Math.round(nr)));
 }
@@ -108,9 +133,8 @@ export default function LLMSettingsPage() {
         storedFilesOverviewRequest(token).catch(() => null),
       ]);
       setCfg(st);
-      setDraft(toDraft(st));
+      setDraft((prev) => mergeDraftWithServer(prev, st));
       setShowKey(false);
-      setTestResult(null);
       setInstances(Array.isArray(inst) ? inst.length : 0);
       setAgents(Array.isArray(ag) ? ag.length : 0);
       setFilesCount(overview?.total_files ?? null);
@@ -243,6 +267,8 @@ export default function LLMSettingsPage() {
     setShowKey(false);
     setErr(null);
     setSaveOk(false);
+    setTestResult(null);
+    setPatchHint(null);
   }
 
   function logout() {
@@ -348,7 +374,14 @@ export default function LLMSettingsPage() {
               </div>
             ) : null}
             <div className="mode-cards">
-              <button type="button" className={clsx("mode-card", mode === "platform" && "active")} onClick={() => setDraft((d) => (d ? { ...d, mode: "platform" } : d))}>
+              <button
+                type="button"
+                className={clsx("mode-card", mode === "platform" && "active")}
+                onClick={() => {
+                  setTestResult(null);
+                  setDraft((d) => (d ? { ...d, mode: "platform" } : d));
+                }}
+              >
                 <div className="mode-check">{mode === "platform" ? "✓" : ""}</div>
                 <div className="mode-title">Platform access</div>
                 <div className="mode-desc">Managed endpoint and defaults from Mnemoniqa.</div>
@@ -462,6 +495,14 @@ export default function LLMSettingsPage() {
                       </div>
                       <button type="button" className="btn-xs" onClick={() => void testConnection()} disabled={testing}>
                         {testing ? "Testing…" : "Test connection"}
+                      </button>
+                    </div>
+                    <p className="mt-3 text-[11px] leading-snug text-muted">
+                      After a successful connection test, save to store your key and keep <strong>Your own provider</strong> selected. Until you save, the server still stores the previous mode.
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button type="submit" className="btn primary" disabled={saving || !dirty || !canUseOwnProvider}>
+                        {saving ? "Saving…" : saveOk ? "Saved ✓" : "Save provider settings"}
                       </button>
                     </div>
                   </div>
@@ -581,7 +622,7 @@ export default function LLMSettingsPage() {
         .t-label{font-size:13px;font-weight:500}.t-desc{font-size:11px;color:#888780}
         .tgl{width:32px;height:18px;border-radius:9px;position:relative;background:#d3d1c7}
         .tgl:after{content:'';position:absolute;width:12px;height:12px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .15s}.tgl.on{background:#1a1a1a}.tgl.on:after{left:17px}
-        .save-bar{position:fixed;left:220px;right:0;bottom:0;background:#fff;border-top:1px solid #e8e7e3;padding:14px 24px;display:flex;justify-content:flex-end;gap:8px;z-index:8}
+        .save-bar{position:fixed;left:220px;right:0;bottom:0;background:#fff;border-top:1px solid #e8e7e3;padding:14px 24px;display:flex;justify-content:flex-end;gap:8px;z-index:20}
         .btn{border-radius:8px;padding:7px 14px;font-size:13px;font-weight:500;border:1px solid transparent}
         .btn.ghost{border-color:#d3d1c7;background:transparent;color:#5f5e5a}.btn.primary{background:#1a1a1a;color:#fff}.btn.primary.ok{background:#3b6d11}
         .btn-xs{padding:4px 10px;border:1px solid #d3d1c7;border-radius:5px;background:transparent;font-size:11px;color:#5f5e5a}
