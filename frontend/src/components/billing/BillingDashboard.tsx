@@ -20,6 +20,7 @@ import {
   type TokenPackageDTO,
 } from "@/lib/api";
 import {
+  formatFileSize,
   formatKopecksAsRub,
   formatRub,
   formatStorageGb,
@@ -148,6 +149,9 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
   const monthly = plan?.monthly_tokens ?? 0;
   const usedPlan = planBucket?.tokens_used ?? 0;
   const remPlan = planBucket?.tokens_remaining ?? 0;
+  const storageUsedBytes = billing?.storage_used_bytes ?? 0;
+  const storageLimitBytes = billing?.storage_limit_bytes ?? (plan ? plan.max_storage_mb * 1024 * 1024 : 0);
+  const storagePct = storageLimitBytes > 0 ? Math.min(100, (storageUsedBytes / storageLimitBytes) * 100) : 0;
   const remPurch = useMemo(
     () => purchaseBuckets.reduce((s, b) => s + b.tokens_remaining, 0),
     [purchaseBuckets],
@@ -418,14 +422,26 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         <div className="text-[13px] font-medium text-ink">
                           {plan ? (
                             <>
-                              — / {formatStorageGb(plan.max_storage_mb)}
+                              {formatFileSize(storageUsedBytes)} / {formatStorageGb(plan.max_storage_mb)}
                             </>
                           ) : (
                             "—"
                           )}
                         </div>
-                        <div className="mt-1 h-0.5 overflow-hidden rounded-sm bg-bg2" />
-                        <div className="mt-0.5 text-[10px] text-subtle">Usage tracking soon</div>
+                        <div className="mt-1 h-0.5 overflow-hidden rounded-sm bg-bg2">
+                          {storageLimitBytes > 0 ? (
+                            <div
+                              className={clsx(
+                                "h-full rounded-sm",
+                                storagePct >= 90 ? "bg-error" : storagePct >= 70 ? "bg-warn" : "bg-accent",
+                              )}
+                              style={{ width: `${storagePct}%` }}
+                            />
+                          ) : null}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-subtle">
+                          {storageLimitBytes > 0 ? `${Math.round(storagePct)}% used` : "Plan limit"}
+                        </div>
                       </div>
                       <div>
                         <div className="mb-0.5 text-[10px] uppercase tracking-wide text-subtle">API requests / day</div>

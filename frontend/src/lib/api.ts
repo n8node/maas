@@ -118,6 +118,9 @@ export type UsageBreakdownRowDTO = {
 
 export type BillingMeData = {
   tokens_remaining: number;
+  storage_used_bytes: number;
+  storage_limit_bytes?: number;
+  storage_used_pct?: number;
   plan?: PlanDTO;
   subscription?: SubscriptionDTO;
   buckets: BucketDTO[];

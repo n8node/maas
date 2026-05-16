@@ -392,10 +392,11 @@ func (s *Service) UsageBreakdownSince(ctx context.Context, userID uuid.UUID, sin
 }
 
 type Summary struct {
-	Subscription *models.Subscription
-	Plan         *models.Plan
-	Buckets      []BucketSummary
-	TokensLeft   int64
+	Subscription     *models.Subscription
+	Plan             *models.Plan
+	Buckets          []BucketSummary
+	TokensLeft       int64
+	StorageUsedBytes int64
 }
 
 type BucketSummary struct {
@@ -470,7 +471,23 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		totalLeft += b.TokensRemaining
 		buckets = append(buckets, b)
 	}
-	return &Summary{Subscription: &sub, Plan: &plan, Buckets: buckets, TokensLeft: totalLeft}, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var storageUsedBytes int64
+	if err := s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(byte_size), 0)::bigint
+		FROM memory_stored_files
+		WHERE user_id = $1`, userID).Scan(&storageUsedBytes); err != nil {
+		return nil, err
+	}
+	return &Summary{
+		Subscription:     &sub,
+		Plan:             &plan,
+		Buckets:          buckets,
+		TokensLeft:       totalLeft,
+		StorageUsedBytes: storageUsedBytes,
+	}, nil
 }
 
 type SubscribeInput struct {

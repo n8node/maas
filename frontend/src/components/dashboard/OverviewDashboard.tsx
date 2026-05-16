@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
 import { billingMeRequest, listAgents, listInstances, type BillingMeData, type MeUser } from "@/lib/api";
-import { formatRub, formatStorageGb, formatTokens } from "@/lib/format";
+import { formatFileSize, formatRub, formatStorageGb, formatTokens } from "@/lib/format";
 import { getToken } from "@/lib/token";
 
 function formatRenewalDate(iso: string): string {
@@ -86,6 +86,9 @@ export function OverviewDashboard({ user, onLogout }: Props) {
   const agentsDisplayCap = agentsCap >= 100000 ? "∞" : agentsCap;
   const storageCapMb = plan?.max_storage_mb ?? 0;
   const storageCapLabel = storageCapMb > 0 ? formatStorageGb(storageCapMb) : "—";
+  const storageUsedBytes = billing?.storage_used_bytes ?? 0;
+  const storageLimitBytes = billing?.storage_limit_bytes ?? (storageCapMb > 0 ? storageCapMb * 1024 * 1024 : 0);
+  const storageUsedPct = storageLimitBytes > 0 ? Math.min(100, (storageUsedBytes / storageLimitBytes) * 100) : 0;
 
   const localPart = user.email.split("@")[0] ?? user.email;
   const isSuperadmin = user.role === "superadmin";
@@ -214,7 +217,9 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                     <div className="text-[10px] font-medium uppercase tracking-wide text-subtle">Storage</div>
                     <div className="mt-1 text-2xl font-medium tracking-tight text-ink">{storageCapLabel}</div>
                     <p className="mt-1 text-[12px] text-subtle">
-                      Dashboard does not aggregate bytes used yet — only plan limits apply in billing. Contact support if you need a snapshot.
+                      {storageLimitBytes > 0
+                        ? `${formatFileSize(storageUsedBytes)} used (${Math.round(storageUsedPct)}%)`
+                        : "Plan limit"}
                     </p>
                   </div>
                 </div>

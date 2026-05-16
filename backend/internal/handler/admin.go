@@ -146,10 +146,13 @@ func (a *Admin) UserGet(w http.ResponseWriter, r *http.Request) {
 
 	var bill any
 	if summary != nil && summary.Plan != nil {
+		maxStorageBytes := int64(summary.Plan.MaxStorageMB) * 1024 * 1024
 		bill = map[string]any{
-			"tokens_remaining": summary.TokensLeft,
-			"plan":             billing.PlanToJSON(*summary.Plan),
-			"buckets":          summary.Buckets,
+			"tokens_remaining":    summary.TokensLeft,
+			"storage_used_bytes":  summary.StorageUsedBytes,
+			"storage_limit_bytes": maxStorageBytes,
+			"plan":                billing.PlanToJSON(*summary.Plan),
+			"buckets":             summary.Buckets,
 		}
 	}
 

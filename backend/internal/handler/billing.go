@@ -91,9 +91,10 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	data := map[string]any{
-		"tokens_remaining": sum.TokensLeft,
-		"buckets":          sum.Buckets,
-		"payments":         pay,
+		"tokens_remaining":   sum.TokensLeft,
+		"storage_used_bytes": sum.StorageUsedBytes,
+		"buckets":            sum.Buckets,
+		"payments":           pay,
 		"usage_breakdown_recent": map[string]any{
 			"days":  30,
 			"since": since.Format(time.RFC3339Nano),
@@ -111,6 +112,20 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 	}
 	if sum.Plan != nil {
 		data["plan"] = billing.PlanToJSON(*sum.Plan)
+		maxStorageBytes := int64(sum.Plan.MaxStorageMB) * 1024 * 1024
+		data["storage_limit_bytes"] = maxStorageBytes
+		if maxStorageBytes > 0 {
+			pct := (float64(sum.StorageUsedBytes) / float64(maxStorageBytes)) * 100
+			if pct < 0 {
+				pct = 0
+			}
+			if pct > 100 {
+				pct = 100
+			}
+			data["storage_used_pct"] = pct
+		} else {
+			data["storage_used_pct"] = 0.0
+		}
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": data})
 }
