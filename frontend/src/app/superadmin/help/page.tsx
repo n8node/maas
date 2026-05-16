@@ -31,6 +31,8 @@ type EditorProps = {
 function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [sourceMode, setSourceMode] = useState(false);
+  const [sourceDraft, setSourceDraft] = useState(value);
 
   useEffect(() => {
     const el = editorRef.current;
@@ -38,6 +40,10 @@ function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
     if (el.innerHTML !== value) {
       el.innerHTML = value;
     }
+  }, [value]);
+
+  useEffect(() => {
+    setSourceDraft(value);
   }, [value]);
 
   const run = (cmd: string, arg?: string) => {
@@ -68,6 +74,31 @@ function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
     } catch (e) {
       window.alert(e instanceof Error ? e.message : "Image upload failed");
     }
+  };
+
+  const insertTable = () => {
+    const rowsRaw = window.prompt("Table rows", "3");
+    if (!rowsRaw) return;
+    const colsRaw = window.prompt("Table columns", "3");
+    if (!colsRaw) return;
+    const rows = Math.max(1, Math.min(20, Number.parseInt(rowsRaw, 10) || 0));
+    const cols = Math.max(1, Math.min(12, Number.parseInt(colsRaw, 10) || 0));
+    if (!rows || !cols) return;
+    const headCells = Array.from({ length: cols }, (_, i) => `<th>Header ${i + 1}</th>`).join("");
+    const bodyRows = Array.from({ length: rows }, (_, r) => {
+      const cells = Array.from({ length: cols }, (_, c) => `<td>Row ${r + 1}, Col ${c + 1}</td>`).join("");
+      return `<tr>${cells}</tr>`;
+    }).join("");
+    run(
+      "insertHTML",
+      `<table border="1" style="border-collapse:collapse;width:100%;margin:12px 0;"><thead><tr>${headCells}</tr></thead><tbody>${bodyRows}</tbody></table>`,
+    );
+  };
+
+  const insertRawHtml = () => {
+    const html = window.prompt("Paste HTML to insert", "<p>Your HTML here</p>");
+    if (!html) return;
+    run("insertHTML", html);
   };
 
   return (
@@ -103,6 +134,24 @@ function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
         <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={insertLink}>
           Link
         </button>
+        <label className="inline-flex items-center gap-1 rounded border border-border2 px-2 py-1 text-[11px]">
+          Text color
+          <input
+            type="color"
+            className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+            onChange={(e) => run("foreColor", e.target.value)}
+            title="Text color"
+          />
+        </label>
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={() => run("removeFormat")}>
+          Clear format
+        </button>
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={insertTable}>
+          Table
+        </button>
+        <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={insertRawHtml}>
+          Insert HTML
+        </button>
         <button type="button" className="rounded border border-border2 px-2 py-1 text-[11px]" onClick={insertImageUrl}>
           Image URL
         </button>
@@ -124,14 +173,33 @@ function HtmlEditor({ value, onChange, onUploadImage }: EditorProps) {
             if (f) void insertLocalImage(f);
           }}
         />
+        <button
+          type="button"
+          className="rounded border border-border2 px-2 py-1 text-[11px]"
+          onClick={() => setSourceMode((prev) => !prev)}
+        >
+          {sourceMode ? "WYSIWYG mode" : "HTML mode"}
+        </button>
       </div>
-      <div
-        ref={editorRef}
-        contentEditable
-        suppressContentEditableWarning
-        onInput={() => onChange(editorRef.current?.innerHTML ?? "")}
-        className="min-h-[320px] px-3 py-2 text-[13px] leading-relaxed text-ink focus:outline-none"
-      />
+      {sourceMode ? (
+        <textarea
+          value={sourceDraft}
+          onChange={(e) => {
+            const next = e.target.value;
+            setSourceDraft(next);
+            onChange(next);
+          }}
+          className="min-h-[320px] w-full resize-y border-0 px-3 py-2 font-mono text-[12px] leading-relaxed text-ink focus:outline-none"
+        />
+      ) : (
+        <div
+          ref={editorRef}
+          contentEditable
+          suppressContentEditableWarning
+          onInput={() => onChange(editorRef.current?.innerHTML ?? "")}
+          className="min-h-[320px] px-3 py-2 text-[13px] leading-relaxed text-ink focus:outline-none"
+        />
+      )}
     </div>
   );
 }
