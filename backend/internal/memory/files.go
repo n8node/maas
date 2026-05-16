@@ -125,7 +125,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		if embedder == nil {
 			return nil, ErrEmbeddingsDisabled
 		}
-		chunks := splitChunks(text)
+		chunks := splitChunksWithConfig(text, effectiveChunkingConfig(inst.Config))
 		if len(chunks) == 0 {
 			return nil, ErrEmptyContent
 		}

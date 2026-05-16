@@ -32,8 +32,6 @@ var (
 	ErrObjectStorageUnavailable = errors.New("object storage is not configured for this deployment")
 )
 
-const maxChunkRunes = 8000
-
 type Service struct {
 	pool        *pgxpool.Pool
 	bill        *billing.Service
@@ -85,26 +83,6 @@ func estimateTokens(s string) int64 {
 		t = 1
 	}
 	return t
-}
-
-func splitChunks(text string) []string {
-	t := strings.TrimSpace(text)
-	if t == "" {
-		return nil
-	}
-	runes := []rune(t)
-	if len(runes) <= maxChunkRunes {
-		return []string{t}
-	}
-	var out []string
-	for i := 0; i < len(runes); i += maxChunkRunes {
-		j := i + maxChunkRunes
-		if j > len(runes) {
-			j = len(runes)
-		}
-		out = append(out, string(runes[i:j]))
-	}
-	return out
 }
 
 func decodeConfig(raw []byte) map[string]any {
@@ -232,6 +210,10 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
+	cfg, err = normalizeInstanceConfigByType(mt, cfg)
+	if err != nil {
+		return uuid.Nil, err
+	}
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
 		return uuid.Nil, err
@@ -293,6 +275,10 @@ func (s *Service) Patch(ctx context.Context, userID, id uuid.UUID, in PatchInput
 	}
 	if cfg == nil {
 		cfg = map[string]any{}
+	}
+	cfg, err = normalizeInstanceConfigByType(strings.ToLower(strings.TrimSpace(m.MemoryType)), cfg)
+	if err != nil {
+		return err
 	}
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
@@ -385,7 +371,7 @@ func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in I
 	}
 	switch inst.MemoryType {
 	case "rag":
-		return s.ingestRAG(ctx, userID, instanceID, in)
+		return s.ingestRAG(ctx, userID, inst, in)
 	case "wiki":
 		return s.ingestWiki(ctx, userID, inst, in)
 	case "episodic":
@@ -401,12 +387,13 @@ func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in I
 	}
 }
 
-func (s *Service) ingestRAG(ctx context.Context, userID, instanceID uuid.UUID, in IngestInput) (*IngestResult, error) {
+func (s *Service) ingestRAG(ctx context.Context, userID uuid.UUID, inst *models.MemoryInstance, in IngestInput) (*IngestResult, error) {
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return nil, ErrEmptyContent
 	}
-	chunks := splitChunks(text)
+	instanceID := inst.ID
+	chunks := splitChunksWithConfig(text, effectiveChunkingConfig(inst.Config))
 	if len(chunks) == 0 {
 		return nil, ErrEmptyContent
 	}

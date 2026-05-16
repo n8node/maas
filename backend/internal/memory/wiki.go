@@ -94,7 +94,7 @@ func (s *Service) ingestWiki(ctx context.Context, userID uuid.UUID, inst *models
 		title = "Untitled source"
 	}
 
-	chunks := splitChunks(text)
+	chunks := splitChunksWithConfig(text, effectiveChunkingConfig(inst.Config))
 	if len(chunks) == 0 {
 		return nil, ErrEmptyContent
 	}
