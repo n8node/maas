@@ -53,6 +53,12 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
       .catch(() => setPlanLabel("Free plan"));
   }, [token]);
 
+  useEffect(() => {
+    const open = () => setHelpOpen(true);
+    window.addEventListener("mnq:open-help", open as EventListener);
+    return () => window.removeEventListener("mnq:open-help", open as EventListener);
+  }, []);
+
   return (
     <div className="min-h-screen bg-bg3 pl-[220px]">
       <DashboardSidebar
@@ -63,7 +69,6 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         storedFilesCount={storedFilesCount}
         isSuperadmin={user.role === "superadmin"}
         onLogout={onLogout}
-        onHelpClick={() => setHelpOpen(true)}
       />
       <div className="flex min-h-screen flex-col">
         <ImpersonationBar />
