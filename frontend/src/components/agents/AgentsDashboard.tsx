@@ -265,6 +265,13 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
             {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
           </button>
           <Link
+            href="/agents/templates"
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium hover:bg-bg2"
+            style={{ borderColor: C.border2, color: C.text2, backgroundColor: C.bg }}
+          >
+            Browse templates
+          </Link>
+          <Link
             href="/agents/new"
             aria-disabled={reachedAgentLimit}
             onClick={(e) => {
