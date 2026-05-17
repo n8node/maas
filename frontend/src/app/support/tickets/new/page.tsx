@@ -29,7 +29,6 @@ import {
   patchUserSupportStatus,
   postUserSupportMessage,
   type SupportCategory,
-  type SupportEventDTO,
   type SupportMessageDTO,
   type SupportPriority,
   type SupportStatus,
@@ -112,7 +111,6 @@ export default function NewSupportTicketPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [draftMessage, setDraftMessage] = useState("");
   const [messages, setMessages] = useState<SupportMessageDTO[]>([]);
-  const [events, setEvents] = useState<SupportEventDTO[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -188,7 +186,6 @@ export default function NewSupportTicketPage() {
     try {
       const thread = await getUserSupportTicket(token, ticketId);
       setMessages(thread.messages);
-      setEvents(thread.events ?? []);
       setTickets((prev) => prev.map((ticket) => (ticket.id === ticketId ? thread.ticket : ticket)));
       if (thread.messages.length > 0 && thread.messages[thread.messages.length - 1]?.sender_type === "admin" && user?.email) {
         markTicketRead(user.email, thread.ticket.id, thread.ticket.last_message_at);
@@ -223,11 +220,10 @@ export default function NewSupportTicketPage() {
       try {
         const thread = await getUserSupportTicket(token, ticketId);
         setMessages(thread.messages);
-        setEvents(thread.events ?? []);
         setTickets((prev) => prev.map((ticket) => (ticket.id === ticketId ? thread.ticket : ticket)));
-      if (thread.messages.length > 0 && thread.messages[thread.messages.length - 1]?.sender_type === "admin" && user?.email) {
-        markTicketRead(user.email, thread.ticket.id, thread.ticket.last_message_at);
-      }
+        if (thread.messages.length > 0 && thread.messages[thread.messages.length - 1]?.sender_type === "admin" && user?.email) {
+          markTicketRead(user.email, thread.ticket.id, thread.ticket.last_message_at);
+        }
       } catch {
         // silent background refresh failure
       }
@@ -263,7 +259,6 @@ export default function NewSupportTicketPage() {
     try {
       const thread = await patchUserSupportStatus(token, ticketId, status);
       setMessages(thread.messages);
-      setEvents(thread.events ?? []);
       setTickets((prev) => prev.map((ticket) => (ticket.id === ticketId ? thread.ticket : ticket)));
       setError(null);
     } catch (err) {
@@ -282,7 +277,6 @@ export default function NewSupportTicketPage() {
     try {
       const thread = await postUserSupportMessage(token, currentTicket.id, { body: text });
       setMessages(thread.messages);
-      setEvents(thread.events ?? []);
       setTickets((prev) => prev.map((ticket) => (ticket.id === currentTicket.id ? thread.ticket : ticket)));
       setDraftMessage("");
       setError(null);
@@ -310,7 +304,6 @@ export default function NewSupportTicketPage() {
       setTickets((prev) => [thread.ticket, ...prev.filter((row) => row.id !== thread.ticket.id)]);
       setCurrentId(thread.ticket.id);
       setMessages(thread.messages);
-      setEvents(thread.events ?? []);
       setModalOpen(false);
       setNewSubject("");
       setNewDescription("");
@@ -326,33 +319,6 @@ export default function NewSupportTicketPage() {
   }
 
   const ticketIsDone = currentTicket?.status === "resolved" || currentTicket?.status === "closed";
-
-  function eventLabel(event: SupportEventDTO): string {
-    switch (event.event_type) {
-      case "ticket_created":
-        return "Ticket created";
-      case "status_changed":
-        return "Status changed";
-      case "message_from_user":
-        return "User message sent";
-      case "message_from_admin":
-        return "Admin reply sent";
-      case "message_from_telegram":
-        return "Message received from Telegram";
-      case "telegram_topic_created":
-        return "Telegram topic created";
-      case "telegram_topic_closed":
-        return "Telegram topic closed";
-      case "telegram_topic_reopened":
-        return "Telegram topic reopened";
-      case "telegram_topic_recreated":
-        return "Telegram topic recreated";
-      case "telegram_topic_reopen_fallback_created":
-        return "Telegram topic recreated (fallback)";
-      default:
-        return event.event_type;
-    }
-  }
 
   if (loading || !user) {
     return (
@@ -567,22 +533,6 @@ export default function NewSupportTicketPage() {
                   </div>
                 ) : null}
 
-                {events.length > 0 ? (
-                  <div className="rounded-[10px] border border-border bg-bg3 p-3">
-                    <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">Ticket history</div>
-                    <div className="space-y-2">
-                      {events.map((event) => (
-                        <div key={event.id} className="rounded-md border border-border bg-white px-2.5 py-2">
-                          <div className="text-[12px] font-medium text-ink">{eventLabel(event)}</div>
-                          <div className="text-[11px] text-subtle">
-                            {event.actor_name ? `${event.actor_name} · ` : ""}
-                            {new Date(event.created_at).toLocaleString()}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
               </div>
 
               {ticketIsDone ? (

@@ -111,6 +111,7 @@ func (h *Support) UserGetTicket(w http.ResponseWriter, r *http.Request) {
 		handleSupportErr(w, err)
 		return
 	}
+	thread = hideUserEvents(thread)
 	WriteJSON(w, http.StatusOK, map[string]any{"data": thread})
 }
 
@@ -137,6 +138,7 @@ func (h *Support) UserCreateTicket(w http.ResponseWriter, r *http.Request) {
 		handleSupportErr(w, err)
 		return
 	}
+	thread = hideUserEvents(thread)
 	WriteJSON(w, http.StatusCreated, map[string]any{"data": thread})
 }
 
@@ -161,6 +163,7 @@ func (h *Support) UserAddMessage(w http.ResponseWriter, r *http.Request) {
 		handleSupportErr(w, err)
 		return
 	}
+	thread = hideUserEvents(thread)
 	WriteJSON(w, http.StatusOK, map[string]any{"data": thread})
 }
 
@@ -189,6 +192,7 @@ func (h *Support) UserPatchStatus(w http.ResponseWriter, r *http.Request) {
 		handleSupportErr(w, err)
 		return
 	}
+	thread = hideUserEvents(thread)
 	WriteJSON(w, http.StatusOK, map[string]any{"data": thread})
 }
 
@@ -533,4 +537,12 @@ func maskSecret(v string, keep int) string {
 		return "******"
 	}
 	return trimmed[:keep] + strings.Repeat("*", len(trimmed)-keep)
+}
+
+func hideUserEvents(thread *support.TicketThread) *support.TicketThread {
+	if thread == nil {
+		return nil
+	}
+	thread.Events = nil
+	return thread
 }

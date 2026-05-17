@@ -251,7 +251,7 @@ export function DashboardSidebar({
     ? "border border-[#b5d4f4] bg-[#e6f1fb] text-[#185fa5]"
     : "border border-border2 bg-bg2 text-muted";
   const showUsage = effectiveTokensMax > 0 || effectiveStorageMax > 0;
-  const effectiveSupportTicket = supportTicket ?? autoSupportTicket;
+  const effectiveSupportTicket = autoSupportTicket ?? supportTicket;
 
   return (
     <aside className="fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg">
