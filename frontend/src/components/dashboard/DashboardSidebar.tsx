@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
 import { billingMeRequest } from "@/lib/api";
+import { listUserSupportTickets, type SupportTicketDTO } from "@/lib/support-api";
 import { getToken } from "@/lib/token";
 
 const logoIcon = (
@@ -74,6 +75,18 @@ function formatStorage(bytes: number): string {
   return `${Math.round(bytes)} B`;
 }
 
+function formatRelativeTime(input: string): string {
+  const ts = new Date(input).getTime();
+  if (!Number.isFinite(ts)) return "just now";
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin < 1) return "just now";
+  if (diffMin < 60) return `${diffMin} min ago`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  return `${diffDays} d ago`;
+}
+
 export function DashboardSidebar({
   userEmail,
   planLabel,
@@ -106,6 +119,11 @@ export function DashboardSidebar({
     tokensMax: number;
     storageUsedBytes: number;
     storageMaxBytes: number;
+  } | null>(null);
+  const [autoSupportTicket, setAutoSupportTicket] = useState<{
+    title: string;
+    subtitle: string;
+    href: string;
   } | null>(null);
 
   useEffect(() => {
@@ -140,6 +158,47 @@ export function DashboardSidebar({
     };
   }, [tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes]);
 
+  useEffect(() => {
+    const token = getToken();
+    if (!token) {
+      setAutoSupportTicket(null);
+      return;
+    }
+    let canceled = false;
+    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
+
+    const pickLatestAdminReply = (rows: SupportTicketDTO[]) => rows.find((row) => row.last_message_sender_type === "admin");
+    const refreshSupportTicket = async () => {
+      try {
+        const rows = await listUserSupportTickets(token, { limit: 50 });
+        if (canceled) return;
+        const latestReply = pickLatestAdminReply(rows);
+        if (!latestReply) {
+          setAutoSupportTicket(null);
+          return;
+        }
+        setAutoSupportTicket({
+          title: "Support replied",
+          subtitle: `Ticket #${latestReply.id} · ${formatRelativeTime(latestReply.last_message_at)}`,
+          href: `/support/tickets/new?ticket=${latestReply.id}`,
+        });
+      } catch {
+        if (!canceled) setAutoSupportTicket(null);
+      }
+    };
+
+    void refreshSupportTicket();
+    const es = new EventSource(`${apiBase}/support/tickets/stream?access_token=${encodeURIComponent(token)}`);
+    es.addEventListener("support.ticket", () => {
+      void refreshSupportTicket();
+    });
+
+    return () => {
+      canceled = true;
+      es.close();
+    };
+  }, [pathname]);
+
   const effectiveTokensUsed = tokensUsed ?? usageFallback?.tokensUsed ?? 0;
   const effectiveTokensMax = tokensMax ?? usageFallback?.tokensMax ?? 0;
   const effectiveStorageUsed = storageUsedBytes ?? usageFallback?.storageUsedBytes ?? 0;
@@ -159,6 +218,7 @@ export function DashboardSidebar({
     ? "border border-[#b5d4f4] bg-[#e6f1fb] text-[#185fa5]"
     : "border border-border2 bg-bg2 text-muted";
   const showUsage = effectiveTokensMax > 0 || effectiveStorageMax > 0;
+  const effectiveSupportTicket = supportTicket ?? autoSupportTicket;
 
   return (
     <aside className="fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg">
@@ -343,17 +403,17 @@ export function DashboardSidebar({
           </div>
         ) : null}
 
-        {supportTicket ? (
+        {effectiveSupportTicket ? (
           <Link
-            href={supportTicket.href}
+            href={effectiveSupportTicket.href}
             className="mt-2.5 block rounded-[10px] border border-[#e8d9b3] bg-[#f6f0df] px-2.5 py-2 text-[11px] no-underline hover:bg-[#f3ead2]"
           >
             <span className="flex items-center gap-2">
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ba7517]" />
-              <span className="min-w-0 flex-1 truncate font-semibold text-[#6d4a1f]">{supportTicket.title}</span>
+              <span className="min-w-0 flex-1 truncate font-semibold text-[#6d4a1f]">{effectiveSupportTicket.title}</span>
               <span aria-hidden className="text-[#9f7a3b]">›</span>
             </span>
-            <span className="mt-1 block truncate pl-3.5 text-[10px] text-[#9f7a3b]">{supportTicket.subtitle}</span>
+            <span className="mt-1 block truncate pl-3.5 text-[10px] text-[#9f7a3b]">{effectiveSupportTicket.subtitle}</span>
           </Link>
         ) : (
           <Link
