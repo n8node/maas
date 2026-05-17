@@ -760,8 +760,6 @@ export default function TasksPage() {
         .tasks-page,
         .tasks-page * {
           box-sizing: border-box;
-          margin: 0;
-          padding: 0;
         }
 
         .tasks-page {
