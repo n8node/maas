@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,11 +115,12 @@ type AddMessageInput struct {
 }
 
 type TelegramSettings struct {
-	Enabled         bool   `json:"enabled"`
-	BotToken        string `json:"bot_token"`
-	ChatID          string `json:"chat_id"`
-	WebhookSecret   string `json:"webhook_secret"`
-	MessageTemplate string `json:"message_template"`
+	Enabled                bool   `json:"enabled"`
+	BotToken               string `json:"bot_token"`
+	ChatID                 string `json:"chat_id"`
+	WebhookSecret          string `json:"webhook_secret"`
+	MessageTemplate        string `json:"message_template"`
+	CreateNewTopicOnReopen bool   `json:"create_new_topic_on_reopen"`
 }
 
 type Service struct {
@@ -606,6 +608,13 @@ WHERE id = $1`,
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit ticket message: %w", err)
 	}
+	if (currentStatus == string(StatusResolved) || currentStatus == string(StatusClosed)) && nextStatus == StatusOpen {
+		if ticket, err := s.loadTicketForTelegram(ctx, in.TicketID); err == nil {
+			go func(t Ticket) {
+				_ = s.syncTelegramTopicForStatusChange(context.Background(), t, TicketStatus(currentStatus), nextStatus)
+			}(ticket)
+		}
+	}
 	return nil
 }
 
@@ -632,37 +641,102 @@ func (s *Service) updateTicketStatus(ctx context.Context, ticketID int64, status
 	if next == "" {
 		return ErrInvalidStatus
 	}
-	var uid uuid.UUID
-	var updatedAt time.Time
-	tag, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin status update tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var ticket Ticket
+	var prevStatus string
+	var category string
+	var priority string
+	err = tx.QueryRow(ctx, `
+SELECT t.id, t.user_id, COALESCE(u.email, ''), t.subject, t.category, t.priority, t.status
+FROM support_tickets t
+JOIN users u ON u.id = t.user_id
+WHERE t.id = $1
+FOR UPDATE`, ticketID).Scan(
+		&ticket.ID,
+		&ticket.UserID,
+		&ticket.UserEmail,
+		&ticket.Subject,
+		&category,
+		&priority,
+		&prevStatus,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("load ticket before status update: %w", err)
+	}
+	ticket.Category = TicketCategory(category)
+	ticket.Priority = TicketPriority(priority)
+
+	err = tx.QueryRow(ctx, `
 UPDATE support_tickets
 SET status = $2, updated_at = now()
-WHERE id = $1`, ticketID, next)
+WHERE id = $1
+RETURNING updated_at`, ticketID, next).Scan(&ticket.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("update support status: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	ticket.Status = next
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit status update: %w", err)
 	}
-	if err := s.pool.QueryRow(ctx, `SELECT user_id, updated_at FROM support_tickets WHERE id = $1`, ticketID).Scan(&uid, &updatedAt); err == nil {
-		s.publishEvent(StreamEvent{
-			Type:      "status_changed",
-			TicketID:  ticketID,
-			UserID:    uid.String(),
-			Status:    string(next),
-			UpdatedAt: updatedAt,
-		})
-	}
+
+	s.publishEvent(StreamEvent{
+		Type:      "status_changed",
+		TicketID:  ticketID,
+		UserID:    ticket.UserID.String(),
+		Status:    string(next),
+		UpdatedAt: ticket.UpdatedAt,
+	})
+	go func() {
+		_ = s.syncTelegramTopicForStatusChange(context.Background(), ticket, TicketStatus(prevStatus), next)
+	}()
 	return nil
+}
+
+func (s *Service) loadTicketForTelegram(ctx context.Context, ticketID int64) (Ticket, error) {
+	var ticket Ticket
+	var category string
+	var priority string
+	var statusValue string
+	err := s.pool.QueryRow(ctx, `
+SELECT t.id, t.user_id, COALESCE(u.email, ''), t.subject, t.category, t.priority, t.status, t.updated_at
+FROM support_tickets t
+JOIN users u ON u.id = t.user_id
+WHERE t.id = $1`, ticketID).Scan(
+		&ticket.ID,
+		&ticket.UserID,
+		&ticket.UserEmail,
+		&ticket.Subject,
+		&category,
+		&priority,
+		&statusValue,
+		&ticket.UpdatedAt,
+	)
+	if err != nil {
+		return Ticket{}, err
+	}
+	ticket.Category = TicketCategory(category)
+	ticket.Priority = TicketPriority(priority)
+	ticket.Status = TicketStatus(statusValue)
+	return ticket, nil
 }
 
 func (s *Service) GetTelegramSettings(ctx context.Context) (TelegramSettings, error) {
 	cfg := TelegramSettings{
-		Enabled:         false,
-		BotToken:        "",
-		ChatID:          "",
-		WebhookSecret:   "",
-		MessageTemplate: defaultTelegramTemplate(),
+		Enabled:                false,
+		BotToken:               "",
+		ChatID:                 "",
+		WebhookSecret:          "",
+		MessageTemplate:        defaultTelegramTemplate(),
+		CreateNewTopicOnReopen: false,
 	}
 	raw, ok, err := s.platform.Get(ctx, "support_telegram_settings")
 	if err != nil {
@@ -683,11 +757,18 @@ func (s *Service) GetTelegramSettings(ctx context.Context) (TelegramSettings, er
 func (s *Service) UpdateTelegramSettings(ctx context.Context, in TelegramSettings) (TelegramSettings, error) {
 	prev, _ := s.GetTelegramSettings(ctx)
 	cfg := TelegramSettings{
-		Enabled:         in.Enabled,
-		BotToken:        strings.TrimSpace(in.BotToken),
-		ChatID:          strings.TrimSpace(in.ChatID),
-		WebhookSecret:   strings.TrimSpace(in.WebhookSecret),
-		MessageTemplate: strings.TrimSpace(in.MessageTemplate),
+		Enabled:                in.Enabled,
+		BotToken:               strings.TrimSpace(in.BotToken),
+		ChatID:                 strings.TrimSpace(in.ChatID),
+		WebhookSecret:          strings.TrimSpace(in.WebhookSecret),
+		MessageTemplate:        strings.TrimSpace(in.MessageTemplate),
+		CreateNewTopicOnReopen: in.CreateNewTopicOnReopen,
+	}
+	if isMaskedValue(cfg.BotToken) {
+		cfg.BotToken = prev.BotToken
+	}
+	if isMaskedValue(cfg.WebhookSecret) {
+		cfg.WebhookSecret = prev.WebhookSecret
 	}
 	if cfg.MessageTemplate == "" {
 		cfg.MessageTemplate = defaultTelegramTemplate()
@@ -847,6 +928,87 @@ DO UPDATE SET chat_id = EXCLUDED.chat_id, message_thread_id = EXCLUDED.message_t
 	return createdThreadID, nil
 }
 
+func (s *Service) syncTelegramTopicForStatusChange(ctx context.Context, ticket Ticket, prevStatus, nextStatus TicketStatus) error {
+	cfg, err := s.GetTelegramSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !cfg.Enabled || strings.TrimSpace(cfg.BotToken) == "" || strings.TrimSpace(cfg.ChatID) == "" {
+		return nil
+	}
+
+	mapping, ok, err := s.getTelegramTopicMapping(ctx, ticket.ID)
+	if err != nil {
+		return err
+	}
+	closing := nextStatus == StatusResolved || nextStatus == StatusClosed
+	reopening := (prevStatus == StatusResolved || prevStatus == StatusClosed) && nextStatus == StatusOpen
+
+	if closing {
+		if !ok {
+			return nil
+		}
+		return closeForumTopic(ctx, cfg.BotToken, mapping.ChatID, mapping.MessageThreadID)
+	}
+	if !reopening {
+		return nil
+	}
+	if cfg.CreateNewTopicOnReopen {
+		_, err := s.ensureTelegramTopicForReopen(ctx, cfg, ticket)
+		return err
+	}
+	if !ok {
+		_, err := s.ensureTelegramTopicForReopen(ctx, cfg, ticket)
+		return err
+	}
+	if err := reopenForumTopic(ctx, cfg.BotToken, mapping.ChatID, mapping.MessageThreadID); err != nil {
+		if isTelegramTopicNotFound(err) {
+			_, createErr := s.ensureTelegramTopicForReopen(ctx, cfg, ticket)
+			return createErr
+		}
+		return err
+	}
+	return nil
+}
+
+type telegramTopicMapping struct {
+	ChatID          string
+	MessageThreadID int64
+}
+
+func (s *Service) getTelegramTopicMapping(ctx context.Context, ticketID int64) (telegramTopicMapping, bool, error) {
+	var mapping telegramTopicMapping
+	err := s.pool.QueryRow(ctx, `
+SELECT chat_id, message_thread_id
+FROM support_ticket_telegram_topics
+WHERE ticket_id = $1`, ticketID).Scan(&mapping.ChatID, &mapping.MessageThreadID)
+	if err == nil {
+		return mapping, true, nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return telegramTopicMapping{}, false, nil
+	}
+	return telegramTopicMapping{}, false, fmt.Errorf("load telegram topic mapping: %w", err)
+}
+
+func (s *Service) ensureTelegramTopicForReopen(ctx context.Context, cfg TelegramSettings, ticket Ticket) (int64, error) {
+	name := formatTopicName(ticket) + " (reopened)"
+	createdThreadID, err := createForumTopic(ctx, cfg.BotToken, cfg.ChatID, name)
+	if err != nil {
+		return 0, err
+	}
+	_, err = s.pool.Exec(ctx, `
+INSERT INTO support_ticket_telegram_topics (ticket_id, chat_id, message_thread_id, updated_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (ticket_id)
+DO UPDATE SET chat_id = EXCLUDED.chat_id, message_thread_id = EXCLUDED.message_thread_id, updated_at = now()`,
+		ticket.ID, cfg.ChatID, createdThreadID)
+	if err != nil {
+		return 0, fmt.Errorf("store telegram topic mapping on reopen: %w", err)
+	}
+	return createdThreadID, nil
+}
+
 func createForumTopic(ctx context.Context, botToken string, chatID string, name string) (int64, error) {
 	payload := map[string]any{
 		"chat_id": chatID,
@@ -891,6 +1053,88 @@ func createForumTopic(ctx context.Context, botToken string, chatID string, name 
 	return parsed.Result.MessageThreadID, nil
 }
 
+func closeForumTopic(ctx context.Context, botToken string, chatID string, messageThreadID int64) error {
+	_, err := telegramAPICall(ctx, botToken, "closeForumTopic", map[string]any{
+		"chat_id":           chatID,
+		"message_thread_id": messageThreadID,
+	})
+	return err
+}
+
+func reopenForumTopic(ctx context.Context, botToken string, chatID string, messageThreadID int64) error {
+	_, err := telegramAPICall(ctx, botToken, "reopenForumTopic", map[string]any{
+		"chat_id":           chatID,
+		"message_thread_id": messageThreadID,
+	})
+	return err
+}
+
+type telegramAPIResp struct {
+	OK          bool            `json:"ok"`
+	Result      json.RawMessage `json:"result"`
+	Description string          `json:"description"`
+	ErrorCode   int             `json:"error_code"`
+}
+
+type telegramAPIError struct {
+	Method      string
+	StatusCode  int
+	Description string
+}
+
+func (e *telegramAPIError) Error() string {
+	return fmt.Sprintf("telegram %s failed: status %d description=%s", e.Method, e.StatusCode, e.Description)
+}
+
+func telegramAPICall(ctx context.Context, botToken string, method string, payload map[string]any) (telegramAPIResp, error) {
+	var out telegramAPIResp
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return out, fmt.Errorf("marshal %s payload: %w", method, err)
+	}
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		fmt.Sprintf("https://api.telegram.org/bot%s/%s", botToken, method),
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return out, fmt.Errorf("build %s request: %w", method, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return out, fmt.Errorf("%s request failed: %w", method, err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4000))
+	_ = json.Unmarshal(respBody, &out)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !out.OK {
+		desc := strings.TrimSpace(out.Description)
+		if desc == "" {
+			desc = strings.TrimSpace(string(respBody))
+		}
+		return out, &telegramAPIError{
+			Method:      method,
+			StatusCode:  resp.StatusCode,
+			Description: desc,
+		}
+	}
+	return out, nil
+}
+
+func isTelegramTopicNotFound(err error) bool {
+	var apiErr *telegramAPIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	msg := strings.ToLower(apiErr.Description)
+	return strings.Contains(msg, "message thread not found") ||
+		strings.Contains(msg, "topic not found") ||
+		strings.Contains(msg, "thread not found")
+}
+
 func formatTopicName(ticket Ticket) string {
 	subj := strings.TrimSpace(ticket.Subject)
 	if len(subj) > 60 {
@@ -905,6 +1149,22 @@ func generateWebhookSecret() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(buf), nil
+}
+
+func isMaskedValue(v string) bool {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" {
+		return false
+	}
+	if strings.Contains(trimmed, "*") {
+		return true
+	}
+	if strings.Contains(trimmed, "%2A") {
+		if decoded, err := url.QueryUnescape(trimmed); err == nil && strings.Contains(decoded, "*") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) ProcessTelegramUpdate(ctx context.Context, raw []byte) error {

@@ -56,6 +56,7 @@ export type SupportTelegramSettingsDTO = {
   chat_id: string;
   webhook_secret: string;
   message_template: string;
+  create_new_topic_on_reopen: boolean;
 };
 
 export async function listUserSupportTickets(

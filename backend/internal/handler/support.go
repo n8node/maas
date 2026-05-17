@@ -6,9 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -25,10 +28,19 @@ type Support struct {
 	audit *repository.AdminAuditRepo
 	cfg   *config.Config
 	users *repository.UserRepo
+
+	webhookMu     sync.Mutex
+	webhookWindow map[string][]time.Time
 }
 
 func NewSupport(svc *support.Service, audit *repository.AdminAuditRepo, cfg *config.Config, users *repository.UserRepo) *Support {
-	return &Support{svc: svc, audit: audit, cfg: cfg, users: users}
+	return &Support{
+		svc:           svc,
+		audit:         audit,
+		cfg:           cfg,
+		users:         users,
+		webhookWindow: make(map[string][]time.Time),
+	}
 }
 
 type createSupportTicketReq struct {
@@ -47,11 +59,12 @@ type patchSupportStatusReq struct {
 }
 
 type patchSupportTelegramReq struct {
-	Enabled         bool   `json:"enabled"`
-	BotToken        string `json:"bot_token"`
-	ChatID          string `json:"chat_id"`
-	WebhookSecret   string `json:"webhook_secret"`
-	MessageTemplate string `json:"message_template"`
+	Enabled                bool   `json:"enabled"`
+	BotToken               string `json:"bot_token"`
+	ChatID                 string `json:"chat_id"`
+	WebhookSecret          string `json:"webhook_secret"`
+	MessageTemplate        string `json:"message_template"`
+	CreateNewTopicOnReopen bool   `json:"create_new_topic_on_reopen"`
 }
 
 type testSupportTelegramReq struct {
@@ -290,6 +303,8 @@ func (h *Support) AdminGetTelegram(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to load telegram settings")
 		return
 	}
+	cfg.BotToken = maskSecret(cfg.BotToken, 6)
+	cfg.WebhookSecret = maskSecret(cfg.WebhookSecret, 4)
 	WriteJSON(w, http.StatusOK, map[string]any{"data": cfg})
 }
 
@@ -305,11 +320,12 @@ func (h *Support) AdminPatchTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg, err := h.svc.UpdateTelegramSettings(r.Context(), support.TelegramSettings{
-		Enabled:         req.Enabled,
-		BotToken:        req.BotToken,
-		ChatID:          req.ChatID,
-		WebhookSecret:   req.WebhookSecret,
-		MessageTemplate: req.MessageTemplate,
+		Enabled:                req.Enabled,
+		BotToken:               req.BotToken,
+		ChatID:                 req.ChatID,
+		WebhookSecret:          req.WebhookSecret,
+		MessageTemplate:        req.MessageTemplate,
+		CreateNewTopicOnReopen: req.CreateNewTopicOnReopen,
 	})
 	if err != nil {
 		handleSupportErr(w, err)
@@ -334,26 +350,37 @@ func (h *Support) TelegramWebhook(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 		return
 	}
+	clientIP := extractClientIP(r)
+	if !h.allowWebhookRequest(clientIP) {
+		slog.Warn("support telegram webhook rate limited", slog.String("ip", clientIP))
+		WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED", "too many webhook requests")
+		return
+	}
 	cfg, err := h.svc.GetTelegramSettings(r.Context())
 	if err != nil {
+		slog.Warn("support telegram webhook config failed", slog.Any("err", err))
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "telegram config failed")
 		return
 	}
 	secret := strings.TrimSpace(chi.URLParam(r, "secret"))
 	if secret == "" || strings.TrimSpace(cfg.WebhookSecret) == "" {
+		slog.Warn("support telegram webhook rejected: missing secret", slog.String("ip", clientIP))
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "webhook forbidden")
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(secret), []byte(cfg.WebhookSecret)) != 1 {
+		slog.Warn("support telegram webhook rejected: bad secret", slog.String("ip", clientIP))
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "webhook forbidden")
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
+		slog.Warn("support telegram webhook payload read failed", slog.Any("err", err), slog.String("ip", clientIP))
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid payload")
 		return
 	}
 	if err := h.svc.ProcessTelegramUpdate(r.Context(), raw); err != nil {
+		slog.Warn("support telegram webhook processing failed", slog.Any("err", err), slog.String("ip", clientIP))
 		handleSupportErr(w, err)
 		return
 	}
@@ -452,4 +479,58 @@ func (h *Support) principalFromStreamRequest(r *http.Request) (*auth.Principal, 
 		}
 	}
 	return pr, true
+}
+
+func extractClientIP(r *http.Request) string {
+	forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For"))
+	if forwarded != "" {
+		parts := strings.Split(forwarded, ",")
+		ip := strings.TrimSpace(parts[0])
+		if ip != "" {
+			return ip
+		}
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
+func (h *Support) allowWebhookRequest(key string) bool {
+	if key == "" {
+		key = "unknown"
+	}
+	now := time.Now()
+	windowStart := now.Add(-1 * time.Minute)
+	const maxPerMinute = 120
+
+	h.webhookMu.Lock()
+	defer h.webhookMu.Unlock()
+
+	hits := h.webhookWindow[key]
+	filtered := hits[:0]
+	for _, ts := range hits {
+		if ts.After(windowStart) {
+			filtered = append(filtered, ts)
+		}
+	}
+	if len(filtered) >= maxPerMinute {
+		h.webhookWindow[key] = filtered
+		return false
+	}
+	filtered = append(filtered, now)
+	h.webhookWindow[key] = filtered
+	return true
+}
+
+func maskSecret(v string, keep int) string {
+	trimmed := strings.TrimSpace(v)
+	if trimmed == "" {
+		return ""
+	}
+	if keep <= 0 || len(trimmed) <= keep {
+		return "******"
+	}
+	return trimmed[:keep] + strings.Repeat("*", len(trimmed)-keep)
 }

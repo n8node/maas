@@ -21,6 +21,7 @@ export default function SuperadminTelegramBotPage() {
     chat_id: "",
     webhook_secret: "",
     message_template: DEFAULT_TEMPLATE,
+    create_new_topic_on_reopen: false,
   });
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -40,6 +41,7 @@ export default function SuperadminTelegramBotPage() {
         chat_id: data.chat_id ?? "",
         webhook_secret: data.webhook_secret ?? "",
         message_template: data.message_template || DEFAULT_TEMPLATE,
+        create_new_topic_on_reopen: Boolean(data.create_new_topic_on_reopen),
       });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load telegram settings");
@@ -108,6 +110,7 @@ export default function SuperadminTelegramBotPage() {
             placeholder="123456789:AA..."
             className="w-full rounded-lg border border-border2 bg-bg px-3 py-2 text-[13px] focus:outline-none"
           />
+          <p className="mt-1 text-[11px] text-subtle">Masked value means token is already saved. Enter a new token only if you want to rotate it.</p>
         </div>
 
         <div>
@@ -133,6 +136,21 @@ export default function SuperadminTelegramBotPage() {
           <p className="mt-1 break-all text-[11px] text-subtle">
             Webhook URL: {typeof window !== "undefined" ? window.location.origin : ""}/api/v1/support/telegram/webhook/
             {form.webhook_secret || "<secret>"}
+          </p>
+          <p className="mt-1 text-[11px] text-subtle">Masked value means secret is already saved. Set a new one only for secret rotation.</p>
+        </div>
+
+        <div className="rounded-lg border border-border2 bg-bg2 px-3 py-2">
+          <label className="flex items-center gap-2 text-[13px] text-ink">
+            <input
+              type="checkbox"
+              checked={form.create_new_topic_on_reopen}
+              onChange={(e) => setForm((prev) => ({ ...prev, create_new_topic_on_reopen: e.target.checked }))}
+            />
+            Create new Telegram topic when ticket reopens from resolved/closed
+          </label>
+          <p className="mt-1 text-[11px] text-subtle">
+            Disabled: the previous topic will be reopened. Enabled: a fresh topic is created for each reopen cycle.
           </p>
         </div>
 
