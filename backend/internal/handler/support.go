@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,6 +50,7 @@ type patchSupportTelegramReq struct {
 	Enabled         bool   `json:"enabled"`
 	BotToken        string `json:"bot_token"`
 	ChatID          string `json:"chat_id"`
+	WebhookSecret   string `json:"webhook_secret"`
 	MessageTemplate string `json:"message_template"`
 }
 
@@ -305,6 +308,7 @@ func (h *Support) AdminPatchTelegram(w http.ResponseWriter, r *http.Request) {
 		Enabled:         req.Enabled,
 		BotToken:        req.BotToken,
 		ChatID:          req.ChatID,
+		WebhookSecret:   req.WebhookSecret,
 		MessageTemplate: req.MessageTemplate,
 	})
 	if err != nil {
@@ -323,6 +327,37 @@ func (h *Support) AdminTestTelegram(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"ok": true}})
+}
+
+func (h *Support) TelegramWebhook(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	cfg, err := h.svc.GetTelegramSettings(r.Context())
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "telegram config failed")
+		return
+	}
+	secret := strings.TrimSpace(chi.URLParam(r, "secret"))
+	if secret == "" || strings.TrimSpace(cfg.WebhookSecret) == "" {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "webhook forbidden")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(secret), []byte(cfg.WebhookSecret)) != 1 {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "webhook forbidden")
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid payload")
+		return
+	}
+	if err := h.svc.ProcessTelegramUpdate(r.Context(), raw); err != nil {
+		handleSupportErr(w, err)
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func parseTicketID(raw string) (int64, error) {

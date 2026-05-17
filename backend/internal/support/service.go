@@ -3,9 +3,12 @@ package support
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -114,6 +117,7 @@ type TelegramSettings struct {
 	Enabled         bool   `json:"enabled"`
 	BotToken        string `json:"bot_token"`
 	ChatID          string `json:"chat_id"`
+	WebhookSecret   string `json:"webhook_secret"`
 	MessageTemplate string `json:"message_template"`
 }
 
@@ -146,6 +150,24 @@ type streamSubscriber struct {
 	userID *uuid.UUID
 	admin  bool
 	ch     chan StreamEvent
+}
+
+type telegramUpdate struct {
+	UpdateID int64 `json:"update_id"`
+	Message  *struct {
+		MessageID       int64  `json:"message_id"`
+		MessageThreadID int64  `json:"message_thread_id"`
+		Text            string `json:"text"`
+		Chat            struct {
+			ID int64 `json:"id"`
+		} `json:"chat"`
+		From struct {
+			IsBot     bool   `json:"is_bot"`
+			Username  string `json:"username"`
+			FirstName string `json:"first_name"`
+			LastName  string `json:"last_name"`
+		} `json:"from"`
+	} `json:"message"`
 }
 
 func (s *Service) Subscribe(userID *uuid.UUID, admin bool) (<-chan StreamEvent, func()) {
@@ -479,6 +501,9 @@ func (s *Service) AddUserMessage(ctx context.Context, userID uuid.UUID, userEmai
 		Status:    string(thread.Ticket.Status),
 		UpdatedAt: thread.Ticket.UpdatedAt,
 	})
+	go func() {
+		_ = s.sendTicketMessageToTelegram(context.Background(), thread.Ticket, "user", userEmail, body)
+	}()
 	return thread, nil
 }
 
@@ -511,6 +536,9 @@ func (s *Service) AddAdminMessage(ctx context.Context, adminID uuid.UUID, adminE
 		Status:    string(thread.Ticket.Status),
 		UpdatedAt: thread.Ticket.UpdatedAt,
 	})
+	go func() {
+		_ = s.sendTicketMessageToTelegram(context.Background(), thread.Ticket, "admin", adminEmail, body)
+	}()
 	return thread, nil
 }
 
@@ -633,6 +661,7 @@ func (s *Service) GetTelegramSettings(ctx context.Context) (TelegramSettings, er
 		Enabled:         false,
 		BotToken:        "",
 		ChatID:          "",
+		WebhookSecret:   "",
 		MessageTemplate: defaultTelegramTemplate(),
 	}
 	raw, ok, err := s.platform.Get(ctx, "support_telegram_settings")
@@ -652,14 +681,27 @@ func (s *Service) GetTelegramSettings(ctx context.Context) (TelegramSettings, er
 }
 
 func (s *Service) UpdateTelegramSettings(ctx context.Context, in TelegramSettings) (TelegramSettings, error) {
+	prev, _ := s.GetTelegramSettings(ctx)
 	cfg := TelegramSettings{
 		Enabled:         in.Enabled,
 		BotToken:        strings.TrimSpace(in.BotToken),
 		ChatID:          strings.TrimSpace(in.ChatID),
+		WebhookSecret:   strings.TrimSpace(in.WebhookSecret),
 		MessageTemplate: strings.TrimSpace(in.MessageTemplate),
 	}
 	if cfg.MessageTemplate == "" {
 		cfg.MessageTemplate = defaultTelegramTemplate()
+	}
+	if cfg.WebhookSecret == "" {
+		if strings.TrimSpace(prev.WebhookSecret) != "" {
+			cfg.WebhookSecret = prev.WebhookSecret
+		} else {
+			secret, err := generateWebhookSecret()
+			if err != nil {
+				return cfg, fmt.Errorf("generate webhook secret: %w", err)
+			}
+			cfg.WebhookSecret = secret
+		}
 	}
 	if cfg.Enabled && (cfg.BotToken == "" || cfg.ChatID == "") {
 		return cfg, ErrInvalidInput
@@ -686,7 +728,7 @@ func (s *Service) SendTelegramTest(ctx context.Context, text string) error {
 	if msg == "" {
 		msg = "Test notification from Mnemoniqa support module."
 	}
-	return sendTelegramMessage(ctx, cfg.BotToken, cfg.ChatID, msg)
+	return sendTelegramMessage(ctx, cfg.BotToken, cfg.ChatID, 0, msg)
 }
 
 func (s *Service) sendTicketCreatedTelegram(ctx context.Context, ticket Ticket, firstMessage string) error {
@@ -697,6 +739,10 @@ func (s *Service) sendTicketCreatedTelegram(ctx context.Context, ticket Ticket, 
 	if !cfg.Enabled || strings.TrimSpace(cfg.BotToken) == "" || strings.TrimSpace(cfg.ChatID) == "" {
 		return nil
 	}
+	threadID, err := s.ensureTelegramTopic(ctx, cfg, ticket)
+	if err != nil {
+		return err
+	}
 	text := renderTemplate(cfg.MessageTemplate, map[string]string{
 		"ticket_id":  strconv.FormatInt(ticket.ID, 10),
 		"user_email": ticket.UserEmail,
@@ -706,13 +752,36 @@ func (s *Service) sendTicketCreatedTelegram(ctx context.Context, ticket Ticket, 
 		"status":     string(ticket.Status),
 		"message":    firstMessage,
 	})
-	return sendTelegramMessage(ctx, cfg.BotToken, cfg.ChatID, text)
+	return sendTelegramMessage(ctx, cfg.BotToken, cfg.ChatID, threadID, text)
 }
 
-func sendTelegramMessage(ctx context.Context, botToken string, chatID string, text string) error {
+func (s *Service) sendTicketMessageToTelegram(ctx context.Context, ticket Ticket, senderType, senderName, body string) error {
+	cfg, err := s.GetTelegramSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if !cfg.Enabled || strings.TrimSpace(cfg.BotToken) == "" || strings.TrimSpace(cfg.ChatID) == "" {
+		return nil
+	}
+	threadID, err := s.ensureTelegramTopic(ctx, cfg, ticket)
+	if err != nil {
+		return err
+	}
+	label := "User"
+	if senderType == "admin" {
+		label = "Admin"
+	}
+	text := fmt.Sprintf("[%s] %s\n%s", label, strings.TrimSpace(senderName), strings.TrimSpace(body))
+	return sendTelegramMessage(ctx, cfg.BotToken, cfg.ChatID, threadID, text)
+}
+
+func sendTelegramMessage(ctx context.Context, botToken string, chatID string, messageThreadID int64, text string) error {
 	payload := map[string]any{
 		"chat_id": chatID,
 		"text":    text,
+	}
+	if messageThreadID > 0 {
+		payload["message_thread_id"] = messageThreadID
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -738,8 +807,198 @@ func sendTelegramMessage(ctx context.Context, botToken string, chatID string, te
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 2000))
+		if len(respBody) > 0 {
+			return fmt.Errorf("telegram send failed: status %d body=%s", resp.StatusCode, string(respBody))
+		}
 		return fmt.Errorf("telegram send failed: status %d", resp.StatusCode)
 	}
+	return nil
+}
+
+func (s *Service) ensureTelegramTopic(ctx context.Context, cfg TelegramSettings, ticket Ticket) (int64, error) {
+	var threadID int64
+	err := s.pool.QueryRow(ctx, `
+SELECT message_thread_id
+FROM support_ticket_telegram_topics
+WHERE ticket_id = $1`, ticket.ID).Scan(&threadID)
+	if err == nil {
+		return threadID, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("load telegram topic mapping: %w", err)
+	}
+
+	name := formatTopicName(ticket)
+	createdThreadID, err := createForumTopic(ctx, cfg.BotToken, cfg.ChatID, name)
+	if err != nil {
+		return 0, err
+	}
+
+	_, err = s.pool.Exec(ctx, `
+INSERT INTO support_ticket_telegram_topics (ticket_id, chat_id, message_thread_id, updated_at)
+VALUES ($1, $2, $3, now())
+ON CONFLICT (ticket_id)
+DO UPDATE SET chat_id = EXCLUDED.chat_id, message_thread_id = EXCLUDED.message_thread_id, updated_at = now()`,
+		ticket.ID, cfg.ChatID, createdThreadID)
+	if err != nil {
+		return 0, fmt.Errorf("store telegram topic mapping: %w", err)
+	}
+	return createdThreadID, nil
+}
+
+func createForumTopic(ctx context.Context, botToken string, chatID string, name string) (int64, error) {
+	payload := map[string]any{
+		"chat_id": chatID,
+		"name":    name,
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return 0, fmt.Errorf("marshal createForumTopic payload: %w", err)
+	}
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		fmt.Sprintf("https://api.telegram.org/bot%s/createForumTopic", botToken),
+		bytes.NewReader(body),
+	)
+	if err != nil {
+		return 0, fmt.Errorf("build createForumTopic request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("createForumTopic request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4000))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("createForumTopic failed: status %d body=%s", resp.StatusCode, string(respBody))
+	}
+	var parsed struct {
+		OK     bool `json:"ok"`
+		Result struct {
+			MessageThreadID int64 `json:"message_thread_id"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(respBody, &parsed); err != nil {
+		return 0, fmt.Errorf("decode createForumTopic response: %w", err)
+	}
+	if !parsed.OK || parsed.Result.MessageThreadID <= 0 {
+		return 0, fmt.Errorf("invalid createForumTopic response")
+	}
+	return parsed.Result.MessageThreadID, nil
+}
+
+func formatTopicName(ticket Ticket) string {
+	subj := strings.TrimSpace(ticket.Subject)
+	if len(subj) > 60 {
+		subj = subj[:60] + "..."
+	}
+	return fmt.Sprintf("#%d %s", ticket.ID, subj)
+}
+
+func generateWebhookSecret() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func (s *Service) ProcessTelegramUpdate(ctx context.Context, raw []byte) error {
+	var upd telegramUpdate
+	if err := json.Unmarshal(raw, &upd); err != nil {
+		return ErrInvalidInput
+	}
+	if upd.UpdateID == 0 {
+		return nil
+	}
+
+	tag, err := s.pool.Exec(ctx, `
+INSERT INTO support_telegram_updates (update_id, received_at)
+VALUES ($1, now())
+ON CONFLICT (update_id) DO NOTHING`, upd.UpdateID)
+	if err != nil {
+		return fmt.Errorf("store telegram update marker: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+
+	if upd.Message == nil {
+		return nil
+	}
+	if upd.Message.From.IsBot {
+		return nil
+	}
+	text := strings.TrimSpace(upd.Message.Text)
+	if text == "" {
+		return nil
+	}
+	if upd.Message.MessageThreadID <= 0 {
+		return nil
+	}
+
+	cfg, err := s.GetTelegramSettings(ctx)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(cfg.ChatID) == "" {
+		return nil
+	}
+	if strconv.FormatInt(upd.Message.Chat.ID, 10) != strings.TrimSpace(cfg.ChatID) {
+		return nil
+	}
+
+	var ticketID int64
+	err = s.pool.QueryRow(ctx, `
+SELECT ticket_id
+FROM support_ticket_telegram_topics
+WHERE chat_id = $1 AND message_thread_id = $2`,
+		cfg.ChatID,
+		upd.Message.MessageThreadID,
+	).Scan(&ticketID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("resolve topic mapping: %w", err)
+	}
+
+	senderName := strings.TrimSpace(upd.Message.From.Username)
+	if senderName != "" {
+		senderName = "@" + senderName
+	} else {
+		senderName = strings.TrimSpace(strings.TrimSpace(upd.Message.From.FirstName + " " + upd.Message.From.LastName))
+	}
+	if senderName == "" {
+		senderName = "Telegram admin"
+	}
+
+	if err := s.addMessage(ctx, AddMessageInput{
+		TicketID:      ticketID,
+		SenderType:    "admin",
+		SenderUserID:  nil,
+		SenderName:    senderName,
+		Body:          text,
+		ReopenIfDone:  true,
+		StatusOnReply: ptrStatus(StatusPending),
+	}); err != nil {
+		return err
+	}
+	thread, err := s.GetAdminTicket(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	s.publishEvent(StreamEvent{
+		Type:      "message_created",
+		TicketID:  thread.Ticket.ID,
+		UserID:    thread.Ticket.UserID.String(),
+		Status:    string(thread.Ticket.Status),
+		UpdatedAt: thread.Ticket.UpdatedAt,
+	})
 	return nil
 }
 

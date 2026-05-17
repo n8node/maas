@@ -303,6 +303,7 @@ func New(opts Options) http.Handler {
 			r.Patch("/{ticketId}/status", supportH.UserPatchStatus)
 		})
 		r.Get("/support/tickets/stream", supportH.UserStream)
+		r.Post("/support/telegram/webhook/{secret}", supportH.TelegramWebhook)
 		r.With(authRoute).Get("/help/resolve", helpContentH.Resolve)
 		r.Get("/help/assets/{id}", helpContentH.AssetGet)
 

@@ -54,6 +54,7 @@ export type SupportTelegramSettingsDTO = {
   enabled: boolean;
   bot_token: string;
   chat_id: string;
+  webhook_secret: string;
   message_template: string;
 };
 
