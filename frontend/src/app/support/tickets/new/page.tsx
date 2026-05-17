@@ -12,11 +12,11 @@ import {
   Paperclip,
   Plus,
   RefreshCw,
-  Screenshot,
+  Camera,
   Search,
   Send,
   Ticket,
-  ToolCase,
+  Wrench,
   X,
 } from "lucide-react";
 
@@ -695,7 +695,7 @@ export default function NewSupportTicketPage() {
                           <Paperclip className="h-4 w-4" />
                         </button>
                         <button type="button" className="rounded-md p-1.5 text-subtle hover:bg-bg2 hover:text-muted" title="Screenshot">
-                          <Screenshot className="h-4 w-4" />
+                          <Camera className="h-4 w-4" />
                         </button>
                         <button type="button" className="rounded-md p-1.5 text-subtle hover:bg-bg2 hover:text-muted" title="Code block">
                           <Code2 className="h-4 w-4" />
@@ -760,7 +760,7 @@ export default function NewSupportTicketPage() {
                     key: "technical",
                     title: "Technical",
                     desc: "Bugs, errors, API",
-                    icon: <ToolCase className="h-4 w-4 text-[#185fa5]" />,
+                    icon: <Wrench className="h-4 w-4 text-[#185fa5]" />,
                   },
                   {
                     key: "billing",
