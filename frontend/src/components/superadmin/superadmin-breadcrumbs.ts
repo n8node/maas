@@ -13,6 +13,8 @@ export function superadminTitle(pathname: string): string {
     "/superadmin/plans": "Plans & pricing",
     "/superadmin/packages": "Token packages",
     "/superadmin/promos": "Promo codes",
+    "/superadmin/support-tickets": "Support tickets",
+    "/superadmin/telegram-bot": "Telegram bot",
     "/superadmin/instances": "All instances",
     "/superadmin/agents": "All agents",
     "/superadmin/workers": "Workers",

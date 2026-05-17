@@ -18,6 +18,8 @@ import {
   ShieldAlert,
   ShieldHalf,
   Sparkles,
+  LifeBuoy,
+  Send,
   CircleHelp,
   TicketPercent,
   UserRound,
@@ -80,6 +82,17 @@ export function getSuperadminNav(): SuperadminNavSection[] {
     {
       title: "Platform",
       items: [
+        {
+          href: "/superadmin/support-tickets",
+          label: "Support tickets",
+          icon: ico(LifeBuoy),
+          badge: "—",
+        },
+        {
+          href: "/superadmin/telegram-bot",
+          label: "Telegram bot",
+          icon: ico(Send),
+        },
         {
           href: "/superadmin/instances",
           label: "All instances",

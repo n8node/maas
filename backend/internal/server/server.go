@@ -21,6 +21,7 @@ import (
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/support"
 	"github.com/n8node/maas/backend/internal/usersecrets"
 	whdispatch "github.com/n8node/maas/backend/internal/webhooks"
 )
@@ -139,6 +140,8 @@ func New(opts Options) http.Handler {
 	mcpConnectSvc := mcpconnect.NewService(opts.Pool)
 	mcpConnectH := handler.NewMCPConnect(mcpConnectSvc)
 	helpContentH := handler.NewHelpContent(opts.Pool, objStore)
+	supportSvc := support.NewService(opts.Pool, platformRepo)
+	supportH := handler.NewSupport(supportSvc, auditRepo)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
@@ -291,6 +294,14 @@ func New(opts Options) http.Handler {
 			r.Post("/connections/{id}/revoke", mcpConnectH.RevokeConnection)
 			r.Get("/logs", mcpConnectH.ListLogs)
 		})
+
+		r.With(authRoute).Route("/support/tickets", func(r chi.Router) {
+			r.Get("/", supportH.UserListTickets)
+			r.Post("/", supportH.UserCreateTicket)
+			r.Get("/{ticketId}", supportH.UserGetTicket)
+			r.Post("/{ticketId}/messages", supportH.UserAddMessage)
+			r.Patch("/{ticketId}/status", supportH.UserPatchStatus)
+		})
 		r.With(authRoute).Get("/help/resolve", helpContentH.Resolve)
 		r.Get("/help/assets/{id}", helpContentH.AssetGet)
 
@@ -341,6 +352,13 @@ func New(opts Options) http.Handler {
 			r.Get("/workers/status", adm.WorkersStatus)
 			r.Get("/audit-log", adm.AuditList)
 			r.Get("/usage/export.csv", adm.UsageExport)
+			r.Get("/support/tickets", supportH.AdminListTickets)
+			r.Get("/support/tickets/{ticketId}", supportH.AdminGetTicket)
+			r.Post("/support/tickets/{ticketId}/messages", supportH.AdminAddMessage)
+			r.Patch("/support/tickets/{ticketId}/status", supportH.AdminPatchStatus)
+			r.Get("/support/telegram", supportH.AdminGetTelegram)
+			r.Patch("/support/telegram", supportH.AdminPatchTelegram)
+			r.Post("/support/telegram/test", supportH.AdminTestTelegram)
 			r.Get("/help/articles", helpContentH.AdminListArticles)
 			r.Post("/help/articles", helpContentH.AdminCreateArticle)
 			r.Get("/help/articles/{id}", helpContentH.AdminGetArticle)
