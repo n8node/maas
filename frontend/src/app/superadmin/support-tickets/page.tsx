@@ -51,6 +51,18 @@ export default function SuperadminSupportTicketsPage() {
   }, [token, search, status]);
 
   useEffect(() => {
+    if (!token) return;
+    const timer = window.setInterval(() => {
+      void listAdminSupportTickets(token, { status, q: search })
+        .then((rows) => setTickets(rows))
+        .catch(() => {
+          // silent background refresh failure
+        });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [token, search, status]);
+
+  useEffect(() => {
     if (!msgRef.current) return;
     msgRef.current.scrollTop = msgRef.current.scrollHeight;
   }, [messages.length, selectedID]);
@@ -67,6 +79,21 @@ export default function SuperadminSupportTicketsPage() {
       setErr(e instanceof Error ? e.message : "Could not load ticket");
     }
   }
+
+  useEffect(() => {
+    if (!token || !selectedID) return;
+    const timer = window.setInterval(() => {
+      void getAdminSupportTicket(token, selectedID)
+        .then((thread) => {
+          setTickets((prev) => prev.map((row) => (row.id === selectedID ? thread.ticket : row)));
+          setMessages(thread.messages);
+        })
+        .catch(() => {
+          // silent background refresh failure
+        });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [token, selectedID]);
 
   async function patchStatus(ticketID: number, next: SupportStatus) {
     if (!token) return;

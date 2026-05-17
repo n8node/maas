@@ -130,6 +130,18 @@ export default function NewSupportTicketPage() {
       .finally(() => setBusy(false));
   }, [token, user, statusFilter, searchQuery]);
 
+  useEffect(() => {
+    if (!token || !user) return;
+    const timer = window.setInterval(() => {
+      void listUserSupportTickets(token, { status: statusFilter, q: searchQuery })
+        .then((rows) => setTickets(rows))
+        .catch(() => {
+          // silent background refresh failure
+        });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [token, user, statusFilter, searchQuery]);
+
   function logout() {
     clearToken();
     router.replace("/login");
@@ -158,6 +170,21 @@ export default function NewSupportTicketPage() {
       setError(err instanceof Error ? err.message : "Could not load ticket");
     }
   }
+
+  useEffect(() => {
+    if (!token || !currentId) return;
+    const timer = window.setInterval(() => {
+      void getUserSupportTicket(token, currentId)
+        .then((thread) => {
+          setMessages(thread.messages);
+          setTickets((prev) => prev.map((ticket) => (ticket.id === currentId ? thread.ticket : ticket)));
+        })
+        .catch(() => {
+          // silent background refresh failure
+        });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [token, currentId]);
 
   async function updateTicketStatus(ticketId: number, status: SupportStatus) {
     if (!token) return;
