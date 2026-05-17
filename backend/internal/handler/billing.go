@@ -81,6 +81,7 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 	pay, _ := h.svc.ListPaymentsUser(r.Context(), p.UserID, 20)
 	since := time.Now().UTC().AddDate(0, 0, -30)
 	usageRows, _ := h.svc.UsageBreakdownSince(r.Context(), p.UserID, since, 100)
+	recentRows, _ := h.svc.UsageRecentEvents(r.Context(), p.UserID, since, 25)
 	usageList := make([]map[string]any, 0, len(usageRows))
 	for _, row := range usageRows {
 		usageList = append(usageList, map[string]any{
@@ -89,6 +90,23 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 			"tokens":      row.Tokens,
 			"events":      row.EventCount,
 		})
+	}
+	recentList := make([]map[string]any, 0, len(recentRows))
+	for _, row := range recentRows {
+		item := map[string]any{
+			"id":          row.ID,
+			"operation":   row.Operation,
+			"memory_type": row.MemoryType,
+			"tokens":      row.Tokens,
+			"created_at":  row.CreatedAt.UTC().Format(time.RFC3339Nano),
+		}
+		if row.InstanceID != nil {
+			item["instance_id"] = row.InstanceID.String()
+		}
+		if row.Instance != "" {
+			item["instance_name"] = row.Instance
+		}
+		recentList = append(recentList, item)
 	}
 	data := map[string]any{
 		"tokens_remaining":   sum.TokensLeft,
@@ -99,6 +117,11 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 			"days":  30,
 			"since": since.Format(time.RFC3339Nano),
 			"rows":  usageList,
+		},
+		"recent_activity": map[string]any{
+			"days":  30,
+			"since": since.Format(time.RFC3339Nano),
+			"rows":  recentList,
 		},
 	}
 	if sum.Subscription != nil {

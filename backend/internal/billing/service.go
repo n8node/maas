@@ -547,6 +547,52 @@ func (s *Service) UsageBreakdownSince(ctx context.Context, userID uuid.UUID, sin
 	return out, rows.Err()
 }
 
+type UsageRecentEvent struct {
+	ID         int64
+	Operation  string
+	MemoryType string
+	Tokens     int64
+	CreatedAt  time.Time
+	InstanceID *uuid.UUID
+	Instance   string
+}
+
+// UsageRecentEvents returns latest billed usage_events for dashboard activity feeds.
+func (s *Service) UsageRecentEvents(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]UsageRecentEvent, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 20
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT ue.id,
+		       ue.operation,
+		       COALESCE(trim(ue.memory_type), ''),
+		       ue.tokens::bigint,
+		       ue.created_at,
+		       ue.memory_instance_id,
+		       COALESCE(mi.name, '')
+		FROM usage_events ue
+		LEFT JOIN memory_instances mi
+		  ON mi.id = ue.memory_instance_id AND mi.user_id = ue.user_id
+		WHERE ue.user_id = $1 AND ue.created_at >= $2
+		ORDER BY ue.created_at DESC
+		LIMIT $3`, userID, since.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UsageRecentEvent
+	for rows.Next() {
+		var row UsageRecentEvent
+		var iid *uuid.UUID
+		if err := rows.Scan(&row.ID, &row.Operation, &row.MemoryType, &row.Tokens, &row.CreatedAt, &iid, &row.Instance); err != nil {
+			return nil, err
+		}
+		row.InstanceID = iid
+		out = append(out, row)
+	}
+	return out, rows.Err()
+}
+
 type Summary struct {
 	Subscription     *models.Subscription
 	Plan             *models.Plan

@@ -117,6 +117,16 @@ export type UsageBreakdownRowDTO = {
   events: number;
 };
 
+export type UsageRecentActivityRowDTO = {
+  id: number;
+  operation: string;
+  memory_type: string;
+  tokens: number;
+  created_at: string;
+  instance_id?: string;
+  instance_name?: string;
+};
+
 export type BillingMeData = {
   tokens_remaining: number;
   storage_used_bytes: number;
@@ -130,6 +140,11 @@ export type BillingMeData = {
     days: number;
     since: string;
     rows: UsageBreakdownRowDTO[];
+  };
+  recent_activity?: {
+    days: number;
+    since: string;
+    rows: UsageRecentActivityRowDTO[];
   };
 };
 

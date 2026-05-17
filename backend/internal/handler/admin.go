@@ -757,10 +757,62 @@ func (a *Admin) SelfEditLog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) WorkersStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	type queueStat struct {
+		Name       string `json:"name"`
+		Queued     int64  `json:"queued"`
+		Processing int64  `json:"processing"`
+		Pending    int64  `json:"pending"`
+		Failed24h  int64  `json:"failed_24h"`
+	}
+
+	var ingestQueued, ingestProcessing, ingestFailed24h int64
+	_ = a.pool.QueryRow(ctx, `
+		SELECT
+		  COUNT(*) FILTER (WHERE status = 'queued')::bigint,
+		  COUNT(*) FILTER (WHERE status = 'processing')::bigint,
+		  COUNT(*) FILTER (WHERE status = 'failed' AND completed_at >= now() - interval '24 hours')::bigint
+		FROM memory_file_ingest_tasks`).Scan(&ingestQueued, &ingestProcessing, &ingestFailed24h)
+
+	var webhooksPending, webhooksFailed24h int64
+	_ = a.pool.QueryRow(ctx, `
+		SELECT
+		  COUNT(*) FILTER (WHERE status = 'pending')::bigint,
+		  COUNT(*) FILTER (WHERE status = 'failed' AND created_at >= now() - interval '24 hours')::bigint
+		FROM webhook_deliveries`).Scan(&webhooksPending, &webhooksFailed24h)
+
+	queueDepth := ingestQueued + ingestProcessing + webhooksPending
+	failed24h := ingestFailed24h + webhooksFailed24h
+
+	health := "ok"
+	if failed24h > 0 {
+		health = "warning"
+	}
+	if failed24h >= 20 || queueDepth >= 500 {
+		health = "error"
+	}
+
+	queues := []queueStat{
+		{
+			Name:       "file_ingest",
+			Queued:     ingestQueued,
+			Processing: ingestProcessing,
+			Failed24h:  ingestFailed24h,
+		},
+		{
+			Name:      "webhook_dispatch",
+			Pending:   webhooksPending,
+			Failed24h: webhooksFailed24h,
+		},
+	}
+
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"queues": []map[string]any{},
-			"note":   "Worker queues are not exposed via API in this build.",
+			"health":      health,
+			"queue_depth": queueDepth,
+			"failed_24h":  failed24h,
+			"queues":      queues,
 		},
 	})
 }

@@ -7,7 +7,18 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
-import { billingMeRequest, listAgents, listInstances, type BillingMeData, type MeUser } from "@/lib/api";
+import {
+  adminImpersonate,
+  adminOverview,
+  adminUsersList,
+  adminWorkersStatus,
+  fetchPublicHealth,
+  type AdminOverviewDTO,
+  type AdminUserRowDTO,
+  type AdminWorkersStatusDTO,
+} from "@/lib/admin-api";
+import { startImpersonationSession } from "@/lib/impersonation";
+import { billingMeRequest, listAgents, listInstances, type BillingMeData, type MeUser, type UsageRecentActivityRowDTO } from "@/lib/api";
 import { formatFileSize, formatRub, formatStorageGb, formatTokens } from "@/lib/format";
 import { getToken } from "@/lib/token";
 
@@ -26,6 +37,25 @@ function planUsageBarClass(pct: number): string {
   return "bg-success";
 }
 
+function formatRelativeTime(iso: string): string {
+  const date = new Date(iso);
+  const deltaMs = date.getTime() - Date.now();
+  const absMs = Math.abs(deltaMs);
+  const minute = 60 * 1000;
+  const hour = 60 * minute;
+  const day = 24 * hour;
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  if (absMs < hour) return rtf.format(Math.round(deltaMs / minute), "minute");
+  if (absMs < day) return rtf.format(Math.round(deltaMs / hour), "hour");
+  return rtf.format(Math.round(deltaMs / day), "day");
+}
+
+function humanizeOperation(op: string): string {
+  const v = op.replace(/[_-]+/g, " ").trim();
+  if (!v) return "Event";
+  return v.charAt(0).toUpperCase() + v.slice(1);
+}
+
 type Props = {
   user: MeUser;
   onLogout: () => void;
@@ -33,18 +63,30 @@ type Props = {
 
 export function OverviewDashboard({ user, onLogout }: Props) {
   const token = getToken() ?? "";
+  const isSuperadmin = user.role === "superadmin";
   const [instanceCount, setInstanceCount] = useState(0);
   const [agentCount, setAgentCount] = useState(0);
   const [billing, setBilling] = useState<BillingMeData | null>(null);
+  const [recentActivity, setRecentActivity] = useState<UsageRecentActivityRowDTO[]>([]);
+  const [adminData, setAdminData] = useState<AdminOverviewDTO | null>(null);
+  const [workers, setWorkers] = useState<AdminWorkersStatusDTO | null>(null);
+  const [publicHealth, setPublicHealth] = useState<{ status?: string; postgres?: string; version?: string } | null>(null);
+  const [impersonateOpen, setImpersonateOpen] = useState(false);
+  const [impersonateUsers, setImpersonateUsers] = useState<AdminUserRowDTO[]>([]);
+  const [impersonateQuery, setImpersonateQuery] = useState("");
+  const [impersonateBusy, setImpersonateBusy] = useState(false);
+  const [impersonateErr, setImpersonateErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!token) return;
+    setLoading(true);
     setErr(null);
     try {
       const b = await billingMeRequest(token);
       setBilling(b);
+      setRecentActivity(b.recent_activity?.rows ?? []);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load usage");
     }
@@ -58,13 +100,40 @@ export function OverviewDashboard({ user, onLogout }: Props) {
     } catch {
       setInstanceCount(0);
       setAgentCount(0);
+    }
+    if (isSuperadmin) {
+      try {
+        const [ov, ws, ph] = await Promise.all([adminOverview(token), adminWorkersStatus(token), fetchPublicHealth()]);
+        setAdminData(ov);
+        setWorkers(ws);
+        setPublicHealth(ph);
+      } catch {
+        setAdminData(null);
+        setWorkers(null);
+        setPublicHealth(null);
+      }
+    }
+    setLoading(false);
+  }, [isSuperadmin, token]);
+
+  const openImpersonationPicker = useCallback(async () => {
+    if (!token) return;
+    setImpersonateOpen(true);
+    setImpersonateBusy(true);
+    setImpersonateErr(null);
+    try {
+      const users = await adminUsersList(token, { limit: 50, status: "active" });
+      setImpersonateUsers(users.filter((u) => u.role !== "superadmin"));
+    } catch (e) {
+      setImpersonateErr(e instanceof Error ? e.message : "Could not load users");
+      setImpersonateUsers([]);
     } finally {
-      setLoading(false);
+      setImpersonateBusy(false);
     }
   }, [token]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   const plan = billing?.plan;
@@ -91,7 +160,16 @@ export function OverviewDashboard({ user, onLogout }: Props) {
   const storageUsedPct = storageLimitBytes > 0 ? Math.min(100, (storageUsedBytes / storageLimitBytes) * 100) : 0;
 
   const localPart = user.email.split("@")[0] ?? user.email;
-  const isSuperadmin = user.role === "superadmin";
+  const workerHealth = workers?.health ?? "ok";
+  const workerHealthLabel = workerHealth === "error" ? "Issues detected" : workerHealth === "warning" ? "Needs attention" : "All OK";
+  const workerDotClass = workerHealth === "error" ? "bg-error" : workerHealth === "warning" ? "bg-warn" : "bg-success";
+  const workerTextClass = workerHealth === "error" ? "text-error" : workerHealth === "warning" ? "text-warn-text" : "text-success-text";
+  const queueDepth = workers?.queue_depth ?? 0;
+  const visibleImpersonateUsers = impersonateUsers.filter((u) => {
+    const q = impersonateQuery.trim().toLowerCase();
+    if (!q) return true;
+    return u.email.toLowerCase().includes(q) || u.id.toLowerCase().includes(q);
+  });
 
   return (
     <div className="min-h-screen bg-bg3 pl-[220px]">
@@ -340,15 +418,37 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                 <section className={clsx(isSuperadmin ? "lg:col-span-7" : "")}>
                   <div className="mb-3 flex items-center justify-between">
                     <h2 className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Recent activity</h2>
-                    <button type="button" className="cursor-not-allowed text-[11px] text-subtle opacity-60" disabled>
+                    <Link href="/billing" className="text-[11px] text-subtle hover:underline">
                       View all
-                    </button>
+                    </Link>
                   </div>
-                  <div className="rounded-lg border border-border bg-bg px-5 py-12 text-center">
-                    <p className="text-[12px] text-muted">
-                      No activity yet. Ingest and query events will appear here in a future release.
-                    </p>
-                  </div>
+                  {recentActivity.length === 0 ? (
+                    <div className="rounded-lg border border-border bg-bg px-5 py-12 text-center">
+                      <p className="text-[12px] text-muted">No ingest or query activity in the last 30 days.</p>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-border bg-bg">
+                      <ul className="divide-y divide-border">
+                        {recentActivity.slice(0, 8).map((item) => (
+                          <li key={`${item.id}-${item.created_at}`} className="px-4 py-3">
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="truncate text-[13px] font-medium text-ink">
+                                  {humanizeOperation(item.operation)}
+                                  {item.memory_type ? ` · ${item.memory_type}` : ""}
+                                </p>
+                                <p className="truncate text-[12px] text-muted">
+                                  {item.instance_name ? `${item.instance_name} · ` : ""}
+                                  {item.tokens} tokens
+                                </p>
+                              </div>
+                              <span className="shrink-0 text-[11px] text-subtle">{formatRelativeTime(item.created_at)}</span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </section>
 
                 {isSuperadmin ? (
@@ -375,17 +475,17 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                           </div>
                           <button
                             type="button"
-                            disabled
-                            className="shrink-0 cursor-not-allowed rounded-lg border border-border2 px-4 py-2 text-[12px] text-muted opacity-70"
+                            onClick={() => void openImpersonationPicker()}
+                            className="shrink-0 rounded-lg border border-border2 px-4 py-2 text-[12px] text-ink hover:bg-bg2"
                           >
                             Impersonate
                           </button>
                         </div>
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[12px] text-muted">Worker health · ingest &amp; gardener</span>
-                          <span className="flex items-center gap-1.5 text-[12px] font-medium text-success-text">
-                            <span className="h-2 w-2 rounded-full bg-success" aria-hidden />
-                            All OK
+                          <span className={clsx("flex items-center gap-1.5 text-[12px] font-medium", workerTextClass)}>
+                            <span className={clsx("h-2 w-2 rounded-full", workerDotClass)} aria-hidden />
+                            {workerHealthLabel}
                           </span>
                         </div>
                       </div>
@@ -395,16 +495,24 @@ export function OverviewDashboard({ user, onLogout }: Props) {
                       <h2 className="mb-3 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">System status</h2>
                       <div className="space-y-3 rounded-lg border border-border bg-bg p-4 text-[12px]">
                         <div className="flex justify-between gap-4 border-b border-border pb-3">
-                          <span className="text-muted">LLM usage balance</span>
-                          <span className="font-medium text-ink">—</span>
+                          <span className="text-muted">LLM usage (30d)</span>
+                          <span className="font-medium text-ink">
+                            {adminData ? formatTokens(Number(adminData.usage_tokens_30d)) : "—"}
+                          </span>
                         </div>
                         <div className="flex justify-between gap-4 border-b border-border pb-3">
                           <span className="text-muted">Queue depth</span>
-                          <span className="font-medium text-ink">0</span>
+                          <span className="font-medium text-ink">{queueDepth}</span>
                         </div>
                         <div className="flex justify-between gap-4">
                           <span className="text-muted">Total registered users</span>
-                          <span className="font-medium text-ink">—</span>
+                          <span className="font-medium text-ink">{adminData?.users_total ?? "—"}</span>
+                        </div>
+                        <div className="flex justify-between gap-4">
+                          <span className="text-muted">API / PostgreSQL</span>
+                          <span className="font-medium text-ink">
+                            {publicHealth?.status === "ok" && publicHealth?.postgres === "ok" ? "Healthy" : "Check health"}
+                          </span>
                         </div>
                       </div>
                     </section>
@@ -415,6 +523,73 @@ export function OverviewDashboard({ user, onLogout }: Props) {
           )}
         </div>
       </div>
+      {impersonateOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4" role="dialog" aria-modal>
+          <div className="w-full max-w-2xl rounded-[12px] border border-border bg-bg p-5 shadow-lg">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[15px] font-medium text-ink">Impersonate user</h2>
+              <button
+                type="button"
+                className="rounded-lg border border-border2 px-3 py-1 text-[12px] text-muted hover:bg-bg2"
+                onClick={() => {
+                  setImpersonateOpen(false);
+                  setImpersonateQuery("");
+                  setImpersonateErr(null);
+                }}
+              >
+                Close
+              </button>
+            </div>
+            <p className="mt-1 text-[12px] text-muted">Choose an active user. The action is written to the admin audit log.</p>
+            <input
+              value={impersonateQuery}
+              onChange={(e) => setImpersonateQuery(e.target.value)}
+              placeholder="Search by email or UUID"
+              className="mt-3 w-full rounded-lg border border-border2 px-3 py-2 text-[13px]"
+            />
+            {impersonateErr ? (
+              <div className="mt-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-[12px] text-error">
+                {impersonateErr}
+              </div>
+            ) : null}
+            <div className="mt-3 max-h-[320px] overflow-auto rounded-lg border border-border">
+              {impersonateBusy ? (
+                <p className="px-3 py-8 text-center text-[12px] text-muted">Loading users…</p>
+              ) : visibleImpersonateUsers.length === 0 ? (
+                <p className="px-3 py-8 text-center text-[12px] text-muted">No users found.</p>
+              ) : (
+                <ul className="divide-y divide-border">
+                  {visibleImpersonateUsers.map((u) => (
+                    <li key={u.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium text-ink">{u.email}</p>
+                        <p className="truncate text-[11px] text-subtle">{u.id}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="shrink-0 rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
+                        onClick={() => {
+                          setImpersonateBusy(true);
+                          setImpersonateErr(null);
+                          adminImpersonate(token, u.id)
+                            .then((d) => {
+                              startImpersonationSession(token, d.access_token, d.user_email);
+                              window.location.href = "/";
+                            })
+                            .catch((e) => setImpersonateErr(e instanceof Error ? e.message : "Impersonation failed"))
+                            .finally(() => setImpersonateBusy(false));
+                        }}
+                      >
+                        Open as user
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

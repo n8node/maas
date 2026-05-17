@@ -417,11 +417,26 @@ export async function adminSelfEditLog(token: string, limit = 100): Promise<Self
   return data.data ?? [];
 }
 
-export async function adminWorkersStatus(token: string): Promise<unknown> {
+export type AdminWorkerQueueStatusDTO = {
+  name: string;
+  queued?: number;
+  processing?: number;
+  pending?: number;
+  failed_24h?: number;
+};
+
+export type AdminWorkersStatusDTO = {
+  health?: "ok" | "warning" | "error";
+  queue_depth?: number;
+  failed_24h?: number;
+  queues?: AdminWorkerQueueStatusDTO[];
+};
+
+export async function adminWorkersStatus(token: string): Promise<AdminWorkersStatusDTO> {
   const res = await fetch(`${API_BASE}/admin/workers/status`, { headers: { Authorization: `Bearer ${token}` } });
-  const data = (await parseJson(res)) as { data?: unknown } & ApiErr;
+  const data = (await parseJson(res)) as { data?: AdminWorkersStatusDTO } & ApiErr;
   if (!res.ok) throw new Error(data.error?.message ?? "workers failed");
-  return data.data;
+  return data.data ?? {};
 }
 
 export async function fetchPublicHealth(): Promise<{ status?: string; postgres?: string; version?: string }> {
