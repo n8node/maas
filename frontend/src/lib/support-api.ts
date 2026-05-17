@@ -45,9 +45,20 @@ export type SupportMessageDTO = {
   created_at: string;
 };
 
+export type SupportEventDTO = {
+  id: number;
+  ticket_id: number;
+  event_type: string;
+  actor_type: string;
+  actor_name: string;
+  details: string;
+  created_at: string;
+};
+
 export type SupportThreadDTO = {
   ticket: SupportTicketDTO;
   messages: SupportMessageDTO[];
+  events: SupportEventDTO[];
 };
 
 export type SupportTelegramSettingsDTO = {

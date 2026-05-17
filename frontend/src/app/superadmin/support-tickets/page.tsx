@@ -9,6 +9,7 @@ import {
   listAdminSupportTickets,
   patchAdminSupportStatus,
   postAdminSupportMessage,
+  type SupportEventDTO,
   type SupportMessageDTO,
   type SupportStatus,
   type SupportTicketDTO,
@@ -29,6 +30,7 @@ export default function SuperadminSupportTicketsPage() {
   const token = getToken() ?? "";
   const [tickets, setTickets] = useState<SupportTicketDTO[]>([]);
   const [messages, setMessages] = useState<SupportMessageDTO[]>([]);
+  const [events, setEvents] = useState<SupportEventDTO[]>([]);
   const [selectedID, setSelectedID] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"all" | SupportStatus>("all");
@@ -63,6 +65,7 @@ export default function SuperadminSupportTicketsPage() {
       const thread = await getAdminSupportTicket(token, ticketID);
       setTickets((prev) => prev.map((row) => (row.id === ticketID ? thread.ticket : row)));
       setMessages(thread.messages);
+      setEvents(thread.events ?? []);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load ticket");
@@ -86,6 +89,7 @@ export default function SuperadminSupportTicketsPage() {
         const thread = await getAdminSupportTicket(token, ticketID);
         setTickets((prev) => prev.map((row) => (row.id === ticketID ? thread.ticket : row)));
         setMessages(thread.messages);
+        setEvents(thread.events ?? []);
       } catch {
         // silent background refresh failure
       }
@@ -122,6 +126,7 @@ export default function SuperadminSupportTicketsPage() {
       const thread = await patchAdminSupportStatus(token, ticketID, next);
       setTickets((prev) => prev.map((row) => (row.id === ticketID ? thread.ticket : row)));
       setMessages(thread.messages);
+      setEvents(thread.events ?? []);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not update status");
@@ -138,6 +143,7 @@ export default function SuperadminSupportTicketsPage() {
       setDraft("");
       setTickets((prev) => prev.map((row) => (row.id === selected.id ? thread.ticket : row)));
       setMessages(thread.messages);
+      setEvents(thread.events ?? []);
       setErr(null);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not send reply");
@@ -278,6 +284,23 @@ export default function SuperadminSupportTicketsPage() {
                   </div>
                 );
               })}
+
+              {events.length > 0 ? (
+                <div className="rounded-[10px] border border-border bg-bg3 p-3">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-subtle">Ticket history</div>
+                  <div className="space-y-2">
+                    {events.map((event) => (
+                      <div key={event.id} className="rounded-md border border-border bg-white px-2.5 py-2">
+                        <div className="text-[12px] font-medium text-ink">{event.event_type.replaceAll("_", " ")}</div>
+                        <div className="text-[11px] text-subtle">
+                          {event.actor_name ? `${event.actor_name} · ` : ""}
+                          {new Date(event.created_at).toLocaleString()}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {!done ? (

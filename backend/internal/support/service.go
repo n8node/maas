@@ -86,6 +86,17 @@ type Ticket struct {
 type TicketThread struct {
 	Ticket   Ticket          `json:"ticket"`
 	Messages []TicketMessage `json:"messages"`
+	Events   []TicketEvent   `json:"events"`
+}
+
+type TicketEvent struct {
+	ID        int64     `json:"id"`
+	TicketID  int64     `json:"ticket_id"`
+	EventType string    `json:"event_type"`
+	ActorType string    `json:"actor_type"`
+	ActorName string    `json:"actor_name"`
+	Details   string    `json:"details"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type ListTicketsFilter struct {
@@ -373,7 +384,11 @@ WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
-	return &TicketThread{Ticket: ticket, Messages: messages}, nil
+	events, err := s.listEvents(ctx, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	return &TicketThread{Ticket: ticket, Messages: messages, Events: events}, nil
 }
 
 func (s *Service) listMessages(ctx context.Context, ticketID int64) ([]TicketMessage, error) {
@@ -399,6 +414,57 @@ ORDER BY created_at ASC, id ASC`, ticketID)
 		return nil, fmt.Errorf("iterate support messages: %w", err)
 	}
 	return out, nil
+}
+
+func (s *Service) listEvents(ctx context.Context, ticketID int64) ([]TicketEvent, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, ticket_id, event_type, actor_type, actor_name, details::text, created_at
+FROM support_ticket_events
+WHERE ticket_id = $1
+ORDER BY created_at ASC, id ASC`, ticketID)
+	if err != nil {
+		return nil, fmt.Errorf("list support events: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]TicketEvent, 0, 16)
+	for rows.Next() {
+		var ev TicketEvent
+		if err := rows.Scan(&ev.ID, &ev.TicketID, &ev.EventType, &ev.ActorType, &ev.ActorName, &ev.Details, &ev.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan support event: %w", err)
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate support events: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Service) appendEvent(ctx context.Context, ticketID int64, eventType, actorType, actorName string, details map[string]any) error {
+	if ticketID <= 0 || strings.TrimSpace(eventType) == "" {
+		return nil
+	}
+	if details == nil {
+		details = map[string]any{}
+	}
+	raw, err := json.Marshal(details)
+	if err != nil {
+		return fmt.Errorf("marshal support event details: %w", err)
+	}
+	_, err = s.pool.Exec(ctx, `
+INSERT INTO support_ticket_events (ticket_id, event_type, actor_type, actor_name, details, created_at)
+VALUES ($1, $2, $3, $4, $5::jsonb, now())`,
+		ticketID,
+		strings.TrimSpace(eventType),
+		strings.TrimSpace(actorType),
+		strings.TrimSpace(actorName),
+		string(raw),
+	)
+	if err != nil {
+		return fmt.Errorf("insert support event: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) CreateTicket(ctx context.Context, in CreateTicketInput) (*TicketThread, error) {
@@ -458,6 +524,11 @@ INSERT INTO support_ticket_messages (
 	if err != nil {
 		return nil, err
 	}
+	_ = s.appendEvent(ctx, ticketID, "ticket_created", "user", in.UserEmail, map[string]any{
+		"subject":  subject,
+		"category": category,
+		"priority": priority,
+	})
 
 	go func() {
 		_ = s.sendTicketCreatedTelegram(context.Background(), thread.Ticket, description)
@@ -503,6 +574,9 @@ func (s *Service) AddUserMessage(ctx context.Context, userID uuid.UUID, userEmai
 		Status:    string(thread.Ticket.Status),
 		UpdatedAt: thread.Ticket.UpdatedAt,
 	})
+	_ = s.appendEvent(ctx, ticketID, "message_from_user", "user", userEmail, map[string]any{
+		"length": len(strings.TrimSpace(body)),
+	})
 	go func() {
 		_ = s.sendTicketMessageToTelegram(context.Background(), thread.Ticket, "user", userEmail, body)
 	}()
@@ -537,6 +611,9 @@ func (s *Service) AddAdminMessage(ctx context.Context, adminID uuid.UUID, adminE
 		UserID:    thread.Ticket.UserID.String(),
 		Status:    string(thread.Ticket.Status),
 		UpdatedAt: thread.Ticket.UpdatedAt,
+	})
+	_ = s.appendEvent(ctx, ticketID, "message_from_admin", "admin", adminEmail, map[string]any{
+		"length": len(strings.TrimSpace(body)),
 	})
 	go func() {
 		_ = s.sendTicketMessageToTelegram(context.Background(), thread.Ticket, "admin", adminEmail, body)
@@ -607,6 +684,12 @@ WHERE id = $1`,
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit ticket message: %w", err)
+	}
+	if TicketStatus(currentStatus) != nextStatus {
+		_ = s.appendEvent(ctx, in.TicketID, "status_changed", "system", "system", map[string]any{
+			"from": currentStatus,
+			"to":   string(nextStatus),
+		})
 	}
 	if (currentStatus == string(StatusResolved) || currentStatus == string(StatusClosed)) && nextStatus == StatusOpen {
 		if ticket, err := s.loadTicketForTelegram(ctx, in.TicketID); err == nil {
@@ -694,6 +777,10 @@ RETURNING updated_at`, ticketID, next).Scan(&ticket.UpdatedAt)
 		UserID:    ticket.UserID.String(),
 		Status:    string(next),
 		UpdatedAt: ticket.UpdatedAt,
+	})
+	_ = s.appendEvent(ctx, ticketID, "status_changed", "admin", "admin", map[string]any{
+		"from": prevStatus,
+		"to":   string(next),
 	})
 	go func() {
 		_ = s.syncTelegramTopicForStatusChange(context.Background(), ticket, TicketStatus(prevStatus), next)
@@ -925,6 +1012,10 @@ DO UPDATE SET chat_id = EXCLUDED.chat_id, message_thread_id = EXCLUDED.message_t
 	if err != nil {
 		return 0, fmt.Errorf("store telegram topic mapping: %w", err)
 	}
+	_ = s.appendEvent(ctx, ticket.ID, "telegram_topic_created", "system", "telegram_bridge", map[string]any{
+		"chat_id":           cfg.ChatID,
+		"message_thread_id": createdThreadID,
+	})
 	return createdThreadID, nil
 }
 
@@ -948,7 +1039,15 @@ func (s *Service) syncTelegramTopicForStatusChange(ctx context.Context, ticket T
 		if !ok {
 			return nil
 		}
-		return closeForumTopic(ctx, cfg.BotToken, mapping.ChatID, mapping.MessageThreadID)
+		if err := closeForumTopic(ctx, cfg.BotToken, mapping.ChatID, mapping.MessageThreadID); err != nil {
+			return err
+		}
+		_ = s.appendEvent(ctx, ticket.ID, "telegram_topic_closed", "system", "telegram_bridge", map[string]any{
+			"chat_id":           mapping.ChatID,
+			"message_thread_id": mapping.MessageThreadID,
+			"status":            string(nextStatus),
+		})
+		return nil
 	}
 	if !reopening {
 		return nil
@@ -964,10 +1063,19 @@ func (s *Service) syncTelegramTopicForStatusChange(ctx context.Context, ticket T
 	if err := reopenForumTopic(ctx, cfg.BotToken, mapping.ChatID, mapping.MessageThreadID); err != nil {
 		if isTelegramTopicNotFound(err) {
 			_, createErr := s.ensureTelegramTopicForReopen(ctx, cfg, ticket)
+			if createErr == nil {
+				_ = s.appendEvent(ctx, ticket.ID, "telegram_topic_reopen_fallback_created", "system", "telegram_bridge", map[string]any{
+					"chat_id": mapping.ChatID,
+				})
+			}
 			return createErr
 		}
 		return err
 	}
+	_ = s.appendEvent(ctx, ticket.ID, "telegram_topic_reopened", "system", "telegram_bridge", map[string]any{
+		"chat_id":           mapping.ChatID,
+		"message_thread_id": mapping.MessageThreadID,
+	})
 	return nil
 }
 
@@ -1006,6 +1114,10 @@ DO UPDATE SET chat_id = EXCLUDED.chat_id, message_thread_id = EXCLUDED.message_t
 	if err != nil {
 		return 0, fmt.Errorf("store telegram topic mapping on reopen: %w", err)
 	}
+	_ = s.appendEvent(ctx, ticket.ID, "telegram_topic_recreated", "system", "telegram_bridge", map[string]any{
+		"chat_id":           cfg.ChatID,
+		"message_thread_id": createdThreadID,
+	})
 	return createdThreadID, nil
 }
 
@@ -1248,6 +1360,11 @@ WHERE chat_id = $1 AND message_thread_id = $2`,
 	}); err != nil {
 		return err
 	}
+	_ = s.appendEvent(ctx, ticketID, "message_from_telegram", "telegram", senderName, map[string]any{
+		"message_thread_id": upd.Message.MessageThreadID,
+		"message_id":        upd.Message.MessageID,
+		"chat_id":           cfg.ChatID,
+	})
 	thread, err := s.GetAdminTicket(ctx, ticketID)
 	if err != nil {
 		return err
