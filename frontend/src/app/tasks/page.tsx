@@ -5,11 +5,16 @@ import { DM_Mono, DM_Sans } from "next/font/google";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import {
+  billingMeRequest,
   cancelFileIngestTaskRequest,
+  listAgents,
   listFileIngestTasksRequest,
+  listInstances,
   meRequest,
   retryFileIngestTaskRequest,
+  storedFilesOverviewRequest,
   type FileIngestTaskDTO,
   type MeUser,
 } from "@/lib/api";
@@ -230,6 +235,14 @@ export default function TasksPage() {
   const router = useRouter();
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [instanceCount, setInstanceCount] = useState(0);
+  const [agentCount, setAgentCount] = useState(0);
+  const [storedFilesCount, setStoredFilesCount] = useState<number | null>(null);
+  const [planLabel, setPlanLabel] = useState("Free plan");
+  const [tokensUsed, setTokensUsed] = useState(0);
+  const [tokensMax, setTokensMax] = useState(0);
+  const [storageUsedBytes, setStorageUsedBytes] = useState(0);
+  const [storageMaxBytes, setStorageMaxBytes] = useState(0);
 
   const [allTasks, setAllTasks] = useState<UiTask[]>([]);
   const [listErr, setListErr] = useState<string | null>(null);
@@ -281,6 +294,32 @@ export default function TasksPage() {
     const id = setInterval(() => void refresh(), 3000);
     return () => clearInterval(id);
   }, [user, token, refresh]);
+
+  useEffect(() => {
+    if (!user || !token) return;
+    Promise.all([
+      listInstances(token).catch(() => []),
+      listAgents(token).catch(() => []),
+      storedFilesOverviewRequest(token).catch(() => null),
+      billingMeRequest(token).catch(() => null),
+    ]).then(([instances, agents, filesOverview, billing]) => {
+      setInstanceCount(Array.isArray(instances) ? instances.length : 0);
+      setAgentCount(Array.isArray(agents) ? agents.length : 0);
+      setStoredFilesCount(filesOverview && typeof filesOverview.total_files === "number" ? filesOverview.total_files : null);
+      if (!billing) return;
+      const maxTok = Number(billing.plan?.monthly_tokens ?? 0);
+      const rem = Number(billing.tokens_remaining ?? 0);
+      const maxStorage =
+        typeof billing.storage_limit_bytes === "number" && billing.storage_limit_bytes > 0
+          ? billing.storage_limit_bytes
+          : Number(billing.plan?.max_storage_mb ?? 0) * 1024 * 1024;
+      setPlanLabel(billing.plan ? `${billing.plan.name} plan` : "Free plan");
+      setTokensMax(maxTok > 0 ? maxTok : 0);
+      setTokensUsed(maxTok > 0 ? Math.max(0, maxTok - rem) : 0);
+      setStorageUsedBytes(Number(billing.storage_used_bytes ?? 0));
+      setStorageMaxBytes(Number.isFinite(maxStorage) && maxStorage > 0 ? maxStorage : 0);
+    });
+  }, [user, token]);
 
   const activeTasks = useMemo(() => allTasks.filter((task) => task.status === "running" || task.status === "pending"), [allTasks]);
   const historyTasks = useMemo(
@@ -375,6 +414,12 @@ export default function TasksPage() {
     }
   }
 
+  function logout() {
+    clearToken();
+    setUser(null);
+    router.replace("/login");
+  }
+
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-bg3">
@@ -396,62 +441,21 @@ export default function TasksPage() {
 
   return (
     <div className={`tasks-page ${dmSans.variable} ${dmMono.variable}`}>
-      <aside className="sidebar">
-        <div className="sidebar-logo">
-          <div className="logo-icon">
-            <svg viewBox="0 0 16 16">
-              <path d="M8 1.5C4.41 1.5 1.5 4.41 1.5 8S4.41 14.5 8 14.5 14.5 11.59 14.5 8 11.59 1.5 8 1.5zm0 2a4.5 4.5 0 110 9 4.5 4.5 0 010-9zm0 2a2.5 2.5 0 100 5 2.5 2.5 0 000-5z" />
-            </svg>
-          </div>
-          <span className="logo-name">Mnemonika</span>
-        </div>
-        <nav className="sidebar-nav">
-          <div className="nav-section">
-            <Link className="nav-item" href="/">
-              Overview
-            </Link>
-            <Link className="nav-item" href="/instances">
-              Instances
-            </Link>
-            <Link className="nav-item" href="/agents">
-              Agents
-            </Link>
-          </div>
-          <div className="nav-section">
-            <div className="nav-label">Data</div>
-            <Link className="nav-item" href="/files">
-              Files
-            </Link>
-            <Link className="nav-item active" href="/tasks">
-              Tasks <span className="badge">{counts.all}</span>
-            </Link>
-          </div>
-          <div className="nav-section">
-            <div className="nav-label">Developer</div>
-            <Link className="nav-item" href="/api-keys">
-              API keys
-            </Link>
-            <Link className="nav-item" href="/docs">
-              API docs
-            </Link>
-            <Link className="nav-item" href="/mcp-connect">
-              MCP Connect
-            </Link>
-            <Link className="nav-item" href="/webhooks">
-              Webhooks
-            </Link>
-          </div>
-          <div className="nav-section">
-            <div className="nav-label">Account</div>
-            <Link className="nav-item" href="/billing">
-              Billing
-            </Link>
-            <Link className="nav-item" href="/settings">
-              LLM settings
-            </Link>
-          </div>
-        </nav>
-      </aside>
+      <DashboardSidebar
+        userEmail={user.email}
+        planLabel={planLabel}
+        instanceCount={instanceCount}
+        agentCount={agentCount}
+        storedFilesCount={storedFilesCount}
+        isSuperadmin={user.role === "superadmin"}
+        tokensUsed={tokensUsed}
+        tokensMax={tokensMax}
+        storageUsedBytes={storageUsedBytes}
+        storageMaxBytes={storageMaxBytes}
+        supportTicket={null}
+        supportTicketCreateHref="/support/tickets/new"
+        onLogout={logout}
+      />
 
       <div className="main">
         <div className="topbar">
@@ -784,7 +788,7 @@ export default function TasksPage() {
           --blue-bg: #eff6ff;
           --blue-border: #bfdbfe;
           --gray-bg: #f5f5f3;
-          --sidebar-w: 200px;
+          --sidebar-w: 220px;
           --header-h: 48px;
           --radius: 8px;
           --radius-sm: 5px;
@@ -795,7 +799,7 @@ export default function TasksPage() {
           font-size: 13.5px;
           line-height: 1.5;
           min-height: 100vh;
-          display: flex;
+          display: block;
         }
 
         .tasks-page .sidebar {

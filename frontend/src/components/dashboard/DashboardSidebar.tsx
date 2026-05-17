@@ -2,7 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
+
+import { billingMeRequest } from "@/lib/api";
+import { getToken } from "@/lib/token";
 
 const logoIcon = (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
@@ -29,8 +33,46 @@ type Props = {
   /** Total stored originals (memory_stored_files); null = unknown / loading. */
   storedFilesCount?: number | null;
   isSuperadmin?: boolean;
+  tokensUsed?: number;
+  tokensMax?: number;
+  storageUsedBytes?: number;
+  storageMaxBytes?: number;
+  supportTicket?: {
+    title: string;
+    subtitle: string;
+    href: string;
+  } | null;
+  supportTicketCreateHref?: string;
   onLogout?: () => void;
 };
+
+function clampPct(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function formatCompact(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000) {
+    const m = value / 1_000_000;
+    return `${m.toFixed(m >= 10 ? 0 : 1).replace(/\.0$/, "")}M`;
+  }
+  if (value >= 1_000) {
+    const k = value / 1_000;
+    return `${k.toFixed(k >= 10 ? 0 : 1).replace(/\.0$/, "")}k`;
+  }
+  return String(Math.round(value));
+}
+
+function formatStorage(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const kb = 1024;
+  const mb = kb * 1024;
+  const gb = mb * 1024;
+  if (bytes >= gb) return `${(bytes / gb).toFixed(1).replace(/\.0$/, "")} GB`;
+  if (bytes >= mb) return `${(bytes / mb).toFixed(1).replace(/\.0$/, "")} MB`;
+  if (bytes >= kb) return `${Math.round(bytes / kb)} KB`;
+  return `${Math.round(bytes)} B`;
+}
 
 export function DashboardSidebar({
   userEmail,
@@ -39,6 +81,12 @@ export function DashboardSidebar({
   agentCount = 0,
   storedFilesCount = null,
   isSuperadmin,
+  tokensUsed,
+  tokensMax,
+  storageUsedBytes,
+  storageMaxBytes,
+  supportTicket = null,
+  supportTicketCreateHref = "/support/tickets/new",
   onLogout,
 }: Props) {
   const pathname = usePathname();
@@ -53,6 +101,64 @@ export function DashboardSidebar({
   const docsActive = pathname === "/docs" || pathname.startsWith("/docs/");
   const mcpConnectActive = pathname === "/mcp-connect" || pathname.startsWith("/mcp-connect/");
   const llmSettingsActive = pathname === "/settings/llm";
+  const [usageFallback, setUsageFallback] = useState<{
+    tokensUsed: number;
+    tokensMax: number;
+    storageUsedBytes: number;
+    storageMaxBytes: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (tokensUsed != null && tokensMax != null && storageUsedBytes != null && storageMaxBytes != null) {
+      return;
+    }
+    const token = getToken();
+    if (!token) return;
+    let canceled = false;
+    billingMeRequest(token)
+      .then((bill) => {
+        if (canceled) return;
+        const maxTokens = Number(bill.plan?.monthly_tokens ?? 0);
+        const remaining = Number(bill.tokens_remaining ?? 0);
+        const usedTokens = maxTokens > 0 ? Math.max(0, maxTokens - remaining) : 0;
+        const maxStorage =
+          typeof bill.storage_limit_bytes === "number" && bill.storage_limit_bytes > 0
+            ? bill.storage_limit_bytes
+            : Number(bill.plan?.max_storage_mb ?? 0) * 1024 * 1024;
+        setUsageFallback({
+          tokensUsed: usedTokens,
+          tokensMax: maxTokens,
+          storageUsedBytes: Number(bill.storage_used_bytes ?? 0),
+          storageMaxBytes: Number.isFinite(maxStorage) ? maxStorage : 0,
+        });
+      })
+      .catch(() => {
+        if (!canceled) setUsageFallback(null);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes]);
+
+  const effectiveTokensUsed = tokensUsed ?? usageFallback?.tokensUsed ?? 0;
+  const effectiveTokensMax = tokensMax ?? usageFallback?.tokensMax ?? 0;
+  const effectiveStorageUsed = storageUsedBytes ?? usageFallback?.storageUsedBytes ?? 0;
+  const effectiveStorageMax = storageMaxBytes ?? usageFallback?.storageMaxBytes ?? 0;
+
+  const tokensPct = useMemo(() => {
+    if (!effectiveTokensMax) return 0;
+    return clampPct((effectiveTokensUsed / effectiveTokensMax) * 100);
+  }, [effectiveTokensMax, effectiveTokensUsed]);
+  const storagePct = useMemo(() => {
+    if (!effectiveStorageMax) return 0;
+    return clampPct((effectiveStorageUsed / effectiveStorageMax) * 100);
+  }, [effectiveStorageMax, effectiveStorageUsed]);
+  const tokenBarClass = tokensPct >= 90 ? "bg-error" : tokensPct >= 75 ? "bg-[#ba7517]" : "bg-accent";
+  const storageBarClass = storagePct >= 90 ? "bg-error" : storagePct >= 75 ? "bg-[#ba7517]" : "bg-[#639922]";
+  const planTagClass = /\b(pro|business)\b/i.test(planLabel)
+    ? "border border-[#b5d4f4] bg-[#e6f1fb] text-[#185fa5]"
+    : "border border-border2 bg-bg2 text-muted";
+  const showUsage = effectiveTokensMax > 0 || effectiveStorageMax > 0;
 
   return (
     <aside className="fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg">
@@ -201,25 +307,82 @@ export function DashboardSidebar({
           LLM settings
         </Link>
       </nav>
-      <div className="border-t border-border px-4 pb-4 pt-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-bg text-[11px] font-medium text-accent">
-            {initialsFromEmail(userEmail)}
+      <div className="border-t border-border px-3 pb-3 pt-3">
+        <div className="mb-2.5 flex items-center gap-2">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink text-[10px] font-semibold text-bg">
+            {initialsFromEmail(userEmail || "?")}
           </div>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-xs font-medium text-ink">{(userEmail || "").split("@")[0] || "—"}</div>
-            <div className="truncate text-[11px] text-subtle">{planLabel}</div>
-          </div>
+          <div className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{(userEmail || "").split("@")[0] || "—"}</div>
+          <span className={clsx("rounded-full px-2 py-0.5 text-[10px] font-semibold", planTagClass)}>{planLabel.replace(/\s+plan$/i, "")}</span>
         </div>
-        {onLogout ? (
-          <button
-            type="button"
-            onClick={onLogout}
-            className="mt-3 w-full text-left text-[11px] text-subtle hover:text-ink"
-          >
-            Sign out
-          </button>
+
+        {showUsage ? (
+          <div className="space-y-2">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                <span className="text-subtle">Tokens</span>
+                <span className={clsx("font-medium", tokensPct >= 90 ? "text-error" : tokensPct >= 75 ? "text-[#ba7517]" : "text-muted")}>
+                  {formatCompact(effectiveTokensUsed)} / {formatCompact(effectiveTokensMax)}
+                </span>
+              </div>
+              <div className="h-[3px] w-full overflow-hidden rounded bg-bg2">
+                <div className={clsx("h-full rounded transition-all", tokenBarClass)} style={{ width: `${tokensPct}%` }} />
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
+                <span className="text-subtle">Storage</span>
+                <span className={clsx("font-medium", storagePct >= 90 ? "text-error" : storagePct >= 75 ? "text-[#ba7517]" : "text-muted")}>
+                  {formatStorage(effectiveStorageUsed)} / {formatStorage(effectiveStorageMax)}
+                </span>
+              </div>
+              <div className="h-[3px] w-full overflow-hidden rounded bg-bg2">
+                <div className={clsx("h-full rounded transition-all", storageBarClass)} style={{ width: `${storagePct}%` }} />
+              </div>
+            </div>
+          </div>
         ) : null}
+
+        {supportTicket ? (
+          <Link
+            href={supportTicket.href}
+            className="mt-2.5 flex items-center gap-2 rounded-md border border-[#f3d3ad] bg-[#faeeda] px-2.5 py-2 text-[11px] text-[#92400e] no-underline hover:bg-[#f8e6cb]"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ba7517]" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate font-semibold">{supportTicket.title}</span>
+              <span className="block truncate text-[10px] text-[#ba7517]">{supportTicket.subtitle}</span>
+            </span>
+            <span aria-hidden>›</span>
+          </Link>
+        ) : (
+          <Link
+            href={supportTicketCreateHref}
+            className="mt-2.5 flex items-center justify-center rounded-md border border-border2 bg-bg2 px-2.5 py-2 text-[11px] font-medium text-muted no-underline hover:border-border hover:text-ink"
+          >
+            Create support ticket
+          </Link>
+        )}
+
+        <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2">
+          {onLogout ? (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="text-[11px] text-subtle transition-colors hover:text-ink"
+            >
+              Sign out
+            </button>
+          ) : (
+            <span />
+          )}
+          <Link
+            href="/billing"
+            className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]"
+          >
+            Upgrade
+          </Link>
+        </div>
       </div>
     </aside>
   );
