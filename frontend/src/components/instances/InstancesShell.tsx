@@ -58,8 +58,9 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   useEffect(() => {
     if (!token) return;
     let canceled = false;
-    listUserSupportTickets(token, { limit: 50 })
-      .then((rows) => {
+    const refreshSupportReply = async () => {
+      try {
+        const rows = await listUserSupportTickets(token, { limit: 50 });
         if (canceled) return;
         const latestReply = rows.find((row) => row.last_message_sender_type === "admin");
         if (!latestReply) {
@@ -71,12 +72,24 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
           subtitle: `Ticket #${latestReply.id} · ${formatRelativeTime(latestReply.last_message_at)}`,
           href: `/support/tickets/new?ticket=${latestReply.id}`,
         });
-      })
-      .catch(() => {
+      } catch {
         if (!canceled) setSupportReply(null);
-      });
+      }
+    };
+
+    void refreshSupportReply();
+
+    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
+    const es = new EventSource(
+      `${apiBase}/support/tickets/stream?access_token=${encodeURIComponent(token)}`,
+    );
+    es.addEventListener("support.ticket", () => {
+      void refreshSupportReply();
+    });
+
     return () => {
       canceled = true;
+      es.close();
     };
   }, [token, pathname]);
 
