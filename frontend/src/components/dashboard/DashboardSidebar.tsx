@@ -19,6 +19,8 @@ const logoIcon = (
   </svg>
 );
 
+const SUPPORT_READ_STORAGE_PREFIX = "support_ticket_read_v1:";
+
 function initialsFromEmail(email: string): string {
   const local = email.split("@")[0] ?? "?";
   if (local.length >= 2) return local.slice(0, 2).toUpperCase();
@@ -85,6 +87,22 @@ function formatRelativeTime(input: string): string {
   if (diffHours < 24) return `${diffHours} h ago`;
   const diffDays = Math.floor(diffHours / 24);
   return `${diffDays} d ago`;
+}
+
+function supportReadStorageKey(userEmail: string): string {
+  return `${SUPPORT_READ_STORAGE_PREFIX}${(userEmail || "").toLowerCase()}`;
+}
+
+function readSupportSeenMap(userEmail: string): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(supportReadStorageKey(userEmail));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 export function DashboardSidebar({
@@ -167,12 +185,20 @@ export function DashboardSidebar({
     let canceled = false;
     const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
-    const pickLatestAdminReply = (rows: SupportTicketDTO[]) => rows.find((row) => row.last_message_sender_type === "admin");
+    const pickLatestUnreadAdminReply = (rows: SupportTicketDTO[]) => {
+      const seenMap = readSupportSeenMap(userEmail);
+      return rows.find((row) => {
+        if (row.last_message_sender_type !== "admin") return false;
+        const seenAt = seenMap[String(row.id)];
+        if (!seenAt) return true;
+        return new Date(row.last_message_at).getTime() > new Date(seenAt).getTime();
+      });
+    };
     const refreshSupportTicket = async () => {
       try {
         const rows = await listUserSupportTickets(token, { limit: 50 });
         if (canceled) return;
-        const latestReply = pickLatestAdminReply(rows);
+        const latestReply = pickLatestUnreadAdminReply(rows);
         if (!latestReply) {
           setAutoSupportTicket(null);
           return;
@@ -192,12 +218,19 @@ export function DashboardSidebar({
     es.addEventListener("support.ticket", () => {
       void refreshSupportTicket();
     });
+    const onRead = () => {
+      void refreshSupportTicket();
+    };
+    window.addEventListener("support-ticket-read", onRead);
+    window.addEventListener("storage", onRead);
 
     return () => {
       canceled = true;
       es.close();
+      window.removeEventListener("support-ticket-read", onRead);
+      window.removeEventListener("storage", onRead);
     };
-  }, [pathname]);
+  }, [pathname, userEmail]);
 
   const effectiveTokensUsed = tokensUsed ?? usageFallback?.tokensUsed ?? 0;
   const effectiveTokensMax = tokensMax ?? usageFallback?.tokensMax ?? 0;

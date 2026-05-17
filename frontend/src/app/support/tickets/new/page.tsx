@@ -37,6 +37,27 @@ import {
 } from "@/lib/support-api";
 import { clearToken, getToken } from "@/lib/token";
 
+const SUPPORT_READ_STORAGE_PREFIX = "support_ticket_read_v1:";
+
+function supportReadStorageKey(userEmail: string): string {
+  return `${SUPPORT_READ_STORAGE_PREFIX}${(userEmail || "").toLowerCase()}`;
+}
+
+function markTicketRead(userEmail: string, ticketID: number, seenAtISO: string) {
+  if (typeof window === "undefined") return;
+  if (!userEmail || !Number.isFinite(ticketID) || ticketID <= 0) return;
+  try {
+    const key = supportReadStorageKey(userEmail);
+    const raw = window.localStorage.getItem(key);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[String(ticketID)] = seenAtISO;
+    window.localStorage.setItem(key, JSON.stringify(map));
+    window.dispatchEvent(new Event("support-ticket-read"));
+  } catch {
+    // ignore localStorage serialization errors
+  }
+}
+
 function getCategoryLabel(category: SupportCategory): string {
   return (
     {
@@ -169,11 +190,14 @@ export default function NewSupportTicketPage() {
       setMessages(thread.messages);
       setEvents(thread.events ?? []);
       setTickets((prev) => prev.map((ticket) => (ticket.id === ticketId ? thread.ticket : ticket)));
+      if (thread.messages.length > 0 && thread.messages[thread.messages.length - 1]?.sender_type === "admin" && user?.email) {
+        markTicketRead(user.email, thread.ticket.id, thread.ticket.last_message_at);
+      }
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load ticket");
     }
-  }, [token]);
+  }, [token, user?.email]);
 
   useEffect(() => {
     if (!requestedTicketID) return;
@@ -201,11 +225,14 @@ export default function NewSupportTicketPage() {
         setMessages(thread.messages);
         setEvents(thread.events ?? []);
         setTickets((prev) => prev.map((ticket) => (ticket.id === ticketId ? thread.ticket : ticket)));
+      if (thread.messages.length > 0 && thread.messages[thread.messages.length - 1]?.sender_type === "admin" && user?.email) {
+        markTicketRead(user.email, thread.ticket.id, thread.ticket.last_message_at);
+      }
       } catch {
         // silent background refresh failure
       }
     },
-    [token],
+    [token, user?.email],
   );
 
   useEffect(() => {
