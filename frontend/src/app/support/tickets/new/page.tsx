@@ -100,6 +100,7 @@ export default function NewSupportTicketPage() {
   const [newDescription, setNewDescription] = useState("");
   const [newPriority, setNewPriority] = useState<SupportPriority>("normal");
   const [selectedCategory, setSelectedCategory] = useState<SupportCategory>("technical");
+  const [requestedTicketID, setRequestedTicketID] = useState<number | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
@@ -133,6 +134,17 @@ export default function NewSupportTicketPage() {
       .finally(() => setBusy(false));
   }, [token, user, statusFilter, searchQuery]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const rawTicketID = new URLSearchParams(window.location.search).get("ticket");
+    const ticketID = Number(rawTicketID);
+    if (!rawTicketID || !Number.isFinite(ticketID) || ticketID <= 0) {
+      setRequestedTicketID(null);
+      return;
+    }
+    setRequestedTicketID(ticketID);
+  }, []);
+
   function logout() {
     clearToken();
     router.replace("/login");
@@ -148,7 +160,7 @@ export default function NewSupportTicketPage() {
     messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
   }, [currentId, messages.length]);
 
-  async function openTicket(ticketId: number) {
+  const openTicket = useCallback(async (ticketId: number) => {
     if (!token) return;
     setCurrentId(ticketId);
     setDraftMessage("");
@@ -161,7 +173,15 @@ export default function NewSupportTicketPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load ticket");
     }
-  }
+  }, [token]);
+
+  useEffect(() => {
+    if (!requestedTicketID) return;
+    if (tickets.length === 0) return;
+    if (currentId === requestedTicketID) return;
+    if (!tickets.some((ticket) => ticket.id === requestedTicketID)) return;
+    void openTicket(requestedTicketID);
+  }, [requestedTicketID, tickets, currentId, openTicket]);
 
   const refreshListSilently = useCallback(async () => {
     if (!token || !user) return;

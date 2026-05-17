@@ -33,6 +33,7 @@ export type SupportTicketDTO = {
   updated_at: string;
   last_message_at: string;
   last_message_text?: string;
+  last_message_sender_type?: "user" | "admin" | "";
 };
 
 export type SupportMessageDTO = {

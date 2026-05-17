@@ -8,6 +8,7 @@ import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
 import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { billingMeRequest, listAgents, listInstances, resolvePageHelp, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
+import { listUserSupportTickets } from "@/lib/support-api";
 import { getToken } from "@/lib/token";
 
 type Props = {
@@ -29,6 +30,19 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   const [planLabel, setPlanLabel] = useState("Free plan");
   const [helpOpen, setHelpOpen] = useState(false);
   const [hasHelpForPage, setHasHelpForPage] = useState(false);
+  const [supportReply, setSupportReply] = useState<{ title: string; subtitle: string; href: string } | null>(null);
+
+  function formatRelativeTime(input: string): string {
+    const ts = new Date(input).getTime();
+    if (!Number.isFinite(ts)) return "just now";
+    const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+    if (diffMin < 1) return "just now";
+    if (diffMin < 60) return `${diffMin} min ago`;
+    const diffHours = Math.floor(diffMin / 60);
+    if (diffHours < 24) return `${diffHours} h ago`;
+    const diffDays = Math.floor(diffHours / 24);
+    return `${diffDays} d ago`;
+  }
 
   useEffect(() => {
     if (!token) return;
@@ -39,6 +53,31 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
       setInstanceCount(Array.isArray(list) ? list.length : 0);
       setAgentCount(Array.isArray(agents) ? agents.length : 0);
     });
+  }, [token, pathname]);
+
+  useEffect(() => {
+    if (!token) return;
+    let canceled = false;
+    listUserSupportTickets(token, { limit: 50 })
+      .then((rows) => {
+        if (canceled) return;
+        const latestReply = rows.find((row) => row.last_message_sender_type === "admin");
+        if (!latestReply) {
+          setSupportReply(null);
+          return;
+        }
+        setSupportReply({
+          title: "Support replied",
+          subtitle: `Ticket #${latestReply.id} · ${formatRelativeTime(latestReply.last_message_at)}`,
+          href: `/support/tickets/new?ticket=${latestReply.id}`,
+        });
+      })
+      .catch(() => {
+        if (!canceled) setSupportReply(null);
+      });
+    return () => {
+      canceled = true;
+    };
   }, [token, pathname]);
 
   useEffect(() => {
@@ -79,6 +118,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         agentCount={agentCount}
         storedFilesCount={storedFilesCount}
         isSuperadmin={user.role === "superadmin"}
+        supportTicket={supportReply}
         onLogout={onLogout}
       />
       <div className="flex min-h-screen flex-col">

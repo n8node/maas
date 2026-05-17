@@ -346,14 +346,14 @@ export function DashboardSidebar({
         {supportTicket ? (
           <Link
             href={supportTicket.href}
-            className="mt-2.5 flex items-center gap-2 rounded-md border border-[#f3d3ad] bg-[#faeeda] px-2.5 py-2 text-[11px] text-[#92400e] no-underline hover:bg-[#f8e6cb]"
+            className="mt-2.5 block rounded-[10px] border border-[#e8d9b3] bg-[#f6f0df] px-2.5 py-2 text-[11px] no-underline hover:bg-[#f3ead2]"
           >
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ba7517]" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold">{supportTicket.title}</span>
-              <span className="block truncate text-[10px] text-[#ba7517]">{supportTicket.subtitle}</span>
+            <span className="flex items-center gap-2">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#ba7517]" />
+              <span className="min-w-0 flex-1 truncate font-semibold text-[#6d4a1f]">{supportTicket.title}</span>
+              <span aria-hidden className="text-[#9f7a3b]">›</span>
             </span>
-            <span aria-hidden>›</span>
+            <span className="mt-1 block truncate pl-3.5 text-[10px] text-[#9f7a3b]">{supportTicket.subtitle}</span>
           </Link>
         ) : (
           <Link

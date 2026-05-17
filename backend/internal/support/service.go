@@ -70,17 +70,18 @@ type TicketMessage struct {
 }
 
 type Ticket struct {
-	ID              int64          `json:"id"`
-	UserID          uuid.UUID      `json:"user_id"`
-	UserEmail       string         `json:"user_email,omitempty"`
-	Subject         string         `json:"subject"`
-	Category        TicketCategory `json:"category"`
-	Priority        TicketPriority `json:"priority"`
-	Status          TicketStatus   `json:"status"`
-	CreatedAt       time.Time      `json:"created_at"`
-	UpdatedAt       time.Time      `json:"updated_at"`
-	LastMessageAt   time.Time      `json:"last_message_at"`
-	LastMessageText string         `json:"last_message_text,omitempty"`
+	ID                    int64          `json:"id"`
+	UserID                uuid.UUID      `json:"user_id"`
+	UserEmail             string         `json:"user_email,omitempty"`
+	Subject               string         `json:"subject"`
+	Category              TicketCategory `json:"category"`
+	Priority              TicketPriority `json:"priority"`
+	Status                TicketStatus   `json:"status"`
+	CreatedAt             time.Time      `json:"created_at"`
+	UpdatedAt             time.Time      `json:"updated_at"`
+	LastMessageAt         time.Time      `json:"last_message_at"`
+	LastMessageText       string         `json:"last_message_text,omitempty"`
+	LastMessageSenderType string         `json:"last_message_sender_type,omitempty"`
 }
 
 type TicketThread struct {
@@ -257,11 +258,12 @@ SELECT
   t.created_at,
   t.updated_at,
   t.last_message_at,
-  COALESCE(last_msg.body, '') AS last_message_text
+  COALESCE(last_msg.body, '') AS last_message_text,
+  COALESCE(last_msg.sender_type, '') AS last_message_sender_type
 FROM support_tickets t
 JOIN users u ON u.id = t.user_id
 LEFT JOIN LATERAL (
-  SELECT m.body
+  SELECT m.body, m.sender_type
   FROM support_ticket_messages m
   WHERE m.ticket_id = t.id
   ORDER BY m.created_at DESC, m.id DESC
@@ -307,6 +309,7 @@ LIMIT $4 OFFSET $5`
 			&t.UpdatedAt,
 			&t.LastMessageAt,
 			&t.LastMessageText,
+			&t.LastMessageSenderType,
 		); err != nil {
 			return nil, fmt.Errorf("scan support ticket: %w", err)
 		}
