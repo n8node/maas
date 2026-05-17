@@ -2866,6 +2866,74 @@ export async function listActiveFileIngestTasksRequest(token: string): Promise<F
   return Array.isArray(tasks) ? tasks : [];
 }
 
+export type ListFileIngestTasksOptions = {
+  active?: boolean | "all";
+  status?: string;
+  search?: string;
+  limit?: number;
+};
+
+export async function listFileIngestTasksRequest(
+  token: string,
+  options: ListFileIngestTasksOptions = {},
+): Promise<FileIngestTaskDTO[]> {
+  const params = new URLSearchParams();
+  if (typeof options.active === "boolean") {
+    params.set("active", options.active ? "1" : "0");
+  } else if (options.active === "all") {
+    params.set("active", "all");
+  }
+  if (typeof options.status === "string" && options.status.trim() !== "") {
+    params.set("status", options.status.trim());
+  }
+  if (typeof options.search === "string" && options.search.trim() !== "") {
+    params.set("search", options.search.trim());
+  }
+  if (typeof options.limit === "number" && Number.isFinite(options.limit) && options.limit > 0) {
+    params.set("limit", String(Math.floor(options.limit)));
+  }
+  const query = params.toString();
+  const res = await fetch(`${API_BASE}/files/ingest-tasks${query ? `?${query}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: { tasks?: FileIngestTaskDTO[] } } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not list ingest tasks");
+  }
+  const tasks = data.data?.tasks;
+  return Array.isArray(tasks) ? tasks : [];
+}
+
+export async function cancelFileIngestTaskRequest(token: string, taskId: string): Promise<FileIngestTaskDTO> {
+  const res = await fetch(`${API_BASE}/files/ingest-tasks/${encodeURIComponent(taskId)}/cancel`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: FileIngestTaskDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not cancel ingest task");
+  }
+  if (!data.data || typeof data.data !== "object") {
+    throw new Error("Invalid cancel task response");
+  }
+  return data.data;
+}
+
+export async function retryFileIngestTaskRequest(token: string, taskId: string): Promise<FileIngestTaskDTO> {
+  const res = await fetch(`${API_BASE}/files/ingest-tasks/${encodeURIComponent(taskId)}/retry`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as { data?: FileIngestTaskDTO } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not retry ingest task");
+  }
+  if (!data.data || typeof data.data !== "object") {
+    throw new Error("Invalid retry task response");
+  }
+  return data.data;
+}
+
 export type WebhookDTO = {
   id: string;
   url: string;

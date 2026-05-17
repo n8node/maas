@@ -3,9 +3,16 @@
 import Link from "next/link";
 import { DM_Mono, DM_Sans } from "next/font/google";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { meRequest, type MeUser } from "@/lib/api";
+import {
+  cancelFileIngestTaskRequest,
+  listFileIngestTasksRequest,
+  meRequest,
+  retryFileIngestTaskRequest,
+  type FileIngestTaskDTO,
+  type MeUser,
+} from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 type TaskStatus = "running" | "completed" | "failed" | "pending" | "cancelled";
@@ -16,31 +23,22 @@ type TaskLogLine = {
   msg: string;
 };
 
-type ActiveTask = {
+type UiTask = {
   id: string;
   name: string;
   instance: string;
-  type: "RAG" | "Wiki" | "Graph";
+  type: string;
   status: TaskStatus;
   progress: number;
   stage: string;
-  started: string;
+  started: string | null;
+  finished: string | null;
+  duration: string | null;
+  completedAtIso: string | null;
   chunks: number | null;
   size: string;
+  errorMessage: string;
   log: TaskLogLine[];
-};
-
-type HistoryTask = {
-  id: string;
-  name: string;
-  instance: string;
-  type: "RAG" | "Wiki" | "Graph";
-  status: TaskStatus;
-  duration: string;
-  finished: string;
-  size: string;
-  chunks: number | null;
-  log?: TaskLogLine[];
 };
 
 const dmSans = DM_Sans({
@@ -54,183 +52,6 @@ const dmMono = DM_Mono({
   weight: ["400", "500"],
   variable: "--font-dm-mono",
 });
-
-const initialTasks: ActiveTask[] = [
-  {
-    id: "task_9a2f",
-    name: "quarterly_report_2025.pdf",
-    instance: "main-rag",
-    type: "RAG",
-    status: "running",
-    progress: 62,
-    stage: "chunking",
-    started: "2 min ago",
-    chunks: 142,
-    size: "4.2 MB",
-    log: [
-      { ts: "13:22:01", type: "info", msg: "Task queued" },
-      { ts: "13:22:02", type: "ok", msg: "Text extraction complete — 142 chunks" },
-      { ts: "13:22:05", type: "info", msg: "Embedding batch 1/5…" },
-      { ts: "13:23:10", type: "info", msg: "Embedding batch 2/5…" },
-      { ts: "13:23:58", type: "info", msg: "Embedding batch 3/5…" },
-    ],
-  },
-  {
-    id: "task_3b7c",
-    name: "onboarding_wiki_v3.md",
-    instance: "wiki-instance",
-    type: "Wiki",
-    status: "running",
-    progress: 88,
-    stage: "writing to memory",
-    started: "4 min ago",
-    chunks: 38,
-    size: "890 KB",
-    log: [
-      { ts: "13:20:01", type: "info", msg: "Task queued" },
-      { ts: "13:20:03", type: "ok", msg: "Text extraction complete — 38 chunks" },
-      { ts: "13:20:10", type: "ok", msg: "Embeddings done" },
-      { ts: "13:23:44", type: "info", msg: "Writing to memory instance…" },
-    ],
-  },
-  {
-    id: "task_1d4e",
-    name: "product_specs_draft.docx",
-    instance: "main-rag",
-    type: "RAG",
-    status: "pending",
-    progress: 0,
-    stage: "queued",
-    started: "just now",
-    chunks: null,
-    size: "1.1 MB",
-    log: [{ ts: "13:24:00", type: "info", msg: "Task queued, waiting for worker…" }],
-  },
-];
-
-const initialHistory: HistoryTask[] = [
-  {
-    id: "task_7e2a",
-    name: "customer_interviews.pdf",
-    instance: "main-rag",
-    type: "RAG",
-    status: "completed",
-    duration: "1m 32s",
-    finished: "13:21",
-    size: "6.1 MB",
-    chunks: 211,
-  },
-  {
-    id: "task_8c1b",
-    name: "api_reference_v2.md",
-    instance: "docs-graph",
-    type: "Graph",
-    status: "completed",
-    duration: "0m 48s",
-    finished: "13:18",
-    size: "320 KB",
-    chunks: 55,
-  },
-  {
-    id: "task_5f3d",
-    name: "error_logs_batch.txt",
-    instance: "main-rag",
-    type: "RAG",
-    status: "failed",
-    duration: "0m 12s",
-    finished: "13:15",
-    size: "22 MB",
-    chunks: null,
-  },
-  {
-    id: "task_2a9f",
-    name: "design_system_docs.pdf",
-    instance: "wiki-instance",
-    type: "Wiki",
-    status: "completed",
-    duration: "2m 04s",
-    finished: "12:58",
-    size: "8.3 MB",
-    chunks: 390,
-  },
-  {
-    id: "task_6d0c",
-    name: "release_notes_q3.md",
-    instance: "docs-graph",
-    type: "Graph",
-    status: "completed",
-    duration: "0m 33s",
-    finished: "12:44",
-    size: "210 KB",
-    chunks: 28,
-  },
-  {
-    id: "task_4b8e",
-    name: "hr_handbook_2025.docx",
-    instance: "main-rag",
-    type: "RAG",
-    status: "completed",
-    duration: "1m 18s",
-    finished: "12:30",
-    size: "3.9 MB",
-    chunks: 178,
-  },
-  {
-    id: "task_0e5c",
-    name: "meeting_notes_all.txt",
-    instance: "wiki-instance",
-    type: "Wiki",
-    status: "completed",
-    duration: "0m 55s",
-    finished: "11:55",
-    size: "580 KB",
-    chunks: 67,
-  },
-  {
-    id: "task_3a7b",
-    name: "product_roadmap_2025.pdf",
-    instance: "main-rag",
-    type: "RAG",
-    status: "completed",
-    duration: "1m 02s",
-    finished: "11:32",
-    size: "2.7 MB",
-    chunks: 124,
-  },
-  {
-    id: "task_9c4d",
-    name: "support_kb_export.csv",
-    instance: "docs-graph",
-    type: "Graph",
-    status: "completed",
-    duration: "0m 41s",
-    finished: "11:10",
-    size: "1.4 MB",
-    chunks: 89,
-  },
-  {
-    id: "task_7b2e",
-    name: "brand_guidelines.pdf",
-    instance: "main-rag",
-    type: "RAG",
-    status: "completed",
-    duration: "1m 45s",
-    finished: "10:47",
-    size: "5.8 MB",
-    chunks: 203,
-  },
-  {
-    id: "task_1f6a",
-    name: "changelog_2024.md",
-    instance: "docs-graph",
-    type: "Graph",
-    status: "completed",
-    duration: "0m 29s",
-    finished: "10:22",
-    size: "160 KB",
-    chunks: 31,
-  },
-];
 
 function statusLabel(status: TaskStatus): string {
   const labels: Record<TaskStatus, string> = {
@@ -282,6 +103,16 @@ function statusIcon(status: TaskStatus) {
   }
 }
 
+function mapBackendStatus(status: string): TaskStatus {
+  const s = status.trim().toLowerCase();
+  if (s === "queued") return "pending";
+  if (s === "processing") return "running";
+  if (s === "completed") return "completed";
+  if (s === "failed") return "failed";
+  if (s === "cancelled") return "cancelled";
+  return "pending";
+}
+
 function parseDurationToSeconds(duration: string): number {
   const match = /(?:(\d+)m)?\s*(?:(\d+)s)?/i.exec(duration);
   if (!match) return 0;
@@ -296,17 +127,117 @@ function formatAvgDuration(seconds: number): string {
   return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
+function formatBytes(byteSize: number): string {
+  if (!Number.isFinite(byteSize) || byteSize <= 0) return "—";
+  if (byteSize >= 1024 * 1024) {
+    return `${(byteSize / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  if (byteSize >= 1024) {
+    return `${Math.round(byteSize / 1024)} KB`;
+  }
+  return `${byteSize} B`;
+}
+
+function formatTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function formatRelative(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const diffSec = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
+  if (diffSec < 10) return "just now";
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} min ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function formatDurationBetween(startIso: string | null, endIso: string | null): string | null {
+  if (!startIso || !endIso) return null;
+  const start = new Date(startIso).getTime();
+  const end = new Date(endIso).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+  const sec = Math.max(0, Math.round((end - start) / 1000));
+  return formatAvgDuration(sec);
+}
+
+function inferChunks(result: unknown): number | null {
+  if (!result || typeof result !== "object") return null;
+  const raw = (result as Record<string, unknown>).chunks_added;
+  if (typeof raw === "number" && Number.isFinite(raw)) return Math.max(0, Math.round(raw));
+  if (typeof raw === "string") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return Math.max(0, Math.round(parsed));
+  }
+  return null;
+}
+
+function toUiTask(task: FileIngestTaskDTO): UiTask {
+  const status = mapBackendStatus(task.status);
+  const progressRaw = Number(task.progress);
+  const pct = progressRaw <= 1 ? progressRaw * 100 : progressRaw;
+  const progress = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
+  const stage = task.stage?.trim() ? task.stage.replace(/_/g, " ") : status === "pending" ? "queued" : "processing";
+  const startedIso = task.started_at ?? task.created_at ?? null;
+  const finishedIso = task.completed_at ?? null;
+  const started = status === "pending" ? formatRelative(task.created_at ?? null) : formatRelative(startedIso);
+  const finished = formatTime(finishedIso);
+  const duration = formatDurationBetween(startedIso, finishedIso);
+  const log: TaskLogLine[] = [
+    {
+      ts: formatTime(task.created_at) ?? "--:--",
+      type: "info",
+      msg: "Task queued",
+    },
+    {
+      ts: formatTime(task.started_at ?? null) ?? "--:--",
+      type: "info",
+      msg: `Stage: ${stage}`,
+    },
+  ];
+  if (status === "failed" && task.error_message) {
+    log.push({ ts: formatTime(task.completed_at ?? null) ?? "--:--", type: "err", msg: task.error_message });
+  }
+  if (status === "completed") {
+    log.push({ ts: formatTime(task.completed_at ?? null) ?? "--:--", type: "ok", msg: "Task completed successfully" });
+  }
+
+  return {
+    id: task.id,
+    name: task.filename || "(no filename)",
+    instance: task.instance_name || task.instance_id,
+    type: (task.memory_type || "rag").toUpperCase(),
+    status,
+    progress,
+    stage,
+    started,
+    finished,
+    duration,
+    completedAtIso: task.completed_at ?? null,
+    chunks: inferChunks(task.result),
+    size: formatBytes(task.byte_size),
+    errorMessage: task.error_message || "",
+    log,
+  };
+}
+
 export default function TasksPage() {
   const router = useRouter();
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const [tasks, setTasks] = useState<ActiveTask[]>(initialTasks);
-  const [history, setHistory] = useState<HistoryTask[]>(initialHistory);
+  const [allTasks, setAllTasks] = useState<UiTask[]>([]);
+  const [listErr, setListErr] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [actionBusyTaskId, setActionBusyTaskId] = useState<string | null>(null);
   const [currentTab, setCurrentTab] = useState<"all" | TaskStatus>("all");
   const [searchQ, setSearchQ] = useState("");
-  const [taskCounter, setTaskCounter] = useState(10);
-  const [detail, setDetail] = useState<{ source: "active" | "history"; id: string } | null>(null);
+  const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
 
   const token = getToken() ?? "";
 
@@ -330,41 +261,53 @@ export default function TasksPage() {
     }
   }, [loading, user, router]);
 
+  const refresh = useCallback(async () => {
+    if (!token) return;
+    setUpdating(true);
+    try {
+      const list = await listFileIngestTasksRequest(token, { active: "all", limit: 200 });
+      setAllTasks(list.map(toUiTask));
+      setListErr(null);
+    } catch (error) {
+      setListErr(error instanceof Error ? error.message : "Could not load tasks");
+    } finally {
+      setUpdating(false);
+    }
+  }, [token]);
+
   useEffect(() => {
-    const id = setInterval(() => {
-      setTasks((prev) =>
-        prev.map((task) => {
-          if (task.status !== "running") return task;
-          const nextProgress = Math.min(task.progress + Math.random() * 4, 99);
-          const stages = ["extracting text", "chunking", "embedding", "writing to memory"];
-          const stageIndex = Math.min(Math.floor(nextProgress / 25), stages.length - 1);
-          return { ...task, progress: nextProgress, stage: stages[stageIndex] };
-        }),
-      );
-    }, 3000);
+    if (!user || !token) return;
+    void refresh();
+    const id = setInterval(() => void refresh(), 3000);
     return () => clearInterval(id);
-  }, []);
+  }, [user, token, refresh]);
+
+  const activeTasks = useMemo(() => allTasks.filter((task) => task.status === "running" || task.status === "pending"), [allTasks]);
+  const historyTasks = useMemo(
+    () => allTasks.filter((task) => task.status === "completed" || task.status === "failed" || task.status === "cancelled"),
+    [allTasks],
+  );
 
   const activeVisible = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    return tasks.filter((t) => {
+    return activeTasks.filter((t) => {
       if (currentTab !== "all" && t.status !== currentTab) return false;
       if (q && !t.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [tasks, currentTab, searchQ]);
+  }, [activeTasks, currentTab, searchQ]);
 
   const historyVisible = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
-    return history.filter((t) => {
+    return historyTasks.filter((t) => {
       if (currentTab !== "all" && t.status !== currentTab) return false;
       if (q && !t.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [history, currentTab, searchQ]);
+  }, [historyTasks, currentTab, searchQ]);
 
   const counts = useMemo(() => {
-    const all = [...tasks, ...history];
+    const all = allTasks;
     const by = (status: TaskStatus) => all.filter((x) => x.status === status).length;
     return {
       all: all.length,
@@ -373,13 +316,25 @@ export default function TasksPage() {
       completed: by("completed"),
       failed: by("failed"),
     };
-  }, [tasks, history]);
+  }, [allTasks]);
 
   const stats = useMemo(() => {
-    const completedToday = history.filter((item) => item.status === "completed").length;
-    const failed = tasks.filter((item) => item.status === "failed").length + history.filter((item) => item.status === "failed").length;
-    const running = tasks.filter((item) => item.status === "running").length;
-    const durations = history.slice(0, 10).map((item) => parseDurationToSeconds(item.duration));
+    const now = new Date();
+    const completedToday = historyTasks.filter((item) => {
+      if (item.status !== "completed" || !item.completedAtIso) return false;
+      const when = new Date(item.completedAtIso);
+      return (
+        when.getFullYear() === now.getFullYear() &&
+        when.getMonth() === now.getMonth() &&
+        when.getDate() === now.getDate()
+      );
+    }).length;
+    const failed = allTasks.filter((item) => item.status === "failed").length;
+    const running = activeTasks.filter((item) => item.status === "running").length;
+    const durations = historyTasks
+      .filter((item) => item.duration)
+      .slice(0, 10)
+      .map((item) => parseDurationToSeconds(item.duration as string));
     const avgSeconds = durations.length ? Math.round(durations.reduce((a, b) => a + b, 0) / durations.length) : 0;
     return {
       running,
@@ -387,52 +342,37 @@ export default function TasksPage() {
       failed,
       avg: formatAvgDuration(avgSeconds),
     };
-  }, [tasks, history]);
+  }, [allTasks, activeTasks, historyTasks]);
 
   const detailTask = useMemo(() => {
-    if (!detail) return null;
-    if (detail.source === "active") return tasks.find((item) => item.id === detail.id) ?? null;
-    return history.find((item) => item.id === detail.id) ?? null;
-  }, [detail, tasks, history]);
+    if (!detailTaskId) return null;
+    return allTasks.find((item) => item.id === detailTaskId) ?? null;
+  }, [detailTaskId, allTasks]);
 
-  function simulateNewTask() {
-    const names = ["architecture_overview.pdf", "user_research_q2.docx", "support_tickets_export.csv", "glossary_v4.md"];
-    const instances = ["main-rag", "wiki-instance", "docs-graph"] as const;
-    const types: Array<"RAG" | "Wiki" | "Graph"> = ["RAG", "Wiki", "Graph"];
-    const nextCounter = taskCounter + 1;
-    setTaskCounter(nextCounter);
-    const idx = nextCounter % names.length;
+  async function cancelTask(taskId: string) {
+    if (!token || actionBusyTaskId) return;
+    setActionBusyTaskId(taskId);
+    try {
+      await cancelFileIngestTaskRequest(token, taskId);
+      await refresh();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not cancel task");
+    } finally {
+      setActionBusyTaskId(null);
+    }
+  }
 
-    const nextTask: ActiveTask = {
-      id: `task_sim${nextCounter}`,
-      name: names[idx],
-      instance: instances[idx % instances.length],
-      type: types[idx % types.length],
-      status: "pending",
-      progress: 0,
-      stage: "queued",
-      started: "just now",
-      chunks: null,
-      size: `${(Math.random() * 5 + 0.5).toFixed(1)} MB`,
-      log: [{ ts: new Date().toTimeString().slice(0, 8), type: "info", msg: "Task queued, waiting for worker…" }],
-    };
-    setTasks((prev) => [nextTask, ...prev]);
-
-    setTimeout(() => {
-      setTasks((prev) =>
-        prev.map((item) =>
-          item.id === nextTask.id
-            ? {
-                ...item,
-                status: "running",
-                stage: "extracting text",
-                progress: 15,
-                started: "1 min ago",
-              }
-            : item,
-        ),
-      );
-    }, 1500);
+  async function retryTask(taskId: string) {
+    if (!token || actionBusyTaskId) return;
+    setActionBusyTaskId(taskId);
+    try {
+      await retryFileIngestTaskRequest(token, taskId);
+      await refresh();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not retry task");
+    } finally {
+      setActionBusyTaskId(null);
+    }
   }
 
   if (loading) {
@@ -467,54 +407,48 @@ export default function TasksPage() {
         </div>
         <nav className="sidebar-nav">
           <div className="nav-section">
-            <a className="nav-item" href="#">
+            <Link className="nav-item" href="/">
               Overview
-            </a>
-            <a className="nav-item" href="#">
-              Instances <span className="badge">5</span>
-            </a>
-            <a className="nav-item" href="#">
-              Agents <span className="badge">1</span>
-            </a>
+            </Link>
+            <Link className="nav-item" href="/instances">
+              Instances
+            </Link>
+            <Link className="nav-item" href="/agents">
+              Agents
+            </Link>
           </div>
           <div className="nav-section">
             <div className="nav-label">Data</div>
-            <a className="nav-item" href="#">
-              Files <span className="badge">7</span>
-            </a>
-            <a className="nav-item active" href="#">
-              Tasks <span className="badge">12</span>
-            </a>
+            <Link className="nav-item" href="/files">
+              Files
+            </Link>
+            <Link className="nav-item active" href="/tasks">
+              Tasks <span className="badge">{counts.all}</span>
+            </Link>
           </div>
           <div className="nav-section">
             <div className="nav-label">Developer</div>
-            <a className="nav-item" href="#">
+            <Link className="nav-item" href="/api-keys">
               API keys
-            </a>
-            <a className="nav-item" href="#">
+            </Link>
+            <Link className="nav-item" href="/docs">
               API docs
-            </a>
-            <a className="nav-item" href="#">
+            </Link>
+            <Link className="nav-item" href="/mcp-connect">
               MCP Connect
-            </a>
-            <a className="nav-item" href="#">
+            </Link>
+            <Link className="nav-item" href="/webhooks">
               Webhooks
-            </a>
+            </Link>
           </div>
           <div className="nav-section">
             <div className="nav-label">Account</div>
-            <a className="nav-item" href="#">
+            <Link className="nav-item" href="/billing">
               Billing
-            </a>
-            <a className="nav-item" href="#">
-              Welcome preview <span className="badge you">you</span>
-            </a>
-            <a className="nav-item" href="#">
-              Superadmin <span className="badge admin">ADMIN</span>
-            </a>
-            <a className="nav-item" href="#">
+            </Link>
+            <Link className="nav-item" href="/settings">
               LLM settings
-            </a>
+            </Link>
           </div>
         </nav>
       </aside>
@@ -528,7 +462,7 @@ export default function TasksPage() {
             </button>
             <div className="live-pill">
               <div className="live-dot" />
-              Live · every 3s
+              {updating ? "Updating…" : "Live · every 3s"}
             </div>
           </div>
         </div>
@@ -542,6 +476,7 @@ export default function TasksPage() {
             Background jobs for <strong>&nbsp;file ingest&nbsp;</strong>: text extraction, chunking, embeddings, and writing into your
             memory instance. Only <strong>active</strong> jobs are listed — completed tasks drop off shortly after they finish.
           </div>
+          {listErr ? <div className="inline-error">{listErr}</div> : null}
 
           <div className="stats-row">
             <div className="stat-card">
@@ -599,7 +534,7 @@ export default function TasksPage() {
                 />
               </div>
             </div>
-            <button className="btn-primary" type="button" onClick={simulateNewTask}>
+            <button className="btn-primary" type="button" onClick={() => router.push("/files")}>
               <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="white" strokeWidth="2">
                 <path d="M8 2v12M2 8h12" />
               </svg>
@@ -612,7 +547,7 @@ export default function TasksPage() {
               <div className="section-label">Active</div>
               <div>
                 {activeVisible.map((task) => (
-                  <div key={task.id} className={`task-card ${task.status}`} onClick={() => setDetail({ source: "active", id: task.id })}>
+                  <div key={task.id} className={`task-card ${task.status}`} onClick={() => setDetailTaskId(task.id)}>
                     <div className={`status-icon ${task.status}`}>{statusIcon(task.status)}</div>
                     <div className="task-body">
                       <div className="task-top">
@@ -669,7 +604,7 @@ export default function TasksPage() {
                   </thead>
                   <tbody>
                     {historyVisible.map((task) => (
-                      <tr key={task.id} onClick={() => setDetail({ source: "history", id: task.id })}>
+                      <tr key={task.id} onClick={() => setDetailTaskId(task.id)}>
                         <td className="td-name">
                           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                             <div className={`status-icon ${task.status}`} style={{ width: 24, height: 24, flexShrink: 0 }}>
@@ -685,8 +620,8 @@ export default function TasksPage() {
                         <td>
                           <span className={`status-badge ${task.status}`}>{statusLabel(task.status)}</span>
                         </td>
-                        <td className="td-mono">{task.duration}</td>
-                        <td className="td-muted">{task.finished}</td>
+                        <td className="td-mono">{task.duration ?? "—"}</td>
+                        <td className="td-muted">{task.finished ?? "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -705,9 +640,9 @@ export default function TasksPage() {
         </div>
       </div>
 
-      <div className={`detail-overlay ${detailTask ? "open" : ""}`} onClick={(event) => event.target === event.currentTarget && setDetail(null)}>
+      <div className={`detail-overlay ${detailTask ? "open" : ""}`} onClick={(event) => event.target === event.currentTarget && setDetailTaskId(null)}>
         <div className="detail-panel">
-          <button className="detail-close" type="button" onClick={() => setDetail(null)}>
+          <button className="detail-close" type="button" onClick={() => setDetailTaskId(null)}>
             ✕
           </button>
           {detailTask ? (
@@ -754,19 +689,19 @@ export default function TasksPage() {
               {"duration" in detailTask ? (
                 <div className="detail-row">
                   <span className="detail-key">Duration</span>
-                  <span className="detail-val">{detailTask.duration}</span>
+                  <span className="detail-val">{detailTask.duration ?? "—"}</span>
                 </div>
               ) : null}
               {"finished" in detailTask ? (
                 <div className="detail-row">
                   <span className="detail-key">Finished at</span>
-                  <span className="detail-val">{detailTask.finished}</span>
+                  <span className="detail-val">{detailTask.finished ?? "—"}</span>
                 </div>
               ) : null}
               {"started" in detailTask ? (
                 <div className="detail-row">
                   <span className="detail-key">Started</span>
-                  <span className="detail-val">{detailTask.started}</span>
+                  <span className="detail-val">{detailTask.started ?? "—"}</span>
                 </div>
               ) : null}
               <div
@@ -795,9 +730,10 @@ export default function TasksPage() {
                   className="btn-primary"
                   type="button"
                   style={{ marginTop: 12, width: "100%", justifyContent: "center" }}
-                  onClick={() => window.alert(`Retry triggered for ${detailTask.id}`)}
+                  onClick={() => void retryTask(detailTask.id)}
+                  disabled={actionBusyTaskId === detailTask.id}
                 >
-                  ↩ Retry task
+                  {actionBusyTaskId === detailTask.id ? "Retrying…" : "↩ Retry task"}
                 </button>
               ) : null}
               {detailTask.status === "running" ? (
@@ -805,9 +741,10 @@ export default function TasksPage() {
                   className="btn-ghost"
                   type="button"
                   style={{ marginTop: 12, width: "100%", justifyContent: "center", color: "var(--red)" }}
-                  onClick={() => window.alert(`Cancel triggered for ${detailTask.id}`)}
+                  onClick={() => void cancelTask(detailTask.id)}
+                  disabled={actionBusyTaskId === detailTask.id}
                 >
-                  Cancel task
+                  {actionBusyTaskId === detailTask.id ? "Cancelling…" : "Cancel task"}
                 </button>
               ) : null}
             </div>
@@ -1070,6 +1007,16 @@ export default function TasksPage() {
 
         .tasks-page .desc-bar strong {
           color: var(--text);
+        }
+
+        .tasks-page .inline-error {
+          margin: -8px 0 14px;
+          background: #fef2f2;
+          border: 1px solid #fecaca;
+          color: #ef4444;
+          border-radius: var(--radius-sm);
+          font-size: 12px;
+          padding: 8px 10px;
         }
 
         .tasks-page .filter-bar {

@@ -43,6 +43,13 @@ type FileIngestTask struct {
 	CompletedAt  *time.Time
 }
 
+type FileIngestTaskListFilter struct {
+	Limit  int
+	Active *bool
+	Status string
+	Search string
+}
+
 // EnqueueFileIngestAfterUpload validates the uploaded object, creates a queued task, and starts background processing.
 // If the same user already has a queued/processing task for this object_key, returns that task id (idempotent).
 func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (uuid.UUID, error) {
@@ -170,20 +177,43 @@ func (s *Service) GetFileIngestTask(ctx context.Context, userID, taskID uuid.UUI
 
 // ListActiveFileIngestTasks returns queued/processing tasks for dashboard polling.
 func (s *Service) ListActiveFileIngestTasks(ctx context.Context, userID uuid.UUID, limit int) ([]FileIngestTask, error) {
+	active := true
+	return s.ListFileIngestTasks(ctx, userID, FileIngestTaskListFilter{
+		Limit:  limit,
+		Active: &active,
+	})
+}
+
+func (s *Service) ListFileIngestTasks(ctx context.Context, userID uuid.UUID, in FileIngestTaskListFilter) ([]FileIngestTask, error) {
+	limit := in.Limit
 	if limit < 1 {
 		limit = 50
 	}
-	if limit > 100 {
-		limit = 100
+	if limit > 200 {
+		limit = 200
+	}
+	status := strings.ToLower(strings.TrimSpace(in.Status))
+	switch status {
+	case "", "queued", "processing", "completed", "failed", "cancelled":
+	default:
+		return nil, fmt.Errorf("invalid status")
+	}
+	search := strings.TrimSpace(in.Search)
+	var active sql.NullBool
+	if in.Active != nil {
+		active = sql.NullBool{Bool: *in.Active, Valid: true}
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT t.id, t.user_id, t.instance_id, m.name, m.memory_type, t.object_key, t.filename, t.mime_type, t.byte_size::bigint,
 		       t.scope_user_id, t.status, t.progress, t.stage, COALESCE(t.error_message, ''), t.result, t.created_at, t.started_at, t.completed_at
 		FROM memory_file_ingest_tasks t
 		INNER JOIN memory_instances m ON m.id = t.instance_id AND m.user_id = t.user_id
-		WHERE t.user_id = $1 AND t.status IN ('queued', 'processing')
-		ORDER BY t.created_at ASC
-		LIMIT $2`, userID, limit)
+		WHERE t.user_id = $1
+		  AND ($2::boolean IS NULL OR (t.status IN ('queued', 'processing')) = $2::boolean)
+		  AND ($3::text = '' OR t.status = $3::text)
+		  AND ($4::text = '' OR t.filename ILIKE ('%' || $4::text || '%') OR t.object_key ILIKE ('%' || $4::text || '%'))
+		ORDER BY t.created_at DESC
+		LIMIT $5`, userID, active, status, search, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +256,7 @@ func scanFileIngestTaskRows(rows pgx.Rows) ([]FileIngestTask, error) {
 
 var fileIngestSem = make(chan struct{}, 3)
 var fileIngestWg sync.WaitGroup
+var fileIngestCancel sync.Map
 
 func (s *Service) scheduleFileIngestTask(taskID uuid.UUID) {
 	fileIngestWg.Add(1)
@@ -234,9 +265,59 @@ func (s *Service) scheduleFileIngestTask(taskID uuid.UUID) {
 		fileIngestSem <- struct{}{}
 		defer func() { <-fileIngestSem }()
 		ctx, cancel := context.WithTimeout(context.Background(), fileIngestWorkerTimeout)
-		defer cancel()
+		fileIngestCancel.Store(taskID, cancel)
+		defer func() {
+			fileIngestCancel.Delete(taskID)
+			cancel()
+		}()
 		s.runFileIngestTask(ctx, taskID)
 	}()
+}
+
+func (s *Service) CancelFileIngestTask(ctx context.Context, userID, taskID uuid.UUID) error {
+	ct, err := s.pool.Exec(ctx, `
+		UPDATE memory_file_ingest_tasks
+		SET status = 'cancelled', stage = 'cancelled', completed_at = now(), error_message = 'cancelled by user'
+		WHERE id = $1 AND user_id = $2 AND status IN ('queued', 'processing')`, taskID, userID)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		var status string
+		err := s.pool.QueryRow(ctx, `SELECT status FROM memory_file_ingest_tasks WHERE id = $1 AND user_id = $2`, taskID, userID).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if strings.EqualFold(status, "cancelled") {
+			return nil
+		}
+		return fmt.Errorf("task cannot be cancelled from status %s", status)
+	}
+	if cancelRaw, ok := fileIngestCancel.Load(taskID); ok {
+		if cancelFn, ok2 := cancelRaw.(context.CancelFunc); ok2 {
+			cancelFn()
+		}
+	}
+	return nil
+}
+
+func (s *Service) RetryFileIngestTask(ctx context.Context, userID, taskID uuid.UUID) (FileIngestTask, error) {
+	t, err := s.GetFileIngestTask(ctx, userID, taskID)
+	if err != nil {
+		return FileIngestTask{}, err
+	}
+	st := strings.ToLower(strings.TrimSpace(t.Status))
+	if st != "failed" && st != "cancelled" {
+		return FileIngestTask{}, fmt.Errorf("task retry is allowed only for failed or cancelled status")
+	}
+	newID, err := s.EnqueueFileIngestAfterUpload(ctx, userID, t.InstanceID, t.ObjectKey, t.Filename, t.MimeType, t.ScopeUserID)
+	if err != nil {
+		return FileIngestTask{}, err
+	}
+	return s.GetFileIngestTask(ctx, userID, newID)
 }
 
 // RecoverFileIngestTasks resets crashed "processing" tasks and restarts all queued workers (call on server startup).
@@ -343,12 +424,16 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	if err != nil {
 		raw = []byte(`{}`)
 	}
-	_, err = s.pool.Exec(ctx, `
+	ct2, err := s.pool.Exec(ctx, `
 		UPDATE memory_file_ingest_tasks
 		SET status = 'completed', progress = 1, stage = 'done', result = $2::jsonb, error_message = NULL, completed_at = now()
-		WHERE id = $1`, taskID, raw)
+		WHERE id = $1 AND status = 'processing'`, taskID, raw)
 	if err != nil {
 		slog.Error(memoryFileIngestLogPrefix+" complete update", "task_id", taskID, "err", err)
+		return
+	}
+	if ct2.RowsAffected() == 0 {
+		return
 	}
 	s.publishEvent(ctx, EventPublishInput{
 		UserID:     userID,
@@ -388,7 +473,7 @@ func (s *Service) failIngestTask(ctx context.Context, taskID uuid.UUID, msg stri
 	_, err := s.pool.Exec(ctx, `
 		UPDATE memory_file_ingest_tasks
 		SET status = 'failed', error_message = $2, completed_at = now(), stage = 'failed'
-		WHERE id = $1`, taskID, msg)
+		WHERE id = $1 AND status IN ('queued', 'processing')`, taskID, msg)
 	if err != nil {
 		slog.Error(memoryFileIngestLogPrefix+" fail update", "task_id", taskID, "err", err)
 	}

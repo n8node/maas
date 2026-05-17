@@ -435,14 +435,35 @@ func (h *StoredFiles) IngestTasksList(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
-	activeOnly := strings.TrimSpace(r.URL.Query().Get("active")) == "1" || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("active")), "true")
-	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-	if !activeOnly {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "use active=1")
+	activeRaw := strings.TrimSpace(r.URL.Query().Get("active"))
+	var activeOnly *bool
+	switch {
+	case activeRaw == "", strings.EqualFold(activeRaw, "all"):
+		activeOnly = nil
+	case activeRaw == "1", strings.EqualFold(activeRaw, "true"):
+		v := true
+		activeOnly = &v
+	case activeRaw == "0", strings.EqualFold(activeRaw, "false"):
+		v := false
+		activeOnly = &v
+	default:
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "active must be 1, 0, true, false, all, or empty")
 		return
 	}
-	list, err := h.svc.ListActiveFileIngestTasks(r.Context(), p.UserID, limit)
+	status := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("status")))
+	search := strings.TrimSpace(r.URL.Query().Get("search"))
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	list, err := h.svc.ListFileIngestTasks(r.Context(), p.UserID, memory.FileIngestTaskListFilter{
+		Limit:  limit,
+		Active: activeOnly,
+		Status: status,
+		Search: search,
+	})
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "invalid status") {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid status")
+			return
+		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
@@ -476,6 +497,73 @@ func (h *StoredFiles) IngestTaskGet(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": fileIngestTaskToJSON(t)})
+}
+
+// IngestTaskCancel is POST /files/ingest-tasks/{taskId}/cancel.
+func (h *StoredFiles) IngestTaskCancel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "taskId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid task id")
+		return
+	}
+	if err := h.svc.CancelFileIngestTask(r.Context(), p.UserID, id); errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "task not found")
+		return
+	} else if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "cannot be cancelled") {
+			WriteError(w, http.StatusConflict, "INVALID_STATE", err.Error())
+			return
+		}
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	t, err := h.svc.GetFileIngestTask(r.Context(), p.UserID, id)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": fileIngestTaskToJSON(t)})
+}
+
+// IngestTaskRetry is POST /files/ingest-tasks/{taskId}/retry.
+func (h *StoredFiles) IngestTaskRetry(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "taskId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid task id")
+		return
+	}
+	t, err := h.svc.RetryFileIngestTask(r.Context(), p.UserID, id)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "task not found")
+		return
+	}
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "allowed only for failed or cancelled") {
+			WriteError(w, http.StatusConflict, "INVALID_STATE", err.Error())
+			return
+		}
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": fileIngestTaskToJSON(t)})

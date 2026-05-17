@@ -266,6 +266,8 @@ func New(opts Options) http.Handler {
 			r.Post("/upload/complete", storedFilesH.UploadComplete)
 			r.Get("/ingest-tasks", storedFilesH.IngestTasksList)
 			r.Get("/ingest-tasks/{taskId}", storedFilesH.IngestTaskGet)
+			r.Post("/ingest-tasks/{taskId}/cancel", storedFilesH.IngestTaskCancel)
+			r.Post("/ingest-tasks/{taskId}/retry", storedFilesH.IngestTaskRetry)
 			r.Get("/", storedFilesH.List)
 			r.Post("/bulk-delete", storedFilesH.BulkDelete)
 			r.Post("/{id}/attach", storedFilesH.Attach)
