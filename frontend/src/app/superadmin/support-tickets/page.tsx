@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CircleCheck, MessageCircleMore, RefreshCw, Search, Send, Ticket, X } from "lucide-react";
 
 import { getToken } from "@/lib/token";
@@ -36,6 +36,7 @@ export default function SuperadminSupportTicketsPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const msgRef = useRef<HTMLDivElement | null>(null);
+  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
   const selected = useMemo(() => tickets.find((t) => t.id === selectedID) ?? null, [tickets, selectedID]);
   const done = selected?.status === "resolved" || selected?.status === "closed";
@@ -48,18 +49,6 @@ export default function SuperadminSupportTicketsPage() {
       .then((rows) => setTickets(rows))
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : "Could not load tickets"))
       .finally(() => setBusy(false));
-  }, [token, search, status]);
-
-  useEffect(() => {
-    if (!token) return;
-    const timer = window.setInterval(() => {
-      void listAdminSupportTickets(token, { status, q: search })
-        .then((rows) => setTickets(rows))
-        .catch(() => {
-          // silent background refresh failure
-        });
-    }, 2500);
-    return () => window.clearInterval(timer);
   }, [token, search, status]);
 
   useEffect(() => {
@@ -80,20 +69,51 @@ export default function SuperadminSupportTicketsPage() {
     }
   }
 
+  const refreshListSilently = useCallback(async () => {
+    if (!token) return;
+    try {
+      const rows = await listAdminSupportTickets(token, { status, q: search });
+      setTickets(rows);
+    } catch {
+      // silent background refresh failure
+    }
+  }, [token, status, search]);
+
+  const refreshCurrentTicketSilently = useCallback(
+    async (ticketID: number) => {
+      if (!token) return;
+      try {
+        const thread = await getAdminSupportTicket(token, ticketID);
+        setTickets((prev) => prev.map((row) => (row.id === ticketID ? thread.ticket : row)));
+        setMessages(thread.messages);
+      } catch {
+        // silent background refresh failure
+      }
+    },
+    [token],
+  );
+
   useEffect(() => {
-    if (!token || !selectedID) return;
-    const timer = window.setInterval(() => {
-      void getAdminSupportTicket(token, selectedID)
-        .then((thread) => {
-          setTickets((prev) => prev.map((row) => (row.id === selectedID ? thread.ticket : row)));
-          setMessages(thread.messages);
-        })
-        .catch(() => {
-          // silent background refresh failure
-        });
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [token, selectedID]);
+    if (!token) return;
+    const es = new EventSource(
+      `${apiBase}/admin/support/tickets/stream?access_token=${encodeURIComponent(token)}`,
+    );
+    es.addEventListener("support.ticket", (event) => {
+      let payload: { ticket_id?: number } = {};
+      try {
+        payload = JSON.parse((event as MessageEvent).data) as { ticket_id?: number };
+      } catch {
+        payload = {};
+      }
+      void refreshListSilently();
+      if (payload.ticket_id && selectedID === payload.ticket_id) {
+        void refreshCurrentTicketSilently(payload.ticket_id);
+      }
+    });
+    return () => {
+      es.close();
+    };
+  }, [apiBase, token, selectedID, refreshCurrentTicketSilently, refreshListSilently]);
 
   async function patchStatus(ticketID: number, next: SupportStatus) {
     if (!token) return;

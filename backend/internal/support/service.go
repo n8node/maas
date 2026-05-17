@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -119,10 +120,75 @@ type TelegramSettings struct {
 type Service struct {
 	pool     *pgxpool.Pool
 	platform *repository.PlatformSettingsRepo
+
+	subsMu  sync.Mutex
+	nextSub uint64
+	streams map[uint64]streamSubscriber
 }
 
 func NewService(pool *pgxpool.Pool, platform *repository.PlatformSettingsRepo) *Service {
-	return &Service{pool: pool, platform: platform}
+	return &Service{
+		pool:     pool,
+		platform: platform,
+		streams:  make(map[uint64]streamSubscriber),
+	}
+}
+
+type StreamEvent struct {
+	Type      string    `json:"type"`
+	TicketID  int64     `json:"ticket_id"`
+	UserID    string    `json:"user_id"`
+	Status    string    `json:"status"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type streamSubscriber struct {
+	userID *uuid.UUID
+	admin  bool
+	ch     chan StreamEvent
+}
+
+func (s *Service) Subscribe(userID *uuid.UUID, admin bool) (<-chan StreamEvent, func()) {
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+	s.nextSub++
+	id := s.nextSub
+	ch := make(chan StreamEvent, 32)
+	s.streams[id] = streamSubscriber{
+		userID: userID,
+		admin:  admin,
+		ch:     ch,
+	}
+	return ch, func() {
+		s.subsMu.Lock()
+		sub, ok := s.streams[id]
+		if ok {
+			delete(s.streams, id)
+			close(sub.ch)
+		}
+		s.subsMu.Unlock()
+	}
+}
+
+func (s *Service) publishEvent(ev StreamEvent) {
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+	for _, sub := range s.streams {
+		if sub.admin {
+			select {
+			case sub.ch <- ev:
+			default:
+			}
+			continue
+		}
+		if sub.userID == nil || sub.userID.String() != ev.UserID {
+			continue
+		}
+		select {
+		case sub.ch <- ev:
+		default:
+		}
+	}
 }
 
 func (s *Service) ListUserTickets(ctx context.Context, userID uuid.UUID, f ListTicketsFilter) ([]Ticket, error) {
@@ -372,6 +438,13 @@ INSERT INTO support_ticket_messages (
 	go func() {
 		_ = s.sendTicketCreatedTelegram(context.Background(), thread.Ticket, description)
 	}()
+	s.publishEvent(StreamEvent{
+		Type:      "ticket_created",
+		TicketID:  thread.Ticket.ID,
+		UserID:    thread.Ticket.UserID.String(),
+		Status:    string(thread.Ticket.Status),
+		UpdatedAt: thread.Ticket.UpdatedAt,
+	})
 
 	return thread, nil
 }
@@ -395,7 +468,18 @@ func (s *Service) AddUserMessage(ctx context.Context, userID uuid.UUID, userEmai
 	}); err != nil {
 		return nil, err
 	}
-	return s.GetUserTicket(ctx, userID, ticketID)
+	thread, err = s.GetUserTicket(ctx, userID, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	s.publishEvent(StreamEvent{
+		Type:      "message_created",
+		TicketID:  thread.Ticket.ID,
+		UserID:    thread.Ticket.UserID.String(),
+		Status:    string(thread.Ticket.Status),
+		UpdatedAt: thread.Ticket.UpdatedAt,
+	})
+	return thread, nil
 }
 
 func (s *Service) AddAdminMessage(ctx context.Context, adminID uuid.UUID, adminEmail string, ticketID int64, body string) (*TicketThread, error) {
@@ -416,7 +500,18 @@ func (s *Service) AddAdminMessage(ctx context.Context, adminID uuid.UUID, adminE
 	}); err != nil {
 		return nil, err
 	}
-	return s.GetAdminTicket(ctx, ticketID)
+	thread, err := s.GetAdminTicket(ctx, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	s.publishEvent(StreamEvent{
+		Type:      "message_created",
+		TicketID:  thread.Ticket.ID,
+		UserID:    thread.Ticket.UserID.String(),
+		Status:    string(thread.Ticket.Status),
+		UpdatedAt: thread.Ticket.UpdatedAt,
+	})
+	return thread, nil
 }
 
 func (s *Service) addMessage(ctx context.Context, in AddMessageInput) error {
@@ -509,6 +604,8 @@ func (s *Service) updateTicketStatus(ctx context.Context, ticketID int64, status
 	if next == "" {
 		return ErrInvalidStatus
 	}
+	var uid uuid.UUID
+	var updatedAt time.Time
 	tag, err := s.pool.Exec(ctx, `
 UPDATE support_tickets
 SET status = $2, updated_at = now()
@@ -518,6 +615,15 @@ WHERE id = $1`, ticketID, next)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT user_id, updated_at FROM support_tickets WHERE id = $1`, ticketID).Scan(&uid, &updatedAt); err == nil {
+		s.publishEvent(StreamEvent{
+			Type:      "status_changed",
+			TicketID:  ticketID,
+			UserID:    uid.String(),
+			Status:    string(next),
+			UpdatedAt: updatedAt,
+		})
 	}
 	return nil
 }

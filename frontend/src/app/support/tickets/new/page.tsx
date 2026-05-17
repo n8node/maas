@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CircleCheck,
   Clock3,
@@ -99,6 +99,7 @@ export default function NewSupportTicketPage() {
   const [newPriority, setNewPriority] = useState<SupportPriority>("normal");
   const [selectedCategory, setSelectedCategory] = useState<SupportCategory>("technical");
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const apiBase = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
   useEffect(() => {
     if (!token) {
@@ -130,18 +131,6 @@ export default function NewSupportTicketPage() {
       .finally(() => setBusy(false));
   }, [token, user, statusFilter, searchQuery]);
 
-  useEffect(() => {
-    if (!token || !user) return;
-    const timer = window.setInterval(() => {
-      void listUserSupportTickets(token, { status: statusFilter, q: searchQuery })
-        .then((rows) => setTickets(rows))
-        .catch(() => {
-          // silent background refresh failure
-        });
-    }, 2500);
-    return () => window.clearInterval(timer);
-  }, [token, user, statusFilter, searchQuery]);
-
   function logout() {
     clearToken();
     router.replace("/login");
@@ -171,20 +160,51 @@ export default function NewSupportTicketPage() {
     }
   }
 
+  const refreshListSilently = useCallback(async () => {
+    if (!token || !user) return;
+    try {
+      const rows = await listUserSupportTickets(token, { status: statusFilter, q: searchQuery });
+      setTickets(rows);
+    } catch {
+      // silent background refresh failure
+    }
+  }, [token, user, statusFilter, searchQuery]);
+
+  const refreshCurrentTicketSilently = useCallback(
+    async (ticketId: number) => {
+      if (!token) return;
+      try {
+        const thread = await getUserSupportTicket(token, ticketId);
+        setMessages(thread.messages);
+        setTickets((prev) => prev.map((ticket) => (ticket.id === ticketId ? thread.ticket : ticket)));
+      } catch {
+        // silent background refresh failure
+      }
+    },
+    [token],
+  );
+
   useEffect(() => {
-    if (!token || !currentId) return;
-    const timer = window.setInterval(() => {
-      void getUserSupportTicket(token, currentId)
-        .then((thread) => {
-          setMessages(thread.messages);
-          setTickets((prev) => prev.map((ticket) => (ticket.id === currentId ? thread.ticket : ticket)));
-        })
-        .catch(() => {
-          // silent background refresh failure
-        });
-    }, 1500);
-    return () => window.clearInterval(timer);
-  }, [token, currentId]);
+    if (!token || !user) return;
+    const es = new EventSource(
+      `${apiBase}/support/tickets/stream?access_token=${encodeURIComponent(token)}`,
+    );
+    es.addEventListener("support.ticket", (event) => {
+      let payload: { ticket_id?: number } = {};
+      try {
+        payload = JSON.parse((event as MessageEvent).data) as { ticket_id?: number };
+      } catch {
+        payload = {};
+      }
+      void refreshListSilently();
+      if (payload.ticket_id && currentId === payload.ticket_id) {
+        void refreshCurrentTicketSilently(payload.ticket_id);
+      }
+    });
+    return () => {
+      es.close();
+    };
+  }, [apiBase, token, user, currentId, refreshCurrentTicketSilently, refreshListSilently]);
 
   async function updateTicketStatus(ticketId: number, status: SupportStatus) {
     if (!token) return;

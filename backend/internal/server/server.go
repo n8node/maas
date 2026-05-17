@@ -141,7 +141,7 @@ func New(opts Options) http.Handler {
 	mcpConnectH := handler.NewMCPConnect(mcpConnectSvc)
 	helpContentH := handler.NewHelpContent(opts.Pool, objStore)
 	supportSvc := support.NewService(opts.Pool, platformRepo)
-	supportH := handler.NewSupport(supportSvc, auditRepo)
+	supportH := handler.NewSupport(supportSvc, auditRepo, opts.Config, userRepo)
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
@@ -302,10 +302,12 @@ func New(opts Options) http.Handler {
 			r.Post("/{ticketId}/messages", supportH.UserAddMessage)
 			r.Patch("/{ticketId}/status", supportH.UserPatchStatus)
 		})
+		r.Get("/support/tickets/stream", supportH.UserStream)
 		r.With(authRoute).Get("/help/resolve", helpContentH.Resolve)
 		r.Get("/help/assets/{id}", helpContentH.AssetGet)
 
 		r.With(authRoute, appmw.RequireSuperAdmin).Get("/admin/ping", handler.AdminPing)
+		r.Get("/admin/support/tickets/stream", supportH.AdminStream)
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(authRoute, appmw.RequireSuperAdmin)

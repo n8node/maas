@@ -3,13 +3,17 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/n8node/maas/backend/internal/auth"
+	"github.com/n8node/maas/backend/internal/config"
 	"github.com/n8node/maas/backend/internal/repository"
 	"github.com/n8node/maas/backend/internal/support"
 )
@@ -17,10 +21,12 @@ import (
 type Support struct {
 	svc   *support.Service
 	audit *repository.AdminAuditRepo
+	cfg   *config.Config
+	users *repository.UserRepo
 }
 
-func NewSupport(svc *support.Service, audit *repository.AdminAuditRepo) *Support {
-	return &Support{svc: svc, audit: audit}
+func NewSupport(svc *support.Service, audit *repository.AdminAuditRepo, cfg *config.Config, users *repository.UserRepo) *Support {
+	return &Support{svc: svc, audit: audit, cfg: cfg, users: users}
 }
 
 type createSupportTicketReq struct {
@@ -170,6 +176,15 @@ func (h *Support) UserPatchStatus(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"data": thread})
 }
 
+func (h *Support) UserStream(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principalFromStreamRequest(r)
+	if !ok || p == nil {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	h.serveStream(w, r, &p.UserID, false)
+}
+
 func (h *Support) AdminListTickets(w http.ResponseWriter, r *http.Request) {
 	status := support.TicketStatus(strings.TrimSpace(r.URL.Query().Get("status")))
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -187,6 +202,15 @@ func (h *Support) AdminListTickets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"tickets": list}})
+}
+
+func (h *Support) AdminStream(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.principalFromStreamRequest(r)
+	if !ok || p == nil || p.Role != "superadmin" {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "superadmin only")
+		return
+	}
+	h.serveStream(w, r, nil, true)
 }
 
 func (h *Support) AdminGetTicket(w http.ResponseWriter, r *http.Request) {
@@ -324,4 +348,73 @@ func handleSupportErr(w http.ResponseWriter, err error) {
 	default:
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "support request failed")
 	}
+}
+
+func (h *Support) serveStream(w http.ResponseWriter, r *http.Request, userID *uuid.UUID, admin bool) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "streaming not supported")
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	ch, unsubscribe := h.svc.Subscribe(userID, admin)
+	defer unsubscribe()
+
+	_, _ = fmt.Fprintf(w, "event: ready\ndata: {\"ok\":true}\n\n")
+	flusher.Flush()
+
+	heartbeat := time.NewTicker(20 * time.Second)
+	defer heartbeat.Stop()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-heartbeat.C:
+			_, _ = fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
+			raw, _ := json.Marshal(ev)
+			_, _ = fmt.Fprintf(w, "event: support.ticket\ndata: %s\n\n", string(raw))
+			flusher.Flush()
+		}
+	}
+}
+
+func (h *Support) principalFromStreamRequest(r *http.Request) (*auth.Principal, bool) {
+	if p, ok := auth.PrincipalFromContext(r.Context()); ok && p != nil {
+		return p, true
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get("access_token"))
+	if raw == "" {
+		return nil, false
+	}
+	claims, err := auth.ParseJWT([]byte(h.cfg.JWTSecret), raw)
+	if err != nil {
+		return nil, false
+	}
+	uid, err := uuid.Parse(claims.Subject)
+	if err != nil {
+		return nil, false
+	}
+	u, err := h.users.GetByID(r.Context(), uid)
+	if err != nil || u.Status == "blocked" {
+		return nil, false
+	}
+	pr := &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role}
+	if claims.Impersonator != "" {
+		if impID, err := uuid.Parse(claims.Impersonator); err == nil {
+			pr.ImpersonatorUserID = &impID
+		}
+	}
+	return pr, true
 }
