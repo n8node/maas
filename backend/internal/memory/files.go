@@ -28,6 +28,7 @@ type FileIngestResult struct {
 	WikiConceptsAdded  int
 	WikiExtractionNote string
 	SyncAction         string // created, updated, skipped (RAG only)
+	ExtractTokens      int64  // document/audio extraction LLM usage
 }
 
 type FileIngestInput struct {
@@ -119,15 +120,16 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		return nil, fmt.Errorf("file too large (max 32 MB)")
 	}
 
-	text, err := ExtractTextFromFile(name, in.Body)
+	extractRes, err := s.extractTextFromFile(ctx, userID, &instanceID, inst.MemoryType, name, in.Body)
 	if err != nil {
 		return nil, err
 	}
-	text = strings.TrimSpace(text)
+	text := strings.TrimSpace(extractRes.Text)
 	if text == "" {
 		return nil, fmt.Errorf("no extractable text from file")
 	}
 	s.updateIngestTaskProgress(ctx, in.IngestTaskID, "extract", 0.06)
+	extractTokens := extractRes.TokensConsumed
 
 	mimeType := strings.TrimSpace(in.MimeType)
 	if mimeType == "" {
@@ -148,7 +150,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		out := &FileIngestResult{
 			SourceID:           res.SourceID,
 			ChunksAdded:        res.ChunksAdded,
-			TokensConsumed:     res.TokensConsumed,
+			TokensConsumed:     res.TokensConsumed + extractTokens,
+			ExtractTokens:      extractTokens,
 			EmbeddingModel:     "",
 			WikiConceptsAdded:  res.WikiConceptsAdded,
 			WikiExtractionNote: res.WikiExtractionNote,
@@ -172,7 +175,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		fr := &FileIngestResult{
 			SourceID:       ragRes.SourceID,
 			ChunksAdded:    ragRes.ChunksAdded,
-			TokensConsumed: ragRes.TokensConsumed,
+			TokensConsumed: ragRes.TokensConsumed + extractTokens,
+			ExtractTokens:  extractTokens,
 			EmbeddingModel: ragRes.EmbeddingModel,
 			SyncAction:     ragRes.Action,
 		}
@@ -195,7 +199,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 		out := &FileIngestResult{
-			TokensConsumed: res.TokensConsumed,
+			TokensConsumed: res.TokensConsumed + extractTokens,
+			ExtractTokens:  extractTokens,
 		}
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil
@@ -210,7 +215,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 		out := &FileIngestResult{
-			TokensConsumed: res.TokensConsumed,
+			TokensConsumed: res.TokensConsumed + extractTokens,
+			ExtractTokens:  extractTokens,
 		}
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil
@@ -232,7 +238,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 		out := &FileIngestResult{
-			TokensConsumed: res.TokensConsumed,
+			TokensConsumed: res.TokensConsumed + extractTokens,
+			ExtractTokens:  extractTokens,
 		}
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil
@@ -253,7 +260,8 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			return nil, err
 		}
 		out := &FileIngestResult{
-			TokensConsumed: estimateTokens(text),
+			TokensConsumed: estimateTokens(text) + extractTokens,
+			ExtractTokens:  extractTokens,
 		}
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
 		return out, nil

@@ -1168,6 +1168,9 @@ func fileIngestResultToJSON(res *memory.FileIngestResult) map[string]any {
 	if res.SyncAction != "" {
 		data["sync_action"] = res.SyncAction
 	}
+	if res.ExtractTokens > 0 {
+		data["extract_tokens"] = res.ExtractTokens
+	}
 	return data
 }
 

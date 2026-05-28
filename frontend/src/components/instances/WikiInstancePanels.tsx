@@ -32,6 +32,7 @@ import {
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { WikiHighlightedSnippet } from "@/components/instances/WikiHighlightedSnippet";
 import { formatTokens } from "@/lib/format";
+import { INGEST_ACCEPT, INGEST_FORMATS_SUMMARY } from "@/lib/ingestFormats";
 import { getToken } from "@/lib/token";
 
 type WikiTab = "playground" | "documents" | "concepts" | "actionlog" | "gardener" | "settings";
@@ -781,15 +782,12 @@ export function WikiInstancePanels({
 
               <div className="mt-4 rounded-lg border border-border2 bg-bg3 px-3 py-3">
                 <div className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Upload document</div>
-                <p className="mt-1 text-[11px] text-muted">
-                  .txt, .md, .html, .csv, .json, .docx — same pipeline as paste (segments + auto-extract). Legacy{" "}
-                  <span className="font-mono">.doc</span> is not supported; save as .docx or paste text.
-                </p>
+                <p className="mt-1 text-[11px] text-muted">{INGEST_FORMATS_SUMMARY}</p>
                 <label className="mt-3 inline-flex cursor-pointer">
                   <input
                     type="file"
                     className="sr-only"
-                    accept=".txt,.md,.markdown,.html,.htm,.csv,.json,.docx"
+                    accept={INGEST_ACCEPT}
                     onChange={onPickWikiFile}
                     disabled={fileIngestBusy || ingestBusy}
                   />

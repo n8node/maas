@@ -30,6 +30,10 @@ type Config struct {
 	// Gardener: Phase 0 triage (cheap) and Phase 1 merge description (smarter; falls back to chat model if empty).
 	OpenRouterGardenerTriageModel  string `env:"OPENROUTER_GARDENER_TRIAGE_MODEL" envDefault:""`
 	OpenRouterGardenerRefactorModel string `env:"OPENROUTER_GARDENER_REFACTOR_MODEL" envDefault:""`
+	// Multimodal document extraction (PDF scan fallback, legacy .doc/.ppt/.xls) via OpenRouter.
+	OpenRouterDocumentModel string `env:"OPENROUTER_DOCUMENT_MODEL" envDefault:"google/gemini-2.5-flash"`
+	// Audio transcription (Whisper-compatible endpoint on OpenRouter).
+	OpenRouterTranscribeModel string `env:"OPENROUTER_TRANSCRIBE_MODEL" envDefault:"openai/whisper-large-v3"`
 
 	// USER_LLM_SECRETS_KEY: optional base64-encoded 32-byte AES-256-GCM key for per-user BYOK API keys.
 	// If empty, a key is derived from JWT_SECRET so BYOK remains available (rotating JWT_SECRET invalidates stored keys).

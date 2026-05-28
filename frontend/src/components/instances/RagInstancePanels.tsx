@@ -26,6 +26,7 @@ import {
 import { MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import { WikiHighlightedSnippet } from "@/components/instances/WikiHighlightedSnippet";
 import { formatFileSize, formatTokens } from "@/lib/format";
+import { INGEST_ACCEPT } from "@/lib/ingestFormats";
 import { getToken } from "@/lib/token";
 
 type RagTab = "playground" | "documents" | "topics" | "settings";
@@ -641,7 +642,7 @@ export function RagInstancePanels({
                 <input
                   type="file"
                   className="sr-only"
-                  accept=".txt,.md,.markdown,.html,.htm,.csv,.json,.docx"
+                  accept={INGEST_ACCEPT}
                   onChange={onPickFile}
                   disabled={fileBusy}
                 />

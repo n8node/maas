@@ -9,6 +9,7 @@ import {
   type RAGSourceDTO,
 } from "@/lib/api";
 import { formatFileSize, formatTokens } from "@/lib/format";
+import { INGEST_ACCEPT, INGEST_FORMATS_SUMMARY } from "@/lib/ingestFormats";
 import { getToken } from "@/lib/token";
 import clsx from "clsx";
 
@@ -80,12 +81,11 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
         <div>
           <h2 className="text-[15px] font-medium text-ink">Files with embeddings</h2>
           <p className="mt-1 text-[12px] text-muted">
-            Instance · <span className="text-ink">{instanceName}</span>. Upload text, Markdown, HTML, or DOCX (PDF coming
-            soon).
+            Instance · <span className="text-ink">{instanceName}</span>. {INGEST_FORMATS_SUMMARY}
           </p>
         </div>
         <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
-          <input type="file" className="sr-only" accept=".txt,.md,.markdown,.html,.htm,.csv,.json,.docx" onChange={onPickFile} disabled={uploadBusy} />
+          <input type="file" className="sr-only" accept={INGEST_ACCEPT} onChange={onPickFile} disabled={uploadBusy} />
           {uploadBusy ? "Uploading…" : "Upload file"}
         </label>
       </div>

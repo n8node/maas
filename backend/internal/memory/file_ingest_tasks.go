@@ -465,6 +465,9 @@ func fileIngestResultMap(res *FileIngestResult) map[string]any {
 	if res.SyncAction != "" {
 		m["sync_action"] = res.SyncAction
 	}
+	if res.ExtractTokens > 0 {
+		m["extract_tokens"] = res.ExtractTokens
+	}
 	return m
 }
 

@@ -27,6 +27,7 @@ import {
 } from "@/lib/api";
 import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { getToken } from "@/lib/token";
+import { INGEST_ACCEPT, INGEST_FORMATS_SUMMARY, ingestFileClientGate } from "@/lib/ingestFormats";
 
 import "./files-page.css";
 
@@ -217,38 +218,6 @@ function segClassForCategory(cat: string): string {
 
 const PER_PAGE = 20;
 const NO_ATTACH_INSTANCE = "__none__";
-
-/** Mirrors backend/memory/extract.go — skip unsupported client-side so the batch continues. */
-const INGEST_EXT_ALLOWED = new Set([
-  "txt",
-  "md",
-  "markdown",
-  "csv",
-  "log",
-  "tsv",
-  "json",
-  "html",
-  "htm",
-  "docx",
-]);
-
-function ingestFileClientGate(filename: string): { ok: true } | { ok: false; reason: string } {
-  const parts = filename.split(".");
-  const ext = parts.length > 1 ? (parts[parts.length - 1] ?? "").toLowerCase() : "";
-  if (!ext) {
-    return { ok: true };
-  }
-  if (ext === "doc") {
-    return { ok: false, reason: "Legacy .doc is not supported (use .docx or .txt)." };
-  }
-  if (ext === "pdf") {
-    return { ok: false, reason: "PDF is not supported in this build (use .txt or .docx)." };
-  }
-  if (INGEST_EXT_ALLOWED.has(ext)) {
-    return { ok: true };
-  }
-  return { ok: false, reason: `Unsupported type .${ext} for file ingest.` };
-}
 
 type UploadRowStatus = "queued" | "uploading" | "processing" | "done" | "error" | "skipped";
 
@@ -1013,8 +982,7 @@ export function FilesPageView() {
               <div className="drop-zone-hero">📂</div>
               <div className="drop-zone-title">Upload and ingest into a memory instance</div>
               <p className="drop-zone-sub">
-                Max {formatBytes(32 * 1024 * 1024)} per file (server limit). Originals are stored when object storage is
-                enabled.
+                Max {formatBytes(32 * 1024 * 1024)} per file (server limit). {INGEST_FORMATS_SUMMARY}
               </p>
               <div className="drop-zone-instance">
                 <label className="drop-zone-label" htmlFor="files-upload-inst">
@@ -1039,6 +1007,7 @@ export function FilesPageView() {
                 <input
                   type="file"
                   multiple
+                  accept={INGEST_ACCEPT}
                   className="drop-zone-file-input"
                   disabled={uploadPipelineActive}
                   onChange={onUploadInputChange}
