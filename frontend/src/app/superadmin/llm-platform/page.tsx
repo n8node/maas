@@ -269,8 +269,8 @@ export default function SuperadminLLMPlatformPage() {
             ["Gardener refactor", "gardener_refactor_model", "Phase 1 · capable model for merge/refine."],
             ["RAG / compilation synthesis", "compilation_model", "Passage-to-answer synthesis."],
             ["Reflective rewrite", "reflective_model", "Reaction summaries."],
-            ["Audio (future)", "audio_model", "Reserved."],
-            ["Vision OCR (future)", "vision_model", "Reserved."],
+            ["Audio transcription", "audio_model", "File ingest: mp3, wav, m4a, and other audio uploads."],
+            ["Vision / documents", "vision_model", "File ingest: legacy .doc, scanned PDF, .ppt/.xls. Falls back to extraction_model, then chat_model."],
           ] as const
         ).map(([label, key, hint]) => (
           <div key={key} className="mt-4">

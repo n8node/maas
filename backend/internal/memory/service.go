@@ -43,8 +43,6 @@ type Service struct {
 	// Optional; from config. Empty means fall back to chat client model in helpers.
 	gardenerTriageModel   string
 	gardenerRefactorModel string
-	documentModel         string
-	transcribeModel       string
 	obj                   *objectstore.Client
 	events                EventPublisher
 	platformLLMRepo       *repository.PlatformLLMSettingsRepo

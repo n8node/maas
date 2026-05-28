@@ -1,8 +1,6 @@
 package memory
 
 import (
-	"strings"
-
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
@@ -50,14 +48,6 @@ func WithUserLLMSettings(repo *repository.UserLLMSettingsRepo, cipher *usersecre
 func WithPlatformLLMSuperadmin(repo *repository.PlatformLLMSettingsRepo) ServiceOption {
 	return func(s *Service) {
 		s.platformLLMRepo = repo
-	}
-}
-
-// WithIngestModels sets OpenRouter models for document extraction and audio transcription.
-func WithIngestModels(documentModel, transcribeModel string) ServiceOption {
-	return func(s *Service) {
-		s.documentModel = strings.TrimSpace(documentModel)
-		s.transcribeModel = strings.TrimSpace(transcribeModel)
 	}
 }
 

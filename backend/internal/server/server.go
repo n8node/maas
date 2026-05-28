@@ -123,10 +123,6 @@ func New(opts Options) http.Handler {
 			gr = gt
 		}
 		memOpts = append(memOpts, memory.WithGardenerModels(gt, gr))
-		memOpts = append(memOpts, memory.WithIngestModels(
-			opts.Config.OpenRouterDocumentModel,
-			opts.Config.OpenRouterTranscribeModel,
-		))
 	}
 	memSvc := memory.NewService(opts.Pool, bill, memOpts...)
 	platformLLMAdm := handler.NewAdminPlatformLLM(opts.Config, platformLLMRepo, llmCipher, memSvc, auditRepo)

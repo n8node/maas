@@ -208,3 +208,55 @@ func (s *Service) gardenerRefactorModelForCall(ctx context.Context, userID uuid.
 	}
 	return s.gardenerRefactorModelResolved()
 }
+
+// chatAvailableForUser reports whether a chat/transcription client can be built (BYOK or platform admin LLM).
+func (s *Service) chatAvailableForUser(ctx context.Context, userID uuid.UUID) bool {
+	chat := s.chatForUser(ctx, userID)
+	return chat != nil && strings.TrimSpace(chat.APIKey) != ""
+}
+
+// visionModelForCall picks the multimodal document model (platform admin or BYOK).
+func (s *Service) visionModelForCall(ctx context.Context, userID uuid.UUID) string {
+	row, key, err := s.resolveBYOK(ctx, userID)
+	if err == nil && row != nil && key != "" {
+		if v := strings.TrimSpace(row.VisionModel); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(row.ExtractionModel); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(row.ChatModel); v != "" {
+			return v
+		}
+		return ""
+	}
+	if p := s.resolvePlatformLLM(ctx); p.useDB {
+		if v := strings.TrimSpace(p.visionModel); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(p.extractionModel); v != "" {
+			return v
+		}
+		if v := strings.TrimSpace(p.chatModel); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// audioModelForCall picks the transcription model (platform admin or BYOK).
+func (s *Service) audioModelForCall(ctx context.Context, userID uuid.UUID) string {
+	row, key, err := s.resolveBYOK(ctx, userID)
+	if err == nil && row != nil && key != "" {
+		if v := strings.TrimSpace(row.AudioModel); v != "" {
+			return v
+		}
+		return ""
+	}
+	if p := s.resolvePlatformLLM(ctx); p.useDB {
+		if v := strings.TrimSpace(p.audioModel); v != "" {
+			return v
+		}
+	}
+	return ""
+}

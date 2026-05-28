@@ -88,20 +88,6 @@ func isAudioExtension(ext string) bool {
 	return ok
 }
 
-func (s *Service) documentModelResolved() string {
-	if v := strings.TrimSpace(s.documentModel); v != "" {
-		return v
-	}
-	return "google/gemini-2.5-flash"
-}
-
-func (s *Service) transcribeModelResolved() string {
-	if v := strings.TrimSpace(s.transcribeModel); v != "" {
-		return v
-	}
-	return "openai/whisper-large-v3"
-}
-
 func (s *Service) extractTextFromFile(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType, filename string, data []byte) (*FileExtractResult, error) {
 	ext := fileExtension(filename)
 
@@ -160,13 +146,13 @@ func (s *Service) extractTextFromFile(ctx context.Context, userID uuid.UUID, ins
 }
 
 func (s *Service) extractViaDocumentLLM(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType, filename string, data []byte, ext string) (*FileExtractResult, error) {
-	chat := s.chatForUser(ctx, userID)
-	if chat == nil || strings.TrimSpace(chat.APIKey) == "" {
+	if !s.chatAvailableForUser(ctx, userID) {
 		return nil, ErrEmbeddingsDisabled
 	}
-	model := s.documentModelResolved()
-	if v := s.chatOverrideForLLMRole(ctx, userID, "extraction"); v != "" {
-		model = v
+	chat := s.chatForUser(ctx, userID)
+	model := s.visionModelForCall(ctx, userID)
+	if model == "" {
+		return nil, fmt.Errorf("document extraction requires a vision or extraction model in server LLM settings")
 	}
 	text, usage, err := chat.ExtractDocumentText(ctx, model, filename, mimeTypeForExtension(ext), data)
 	if err != nil {
@@ -191,11 +177,14 @@ func (s *Service) extractViaDocumentLLM(ctx context.Context, userID uuid.UUID, i
 }
 
 func (s *Service) extractAudioTranscript(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType, filename string, data []byte) (*FileExtractResult, error) {
-	chat := s.chatForUser(ctx, userID)
-	if chat == nil || strings.TrimSpace(chat.APIKey) == "" {
+	if !s.chatAvailableForUser(ctx, userID) {
 		return nil, ErrEmbeddingsDisabled
 	}
-	model := s.transcribeModelResolved()
+	chat := s.chatForUser(ctx, userID)
+	model := s.audioModelForCall(ctx, userID)
+	if model == "" {
+		return nil, fmt.Errorf("audio transcription requires an audio model in server LLM settings")
+	}
 	text, err := chat.TranscribeAudio(ctx, model, filename, data)
 	if err != nil {
 		return nil, fmt.Errorf("audio transcription failed: %w", err)
