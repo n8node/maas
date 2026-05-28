@@ -32,7 +32,13 @@ const EVENT_GROUPS: { id: string; title: string; events: string[] }[] = [
   {
     id: "ingest",
     title: "Memory lifecycle",
-    events: ["memory.ingest.completed", "memory.ingest.failed"],
+    events: [
+      "memory.ingest.completed",
+      "memory.ingest.failed",
+      "memory.document.indexed",
+      "memory.document.updated",
+      "memory.document.deleted",
+    ],
   },
   {
     id: "concept",

@@ -14,7 +14,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/models"
 	"github.com/n8node/maas/backend/internal/objectstore"
 )
@@ -28,6 +27,7 @@ type FileIngestResult struct {
 	EmbeddingModel     string
 	WikiConceptsAdded  int
 	WikiExtractionNote string
+	SyncAction         string // created, updated, skipped (RAG only)
 }
 
 type FileIngestInput struct {
@@ -157,108 +157,28 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, &wsid)
 		return out, nil
 	case "rag":
-		embedder := s.embedForUser(ctx, userID)
-		if embedder == nil {
-			return nil, ErrEmbeddingsDisabled
-		}
-		chunks := splitChunksWithConfig(text, effectiveChunkingConfig(inst.Config))
-		if len(chunks) == 0 {
-			return nil, ErrEmptyContent
-		}
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "chunk", 0.1)
-
-		var totalTok int64
-		for _, c := range chunks {
-			totalTok += estimateTokens(c)
-		}
-		_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
-
-		model := ""
-		if embedder != nil {
-			model = embedder.Model
-		}
-		mime := mimeType
-
-		tx, err := s.pool.Begin(ctx)
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "chunk", 0.08)
+		ragRes, err := s.ingestRAGDocument(ctx, userID, inst, RAGDocumentIngestInput{
+			Text:         text,
+			Filename:     name,
+			MimeType:     mimeType,
+			UserScope:    in.UserScope,
+			ByteSize:     len(in.Body),
+			IngestTaskID: in.IngestTaskID,
+		})
 		if err != nil {
 			return nil, err
 		}
-		defer tx.Rollback(ctx)
-
-		var srcID uuid.UUID
-		err = tx.QueryRow(ctx, `
-		INSERT INTO rag_sources (instance_id, filename, byte_size, mime_type, embedding_model, tokens_total, chunk_count)
-		VALUES ($1, $2, $3, $4, $5, 0, 0) RETURNING id`,
-			instanceID, name, len(in.Body), mime, model).Scan(&srcID)
-		if err != nil {
-			return nil, err
-		}
-
-		nBatches := (len(chunks) + embedBatchSize - 1) / embedBatchSize
-		if nBatches < 1 {
-			nBatches = 1
-		}
-		var inserted []uuid.UUID
-		batchIdx := 0
-		for i := 0; i < len(chunks); i += embedBatchSize {
-			j := i + embedBatchSize
-			if j > len(chunks) {
-				j = len(chunks)
-			}
-			prog := float32(0.12 + 0.85*float32(batchIdx)/float32(nBatches))
-			s.updateIngestTaskProgress(ctx, in.IngestTaskID, "embedding", prog)
-			batchIdx++
-			batch := chunks[i:j]
-			vecs, err := embedder.Embed(ctx, batch)
-			if err != nil {
-				return nil, err
-			}
-			for k, content := range batch {
-				te := int(estimateTokens(content))
-				vecStr := vectorLiteral(vecs[k])
-				var cid uuid.UUID
-				err := tx.QueryRow(ctx, `
-				INSERT INTO rag_chunks (instance_id, user_scope, source_label, content, token_estimate, source_id, embedding)
-				VALUES ($1, $2, $3, $4, $5, $6, $7::vector) RETURNING id`,
-					instanceID, in.UserScope, name, content, te, srcID, vecStr).Scan(&cid)
-				if err != nil {
-					return nil, err
-				}
-				inserted = append(inserted, cid)
-			}
-		}
-
-		_, err = tx.Exec(ctx, `
-		UPDATE rag_sources SET tokens_total = $2, chunk_count = $3 WHERE id = $1`,
-			srcID, totalTok, len(inserted))
-		if err != nil {
-			return nil, err
-		}
-
-		if err := tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-
-		instPtr := instanceID
-		if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
-			Operation:  "embedding",
-			InstanceID: &instPtr,
-			MemoryType: "rag",
-		}); err != nil {
-			for _, cid := range inserted {
-				_, _ = s.pool.Exec(ctx, `DELETE FROM rag_chunks WHERE id = $1`, cid)
-			}
-			_, _ = s.pool.Exec(ctx, `DELETE FROM rag_sources WHERE id = $1`, srcID)
-			return nil, err
-		}
-
 		fr := &FileIngestResult{
-			SourceID:       srcID,
-			ChunksAdded:    len(inserted),
-			TokensConsumed: totalTok,
-			EmbeddingModel: model,
+			SourceID:       ragRes.SourceID,
+			ChunksAdded:    ragRes.ChunksAdded,
+			TokensConsumed: ragRes.TokensConsumed,
+			EmbeddingModel: ragRes.EmbeddingModel,
+			SyncAction:     ragRes.Action,
 		}
-		s.recordMemoryOriginal(ctx, userID, instanceID, name, mime, in.Body, in.ExistingObjectKey, &srcID, nil)
+		if ragRes.Action != RAGIngestActionSkipped {
+			s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, &ragRes.SourceID, nil)
+		}
 		return fr, nil
 	case "graph":
 		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
@@ -371,7 +291,9 @@ func (s *Service) ListSources(ctx context.Context, userID, instanceID uuid.UUID)
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT s.id, s.instance_id, s.filename, s.byte_size, s.mime_type, s.embedding_model, s.tokens_total, s.chunk_count, s.created_at
+		SELECT s.id, s.instance_id, s.filename, s.byte_size, s.mime_type, s.embedding_model,
+		       s.tokens_total, s.chunk_count, s.created_at,
+		       s.content_hash, s.external_key, s.sync_status, s.indexed_at, s.content_updated_at
 		FROM rag_sources s
 		INNER JOIN memory_instances m ON m.id = s.instance_id AND m.user_id = $2
 		WHERE s.instance_id = $1
@@ -383,8 +305,27 @@ func (s *Service) ListSources(ctx context.Context, userID, instanceID uuid.UUID)
 	var out []models.RAGSource
 	for rows.Next() {
 		var r models.RAGSource
-		if err := rows.Scan(&r.ID, &r.InstanceID, &r.Filename, &r.ByteSize, &r.MimeType, &r.EmbeddingModel, &r.TokensTotal, &r.ChunkCount, &r.CreatedAt); err != nil {
+		var contentHash, externalKey sql.NullString
+		var indexedAt, contentUpdatedAt sql.NullTime
+		if err := rows.Scan(
+			&r.ID, &r.InstanceID, &r.Filename, &r.ByteSize, &r.MimeType, &r.EmbeddingModel,
+			&r.TokensTotal, &r.ChunkCount, &r.CreatedAt,
+			&contentHash, &externalKey, &r.SyncStatus, &indexedAt, &contentUpdatedAt,
+		); err != nil {
 			return nil, err
+		}
+		r.ContentHash = nullStringPtr(contentHash)
+		r.ExternalKey = nullStringPtr(externalKey)
+		if indexedAt.Valid {
+			t := indexedAt.Time
+			r.IndexedAt = &t
+		}
+		if contentUpdatedAt.Valid {
+			t := contentUpdatedAt.Time
+			r.ContentUpdatedAt = &t
+		}
+		if strings.TrimSpace(r.SyncStatus) == "" {
+			r.SyncStatus = RAGSyncStatusIndexed
 		}
 		out = append(out, r)
 	}
@@ -400,6 +341,15 @@ func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID
 	if inst.MemoryType != "rag" {
 		return ErrInvalidType
 	}
+
+	var filename, contentHash, externalKey sql.NullString
+	_ = s.pool.QueryRow(ctx, `
+		SELECT filename, content_hash, external_key
+		FROM rag_sources s
+		INNER JOIN memory_instances m ON m.id = s.instance_id AND m.user_id = $3
+		WHERE s.id = $1 AND s.instance_id = $2`,
+		sourceID, instanceID, userID).Scan(&filename, &contentHash, &externalKey)
+
 	_, _ = s.pool.Exec(ctx, `
 		DELETE FROM memory_file_attachments a
 		USING memory_stored_files f, memory_instances m
@@ -425,6 +375,24 @@ func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+
+	payload := map[string]any{"source_id": sourceID.String()}
+	if filename.Valid {
+		payload["filename"] = filename.String
+	}
+	if contentHash.Valid {
+		payload["content_hash"] = contentHash.String
+	}
+	if externalKey.Valid {
+		payload["external_key"] = externalKey.String
+	}
+	instPtr := instanceID
+	s.publishEvent(ctx, EventPublishInput{
+		UserID:     userID,
+		Event:      "memory.document.deleted",
+		Payload:    payload,
+		InstanceID: &instPtr,
+	})
 	return nil
 }
 

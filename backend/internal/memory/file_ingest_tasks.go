@@ -462,6 +462,9 @@ func fileIngestResultMap(res *FileIngestResult) map[string]any {
 	if res.SourceID != uuid.Nil {
 		m["source_id"] = res.SourceID.String()
 	}
+	if res.SyncAction != "" {
+		m["sync_action"] = res.SyncAction
+	}
 	return m
 }
 

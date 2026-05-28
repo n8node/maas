@@ -49,6 +49,31 @@ function formatRelativeTime(iso: string | undefined): string {
   return new Date(iso).toLocaleDateString();
 }
 
+function ragSourceStatusBadge(source: RAGSourceDTO): { label: string; className: string } {
+  switch (source.sync_status) {
+    case "pending_reindex":
+      return { label: "Re-indexing", className: "bg-[#faeeda] text-[#633806]" };
+    case "pending":
+      return { label: "Pending", className: "bg-[#faeeda] text-[#633806]" };
+    case "indexed":
+    default:
+      return { label: "Indexed", className: "bg-[#eaf3de] text-[#3b6d11]" };
+  }
+}
+
+function fileIngestActionLabel(action?: string): string {
+  switch (action) {
+    case "skipped":
+      return "Unchanged — skipped re-index (no tokens charged)";
+    case "updated":
+      return "Updated — vectors replaced";
+    case "created":
+      return "Indexed — new document";
+    default:
+      return "";
+  }
+}
+
 function roughChunkPreview(text: string, max = 480): { n: number; body: string }[] {
   const t = text.trim();
   if (!t) return [];
@@ -245,8 +270,10 @@ export function RagInstancePanels({
     try {
       const scope = userScope.trim() || undefined;
       const r = await ingestInstanceFile(token, instanceId, file, { userId: scope });
+      const actionNote = fileIngestActionLabel(r.sync_action);
       setFileMsg(
-        `${file.name}: ${r.chunks_added} chunk(s), ${formatTokens(r.tokens_consumed)} tokens · ${r.embedding_model}`,
+        actionNote ||
+          `${file.name}: ${r.chunks_added} chunk(s), ${formatTokens(r.tokens_consumed)} tokens · ${r.embedding_model}`,
       );
       void loadStats();
       void loadDocuments();
@@ -682,20 +709,27 @@ export function RagInstancePanels({
                     </tr>
                   </thead>
                   <tbody>
-                    {sources.map((s) => (
+                    {sources.map((s) => {
+                      const status = ragSourceStatusBadge(s);
+                      return (
                       <tr key={s.id} className="border-b border-border last:border-0 hover:bg-bg2/50">
                         <td className="max-w-[240px] truncate px-4 py-3 font-medium text-ink" title={s.filename}>
                           {s.filename}
+                          {s.external_key ? (
+                            <div className="truncate text-[11px] font-normal text-subtle" title={s.external_key}>
+                              {s.external_key}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3 text-muted">{formatFileSize(s.byte_size)}</td>
                         <td className="px-4 py-3">{s.chunk_count}</td>
                         <td className="px-4 py-3">
-                          <span className="inline-flex rounded-full bg-[#eaf3de] px-2 py-0.5 text-[11px] font-medium text-[#3b6d11]">
-                            Active
+                          <span className={clsx("inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium", status.className)}>
+                            {status.label}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-[12px] text-subtle">
-                          {formatRelativeTime(s.created_at)}
+                          {formatRelativeTime(s.indexed_at ?? s.created_at)}
                         </td>
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -716,7 +750,8 @@ export function RagInstancePanels({
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

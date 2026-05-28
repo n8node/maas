@@ -488,20 +488,31 @@ func (s *Service) cloneRAGSourceAcrossInstances(ctx context.Context, targetInsta
 	var filename, mimeType, embedModel string
 	var byteSize, tokensTotal int64
 	var chunkCount int
+	var contentHash, externalKey sql.NullString
+	var syncStatus string
+	var indexedAt, contentUpdatedAt sql.NullTime
 	err = tx.QueryRow(ctx, `
-		SELECT filename, byte_size, mime_type, embedding_model, tokens_total, chunk_count
+		SELECT filename, byte_size, mime_type, embedding_model, tokens_total, chunk_count,
+		       content_hash, external_key, sync_status, indexed_at, content_updated_at
 		FROM rag_sources
-		WHERE id = $1`, sourceID).Scan(&filename, &byteSize, &mimeType, &embedModel, &tokensTotal, &chunkCount)
+		WHERE id = $1`, sourceID).Scan(
+		&filename, &byteSize, &mimeType, &embedModel, &tokensTotal, &chunkCount,
+		&contentHash, &externalKey, &syncStatus, &indexedAt, &contentUpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 
 	var clonedID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO rag_sources (instance_id, filename, byte_size, mime_type, embedding_model, tokens_total, chunk_count)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO rag_sources (
+			instance_id, filename, byte_size, mime_type, embedding_model,
+			tokens_total, chunk_count, content_hash, external_key,
+			sync_status, indexed_at, content_updated_at
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING id`,
-		targetInstanceID, filename, byteSize, mimeType, embedModel, tokensTotal, chunkCount).Scan(&clonedID)
+		targetInstanceID, filename, byteSize, mimeType, embedModel, tokensTotal, chunkCount,
+		nullStringVal(contentHash), nullStringVal(externalKey), syncStatus, indexedAt, contentUpdatedAt).Scan(&clonedID)
 	if err != nil {
 		return nil, err
 	}
@@ -654,4 +665,12 @@ func FormatStoredFileKind(mime, filename string) string {
 		}
 		return "file"
 	}
+}
+
+func nullStringVal(n sql.NullString) *string {
+	if !n.Valid {
+		return nil
+	}
+	v := n.String
+	return &v
 }

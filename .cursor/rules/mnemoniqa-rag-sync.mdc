@@ -1,0 +1,27 @@
+---
+description: Mnemoniqa — RAG incremental source sync (content hash, upsert, webhooks)
+globs: ["backend/internal/memory/**", "frontend/src/components/instances/RagInstancePanels.tsx", "frontend/src/lib/api.ts"]
+alwaysApply: false
+---
+
+# RAG incremental document sync
+
+## Data model (`rag_sources`)
+
+- `content_hash` — SHA-256 of normalized text; skip embed + billing when unchanged.
+- `external_key` — stable client id for `POST /sources/sync` (unique per instance when set).
+- `sync_status` — `pending` | `pending_reindex` | `indexed`.
+- `indexed_at`, `content_updated_at` — last successful index timestamps.
+
+## Behaviour
+
+1. **File re-upload (same filename):** lookup by filename → if hash unchanged → `skipped`, no tokens; if changed → delete chunks by `source_id`, re-embed, same source row (`updated`).
+2. **Sync API:** `POST /api/v1/instances/:id/sources/sync` with `{ sources: [{ external_key, content, filename? }], replace_missing?, delete_external_keys? }`.
+3. **Delete:** `DELETE /sources/:sourceId` publishes `memory.document.deleted`.
+4. **Webhooks:** `memory.document.indexed` | `.updated` | `.deleted` (plus existing `memory.ingest.*`).
+
+## Deferred (not in this slice)
+
+- Multimodal PDF/DOCX parse worker (MinerU-style) — separate epic.
+- Gardener entity alignment across Graph/Wiki — backlog spike.
+- Scheduled connectors (S3/Git cron) — Business tier follow-up.

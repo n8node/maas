@@ -2733,7 +2733,59 @@ export type RAGSourceDTO = {
   tokens_total: number;
   chunk_count: number;
   created_at: string;
+  content_hash?: string;
+  external_key?: string;
+  sync_status?: string;
+  indexed_at?: string;
+  content_updated_at?: string;
 };
+
+export type RAGSyncResultRow = {
+  external_key: string;
+  source_id?: string;
+  action: string;
+  chunks_added: number;
+  tokens_consumed: number;
+  error?: string;
+};
+
+export type RAGSyncSummary = {
+  created: number;
+  updated: number;
+  skipped: number;
+  deleted: number;
+  tokens_consumed: number;
+};
+
+export async function syncRAGSources(
+  token: string,
+  instanceId: string,
+  body: {
+    sources: { external_key: string; filename?: string; content: string }[];
+    user_id?: string;
+    replace_missing?: boolean;
+    delete_external_keys?: string[];
+  },
+): Promise<{ results: RAGSyncResultRow[]; summary: RAGSyncSummary }> {
+  const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/sources/sync`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as {
+    data?: { results?: RAGSyncResultRow[]; summary?: RAGSyncSummary };
+  } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not sync sources");
+  }
+  return {
+    results: data.data?.results ?? [],
+    summary: data.data?.summary ?? { created: 0, updated: 0, skipped: 0, deleted: 0, tokens_consumed: 0 },
+  };
+}
 
 export async function listSources(token: string, instanceId: string): Promise<RAGSourceDTO[]> {
   const res = await fetch(`${API_BASE}/instances/${encodeURIComponent(instanceId)}/sources`, {
@@ -2775,6 +2827,7 @@ export type FileIngestResultDTO = {
   embedding_model: string;
   wiki_concepts_added?: number;
   wiki_extraction_note?: string;
+  sync_action?: "created" | "updated" | "skipped";
 };
 
 /** Background file ingest task (server-side after S3 upload). */
@@ -2825,6 +2878,10 @@ function mapTaskResultToFileIngest(r: Record<string, unknown>): FileIngestResult
       typeof r.wiki_concepts_added === "number" ? r.wiki_concepts_added : undefined,
     wiki_extraction_note:
       typeof r.wiki_extraction_note === "string" ? r.wiki_extraction_note : undefined,
+    sync_action:
+      r.sync_action === "created" || r.sync_action === "updated" || r.sync_action === "skipped"
+        ? r.sync_action
+        : undefined,
   };
 }
 

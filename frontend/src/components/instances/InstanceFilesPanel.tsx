@@ -50,9 +50,13 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
     setUploadMsg(null);
     try {
       const r = await ingestInstanceFile(token, instanceId, file);
-      setUploadMsg(
-        `Ingested ${file.name}: ${r.chunks_added} chunk(s), ${formatTokens(r.tokens_consumed)} tokens · ${r.embedding_model}`,
-      );
+      if (r.sync_action === "skipped") {
+        setUploadMsg(`${file.name}: unchanged — skipped re-index (no tokens charged).`);
+      } else {
+        setUploadMsg(
+          `Ingested ${file.name}: ${r.chunks_added} chunk(s), ${formatTokens(r.tokens_consumed)} tokens · ${r.embedding_model}`,
+        );
+      }
       await load();
     } catch (ex) {
       setUploadMsg(ex instanceof Error ? ex.message : "Upload failed");
@@ -132,7 +136,9 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
                     {s.embedding_model || "—"}
                   </td>
                   <td className="px-4 py-3">{s.chunk_count}</td>
-                  <td className="hidden px-4 py-3 text-[12px] text-subtle md:table-cell">{formatProcessed(s.created_at)}</td>
+                  <td className="hidden px-4 py-3 text-[12px] text-subtle md:table-cell">
+                    {formatProcessed(s.indexed_at ?? s.created_at)}
+                  </td>
                   <td className="px-4 py-3 text-right">
                     <Link
                       href={`/instances/${instanceId}/files/${s.id}`}

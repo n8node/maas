@@ -827,14 +827,7 @@ func (h *Instances) IngestFile(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
-		"source_id":            res.SourceID.String(),
-		"chunks_added":         res.ChunksAdded,
-		"tokens_consumed":      res.TokensConsumed,
-		"embedding_model":      res.EmbeddingModel,
-		"wiki_concepts_added":  res.WikiConceptsAdded,
-		"wiki_extraction_note": res.WikiExtractionNote,
-	}})
+	WriteJSON(w, http.StatusOK, map[string]any{"data": fileIngestResultToJSON(res)})
 }
 
 type ingestFilePresignBody struct {
@@ -957,14 +950,7 @@ func (h *Instances) IngestFileComplete(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
-		"source_id":            res.SourceID.String(),
-		"chunks_added":         res.ChunksAdded,
-		"tokens_consumed":      res.TokensConsumed,
-		"embedding_model":      res.EmbeddingModel,
-		"wiki_concepts_added":  res.WikiConceptsAdded,
-		"wiki_extraction_note": res.WikiExtractionNote,
-	}})
+	WriteJSON(w, http.StatusOK, map[string]any{"data": fileIngestResultToJSON(res)})
 }
 
 func (h *Instances) ListSources(w http.ResponseWriter, r *http.Request) {
@@ -1052,7 +1038,7 @@ func (h *Instances) DeleteSource(w http.ResponseWriter, r *http.Request) {
 }
 
 func ragSourceToJSON(s models.RAGSource) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"id":              s.ID.String(),
 		"instance_id":     s.InstanceID.String(),
 		"filename":        s.Filename,
@@ -1062,7 +1048,127 @@ func ragSourceToJSON(s models.RAGSource) map[string]any {
 		"tokens_total":    s.TokensTotal,
 		"chunk_count":     s.ChunkCount,
 		"created_at":      s.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"sync_status":     s.SyncStatus,
 	}
+	if s.ContentHash != nil {
+		out["content_hash"] = *s.ContentHash
+	}
+	if s.ExternalKey != nil {
+		out["external_key"] = *s.ExternalKey
+	}
+	if s.IndexedAt != nil {
+		out["indexed_at"] = s.IndexedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if s.ContentUpdatedAt != nil {
+		out["content_updated_at"] = s.ContentUpdatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return out
+}
+
+type ragSyncSourceBody struct {
+	ExternalKey string `json:"external_key"`
+	Filename    string `json:"filename"`
+	Content     string `json:"content"`
+}
+
+type ragSyncBody struct {
+	Sources            []ragSyncSourceBody `json:"sources"`
+	UserID             *string             `json:"user_id"`
+	ReplaceMissing     bool                `json:"replace_missing"`
+	DeleteExternalKeys []string            `json:"delete_external_keys"`
+}
+
+func (h *Instances) SyncSources(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	var body ragSyncBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	items := make([]memory.RAGSyncSourceItem, 0, len(body.Sources))
+	for _, s := range body.Sources {
+		items = append(items, memory.RAGSyncSourceItem{
+			ExternalKey: s.ExternalKey,
+			Filename:    s.Filename,
+			Content:     s.Content,
+		})
+	}
+	out, err := h.svc.SyncRAGSources(r.Context(), p.UserID, id, memory.RAGSyncInput{
+		Sources:            items,
+		UserScope:          body.UserID,
+		ReplaceMissing:     body.ReplaceMissing,
+		DeleteExternalKeys: body.DeleteExternalKeys,
+	})
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if errors.Is(err, memory.ErrInvalidType) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "source sync is only available for RAG instances")
+		return
+	}
+	if errors.Is(err, billing.ErrTokensExhausted) {
+		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	results := make([]map[string]any, 0, len(out.Results))
+	for _, row := range out.Results {
+		m := map[string]any{
+			"external_key":    row.ExternalKey,
+			"action":          row.Action,
+			"chunks_added":    row.ChunksAdded,
+			"tokens_consumed": row.TokensConsumed,
+		}
+		if row.SourceID != "" {
+			m["source_id"] = row.SourceID
+		}
+		if row.Error != "" {
+			m["error"] = row.Error
+		}
+		results = append(results, m)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"results": results,
+		"summary": map[string]any{
+			"created":       out.Summary.Created,
+			"updated":       out.Summary.Updated,
+			"skipped":       out.Summary.Skipped,
+			"deleted":       out.Summary.Deleted,
+			"tokens_consumed": out.Summary.TokensConsumed,
+		},
+	}})
+}
+
+func fileIngestResultToJSON(res *memory.FileIngestResult) map[string]any {
+	data := map[string]any{
+		"source_id":            res.SourceID.String(),
+		"chunks_added":         res.ChunksAdded,
+		"tokens_consumed":      res.TokensConsumed,
+		"embedding_model":      res.EmbeddingModel,
+		"wiki_concepts_added":  res.WikiConceptsAdded,
+		"wiki_extraction_note": res.WikiExtractionNote,
+	}
+	if res.SyncAction != "" {
+		data["sync_action"] = res.SyncAction
+	}
+	return data
 }
 
 func (h *Instances) ListSourceChunks(w http.ResponseWriter, r *http.Request) {
