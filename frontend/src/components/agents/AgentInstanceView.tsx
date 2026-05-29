@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import clsx from "clsx";
 
 import { AgentChatWorkspace } from "@/components/agents/AgentChatWorkspace";
+import { AgentConversationsTab } from "@/components/agents/AgentConversationsTab";
 import { AgentCoreMemoryTab } from "@/components/agents/AgentCoreMemoryTab";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { MEMORY_INSTANCE_PILL_SPECS, MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
@@ -39,7 +40,16 @@ import {
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
-type TabId = "playground" | "chat" | "context" | "snapshots" | "layers" | "core-memory" | "health" | "settings";
+type TabId =
+  | "playground"
+  | "chat"
+  | "conversations"
+  | "context"
+  | "snapshots"
+  | "layers"
+  | "core-memory"
+  | "health"
+  | "settings";
 
 type QueryLayerRow = {
   instance_id: string;
@@ -261,7 +271,17 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
   useEffect(() => {
     const raw = (searchParams.get("tab") || "").toLowerCase();
-    const allowed: TabId[] = ["playground", "chat", "layers", "core-memory", "context", "snapshots", "health", "settings"];
+    const allowed: TabId[] = [
+      "playground",
+      "chat",
+      "conversations",
+      "layers",
+      "core-memory",
+      "context",
+      "snapshots",
+      "health",
+      "settings",
+    ];
     if (allowed.includes(raw as TabId)) {
       setTab(raw as TabId);
     }
@@ -619,9 +639,14 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     );
   }
 
+  const selfEditingEnabled = Boolean(
+    agent?.config?.self_editing ?? agent?.config?.self_editing_enabled,
+  );
+
   const tabs: { id: TabId; label: string }[] = [
     { id: "playground", label: "Playground" },
     { id: "chat", label: "Chat" },
+    { id: "conversations", label: "Conversations" },
     { id: "layers", label: "Layers" },
     { id: "core-memory", label: "Core memory" },
     { id: "context", label: "Context" },
@@ -642,7 +667,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
       />
 
       <div className="min-h-screen">
-        {tab !== "chat" ? (
+        {tab !== "chat" && tab !== "conversations" ? (
           <>
             {/* Top pills */}
             <div className="border-b border-border bg-bg px-7 py-3">
@@ -707,7 +732,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </>
         ) : null}
 
-        {tab !== "chat" && tab !== "core-memory" ? (
+        {tab !== "chat" && tab !== "conversations" && tab !== "core-memory" ? (
           <div className="grid grid-cols-2 gap-4 border-b border-border bg-bg px-4 py-6 sm:grid-cols-3 md:grid-cols-5 md:gap-0 md:divide-x md:divide-border md:px-0 lg:px-0">
             {[
               {
@@ -751,7 +776,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
         ) : null}
 
         {tab !== "chat" ? (
-          <div className="border-b border-border bg-bg px-7">
+          <div className={clsx("border-b border-border bg-bg", tab === "conversations" ? "px-5" : "px-7")}>
             <nav className="-mb-px flex gap-8">
               {tabs.map((t) => (
                 <button
@@ -770,7 +795,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </div>
         ) : null}
 
-        <div className={clsx(tab === "chat" ? "bg-bg3 px-0 py-0" : "px-5 py-7 md:px-7")}>
+        <div className={clsx(tab === "chat" || tab === "conversations" ? "bg-bg3 px-0 py-0" : "px-5 py-7 md:px-7")}>
           {err ? (
             <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
           ) : null}
@@ -903,7 +928,16 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
             </div>
           ) : null}
 
-                    {tab === "chat" ? (
+          {tab === "conversations" ? (
+            <AgentConversationsTab
+              token={token}
+              agentId={agent.id}
+              selfEditingEnabled={selfEditingEnabled}
+              onNavigateTab={navigateAgentTab}
+            />
+          ) : null}
+
+          {tab === "chat" ? (
             <AgentChatWorkspace
               agent={agent}
               token={token}

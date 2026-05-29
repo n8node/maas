@@ -1512,6 +1512,142 @@ export async function postAgentChatMessage(
   };
 }
 
+export type AgentConversationSessionDTO = {
+  id: string;
+  agent_id: string;
+  scope_user_id: string;
+  scope_session_id: string;
+  channel: string;
+  preview: string;
+  message_count: number;
+  tokens_total: number;
+  latency_ms_avg?: number;
+  flagged_for_review: boolean;
+  created_at: string;
+  last_message_at: string;
+};
+
+export type AgentConversationMessageDTO = {
+  id: number;
+  role: string;
+  content: string;
+  created_at: string;
+  meta?: unknown;
+};
+
+export type AgentConversationListDTO = {
+  sessions: AgentConversationSessionDTO[];
+  total_count: number;
+  days: number;
+};
+
+export type AgentConversationDetailDTO = {
+  session: AgentConversationSessionDTO;
+  messages: AgentConversationMessageDTO[];
+};
+
+function parseConversationSession(r: Record<string, unknown>): AgentConversationSessionDTO {
+  return {
+    id: String(r.id ?? ""),
+    agent_id: String(r.agent_id ?? ""),
+    scope_user_id: String(r.scope_user_id ?? ""),
+    scope_session_id: String(r.scope_session_id ?? ""),
+    channel: String(r.channel ?? "api"),
+    preview: String(r.preview ?? ""),
+    message_count: typeof r.message_count === "number" ? r.message_count : 0,
+    tokens_total: typeof r.tokens_total === "number" ? r.tokens_total : 0,
+    latency_ms_avg: typeof r.latency_ms_avg === "number" ? r.latency_ms_avg : undefined,
+    flagged_for_review: r.flagged_for_review === true,
+    created_at: String(r.created_at ?? ""),
+    last_message_at: String(r.last_message_at ?? ""),
+  };
+}
+
+export async function listAgentConversations(
+  token: string,
+  agentId: string,
+  params?: { q?: string; channel?: string; days?: number; limit?: number },
+): Promise<AgentConversationListDTO> {
+  const sp = new URLSearchParams();
+  if (params?.q?.trim()) sp.set("q", params.q.trim());
+  if (params?.channel?.trim()) sp.set("channel", params.channel.trim());
+  if (params?.days != null && params.days > 0) sp.set("days", String(params.days));
+  if (params?.limit != null && params.limit > 0) sp.set("limit", String(params.limit));
+  const qs = sp.toString();
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/conversations${qs ? `?${qs}` : ""}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load conversations");
+  }
+  const d = data.data ?? {};
+  const raw = d.sessions;
+  const sessions = Array.isArray(raw)
+    ? raw.map((row) => parseConversationSession(row as Record<string, unknown>))
+    : [];
+  return {
+    sessions,
+    total_count: typeof d.total_count === "number" ? d.total_count : sessions.length,
+    days: typeof d.days === "number" ? d.days : 7,
+  };
+}
+
+export async function getAgentConversation(
+  token: string,
+  agentId: string,
+  sessionId: string,
+): Promise<AgentConversationDetailDTO> {
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/conversations/${encodeURIComponent(sessionId)}`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const data = (await parseJson(res)) as { data?: Record<string, unknown> } & Partial<ApiErrBody>;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? "Could not load conversation");
+  }
+  const d = data.data ?? {};
+  const sess = parseConversationSession((d.session as Record<string, unknown>) ?? {});
+  const raw = d.messages;
+  const messages = Array.isArray(raw)
+    ? raw.map((row) => {
+        const r = row as Record<string, unknown>;
+        return {
+          id: typeof r.id === "number" ? r.id : Number(r.id ?? 0),
+          role: String(r.role ?? ""),
+          content: String(r.content ?? ""),
+          created_at: String(r.created_at ?? ""),
+          meta: r.meta,
+        };
+      })
+    : [];
+  return { session: sess, messages };
+}
+
+export async function patchAgentConversation(
+  token: string,
+  agentId: string,
+  sessionId: string,
+  body: { flagged_for_review: boolean },
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/agents/${encodeURIComponent(agentId)}/conversations/${encodeURIComponent(sessionId)}`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+  );
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not update conversation");
+  }
+}
+
 export async function saveAgentChatTurnEpisode(
   token: string,
   agentId: string,

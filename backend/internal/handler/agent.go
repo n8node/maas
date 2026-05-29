@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -976,6 +977,242 @@ func (h *Agents) Ingest(w http.ResponseWriter, r *http.Request) {
 			"wiki_extraction_note": res.WikiExtractionNote,
 		},
 	})
+}
+
+func conversationSessionRow(s agent.ConversationSession) map[string]any {
+	row := map[string]any{
+		"id":                 s.ID.String(),
+		"agent_id":           s.AgentID.String(),
+		"scope_user_id":      s.ScopeUserID,
+		"scope_session_id":   s.ScopeSessionID,
+		"channel":            s.Channel,
+		"preview":            s.Preview,
+		"message_count":      s.MessageCount,
+		"tokens_total":       s.TokensTotal,
+		"flagged_for_review": s.FlaggedForReview,
+		"created_at":         s.CreatedAt,
+		"last_message_at":    s.LastMessageAt,
+	}
+	if s.LatencyMsAvg != nil {
+		row["latency_ms_avg"] = *s.LatencyMsAvg
+	}
+	return row
+}
+
+func (h *Agents) ListConversations(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	days := 7
+	if d := strings.TrimSpace(r.URL.Query().Get("days")); d != "" {
+		if n, e := strconv.Atoi(d); e == nil && n > 0 && n <= 365 {
+			days = n
+		}
+	}
+	limit := 100
+	if l := strings.TrimSpace(r.URL.Query().Get("limit")); l != "" {
+		if n, e := strconv.Atoi(l); e == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	res, err := h.svc.ListConversationSessions(r.Context(), aid, p.UserID,
+		strings.TrimSpace(r.URL.Query().Get("q")),
+		strings.TrimSpace(r.URL.Query().Get("channel")),
+		days, limit,
+	)
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	rows := make([]map[string]any, 0, len(res.Sessions))
+	for _, s := range res.Sessions {
+		rows = append(rows, conversationSessionRow(s))
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"sessions":    rows,
+			"total_count": res.TotalCount,
+			"days":        res.Days,
+		},
+	})
+}
+
+func (h *Agents) GetConversation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	sid, err := uuid.Parse(chi.URLParam(r, "sessionId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid session id")
+		return
+	}
+	detail, err := h.svc.GetConversationSession(r.Context(), aid, p.UserID, sid)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
+	}
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	msgs := make([]map[string]any, 0, len(detail.Messages))
+	for _, m := range detail.Messages {
+		row := map[string]any{
+			"id":         m.ID,
+			"role":       m.Role,
+			"content":    m.Content,
+			"created_at": m.CreatedAt,
+		}
+		if len(m.Meta) > 0 {
+			row["meta"] = json.RawMessage(m.Meta)
+		}
+		msgs = append(msgs, row)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"data": map[string]any{
+			"session":  conversationSessionRow(detail.Session),
+			"messages": msgs,
+		},
+	})
+}
+
+type patchConversationBody struct {
+	FlaggedForReview *bool `json:"flagged_for_review"`
+}
+
+func (h *Agents) PatchConversation(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	sid, err := uuid.Parse(chi.URLParam(r, "sessionId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid session id")
+		return
+	}
+	var body patchConversationBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	if body.FlaggedForReview == nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "flagged_for_review is required")
+		return
+	}
+	err = h.svc.SetConversationFlagged(r.Context(), aid, p.UserID, sid, *body.FlaggedForReview)
+	if errors.Is(err, agent.ErrChatNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "conversation not found")
+		return
+	}
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type postConversationTurnBody struct {
+	ScopeUserID    string          `json:"scope_user_id"`
+	ScopeSessionID string          `json:"scope_session_id"`
+	Channel        string          `json:"channel"`
+	UserMessage    string          `json:"user_message"`
+	AssistantMsg   string          `json:"assistant_message"`
+	TokensLLM      int64           `json:"tokens_llm"`
+	LatencyMs      int             `json:"latency_ms"`
+	Meta           json.RawMessage `json:"meta"`
+}
+
+func (h *Agents) PostConversationTurn(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	aid, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid agent id")
+		return
+	}
+	var body postConversationTurnBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	if strings.TrimSpace(body.ScopeUserID) == "" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "scope_user_id is required")
+		return
+	}
+	var metaMap map[string]any
+	if len(body.Meta) > 0 {
+		_ = json.Unmarshal(body.Meta, &metaMap)
+	}
+	err = h.svc.LogConversationTurn(r.Context(), aid, p.UserID, agent.LogConversationTurnInput{
+		ScopeUserID:    body.ScopeUserID,
+		ScopeSessionID: body.ScopeSessionID,
+		Channel:        body.Channel,
+		UserMessage:    body.UserMessage,
+		AssistantMsg:   body.AssistantMsg,
+		TokensLLM:      body.TokensLLM,
+		LatencyMs:      body.LatencyMs,
+		AssistantMeta:  metaMap,
+	})
+	if errors.Is(err, agent.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func agentRow(a agent.Agent) map[string]any {

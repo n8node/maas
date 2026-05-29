@@ -708,6 +708,20 @@ func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID
 
 	s.recordAgentQuery(ctx, userID, agentID, tokLLM, "agent_chat", false)
 
+	if scopePtr != nil {
+		var metaMap map[string]any
+		_ = json.Unmarshal(metaJSON, &metaMap)
+		_ = s.LogConversationTurn(ctx, agentID, userID, LogConversationTurnInput{
+			ScopeUserID:    *scopePtr,
+			ScopeSessionID: sessionScope,
+			Channel:        ConversationChannelDashboardChat,
+			UserMessage:    userText,
+			AssistantMsg:   assistant,
+			TokensLLM:      tokLLM,
+			AssistantMeta:  metaMap,
+		})
+	}
+
 	return &ChatTurnResult{
 		UserMessageID:      userMsgID,
 		AssistantMessageID: asstID,
