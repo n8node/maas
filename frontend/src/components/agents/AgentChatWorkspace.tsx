@@ -177,7 +177,16 @@ type Props = {
   token: string;
   sortedLayers: AgentLayerDTO[];
   onNavigateTab: (
-    tab: "playground" | "chat" | "context" | "snapshots" | "layers" | "health" | "settings",
+    tab:
+      | "playground"
+      | "chat"
+      | "conversations"
+      | "context"
+      | "snapshots"
+      | "layers"
+      | "core-memory"
+      | "health"
+      | "settings",
     opts?: { user_id?: string; session_id?: string },
   ) => void;
 };
@@ -408,41 +417,8 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-52px)] flex-col overflow-hidden bg-[#f3f2ef]">
-      <div className="flex h-[52px] shrink-0 items-center border-b border-[#e8e7e3] bg-white">
-        <div className="flex h-full min-w-0 items-center gap-2 border-r border-[#e8e7e3] px-5">
-          <span className="h-2 w-2 rounded-full bg-[#639922]" />
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-medium">{agent.name}</div>
-            <div className="truncate text-[11px] text-[#888780]">{sortedLayers.length} layers · weighted</div>
-          </div>
-        </div>
-        <div className="flex h-full items-end px-1">
-          {(
-            [
-              ["playground", "Playground"],
-              ["chat", "Chat"],
-              ["context", "Context"],
-              ["snapshots", "Snapshots"],
-              ["layers", "Layers"],
-              ["health", "Health"],
-              ["settings", "Settings"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onNavigateTab(id)}
-              className={clsx(
-                "h-full border-b-2 px-[14px] text-[12px] text-[#5f5e5a]",
-                id === "chat" ? "border-b-[#1a1a1a] font-medium text-[#1a1a1a]" : "border-b-transparent",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="ml-auto flex items-center gap-2 px-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-bg3">
+      <div className="flex h-[46px] shrink-0 flex-wrap items-center justify-end gap-2 border-b border-border bg-bg px-5">
           <button
             type="button"
             disabled={!effectiveScopeUser}
@@ -452,7 +428,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
                 session_id: chatId ?? undefined,
               })
             }
-            className="rounded-[5px] border border-[#d3d1c7] px-2.5 py-1 text-[11px] text-[#5f5e5a] disabled:opacity-40"
+            className="rounded-lg border border-border2 px-2.5 py-1 text-[11px] text-muted hover:bg-bg2 disabled:opacity-40"
           >
             Context
           </button>
@@ -465,12 +441,20 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
                 session_id: chatId ?? undefined,
               })
             }
-            className="rounded-[5px] border border-[#d3d1c7] px-2.5 py-1 text-[11px] text-[#5f5e5a] disabled:opacity-40"
+            className="rounded-lg border border-border2 px-2.5 py-1 text-[11px] text-muted hover:bg-bg2 disabled:opacity-40"
           >
             Snapshots
           </button>
+          <button
+            type="button"
+            disabled={!effectiveScopeUser}
+            onClick={() => onNavigateTab("conversations", { user_id: effectiveScopeUser })}
+            className="rounded-lg border border-border2 px-2.5 py-1 text-[11px] text-muted hover:bg-bg2 disabled:opacity-40"
+          >
+            Conversations
+          </button>
           <input
-            className="h-7 w-[130px] rounded-[8px] border border-[#d3d1c7] bg-[#f8f8f7] px-[9px] font-mono text-[11px]"
+            className="h-7 w-[140px] rounded-lg border border-border2 bg-bg px-2 font-mono text-[11px] outline-none focus:border-ink"
             value={chatUserScope}
             onChange={(e) => setChatUserScope(e.target.value)}
             placeholder="scope: user_id"
@@ -479,7 +463,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
             type="button"
             disabled={!chatId || busy}
             onClick={() => void handleClearChat()}
-            className="rounded-[5px] border border-[#d3d1c7] px-2.5 py-1 text-[11px] text-[#5f5e5a]"
+            className="rounded-lg border border-border2 px-2.5 py-1 text-[11px] text-muted hover:bg-bg2"
           >
             Clear thread
           </button>
@@ -487,11 +471,10 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
             type="button"
             disabled={busy}
             onClick={() => void copySnippet()}
-            className="rounded-[5px] border border-[#1a1a1a] bg-[#1a1a1a] px-2.5 py-1 text-[11px] text-white"
+            className="rounded-lg bg-ink px-2.5 py-1 text-[11px] font-medium text-bg hover:opacity-90"
           >
             {snippetOpen ? "Copied" : "API snippet"}
           </button>
-        </div>
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">

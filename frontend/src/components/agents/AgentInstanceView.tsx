@@ -666,16 +666,12 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
         onLogout={onLogout}
       />
 
-      <div className="min-h-screen">
-        {tab !== "chat" && tab !== "conversations" ? (
-          <>
-            {/* Top pills */}
-            <div className="border-b border-border bg-bg px-7 py-3">
-              <MemoryTypePillsRow activeId="agent" />
-            </div>
+      <div className="flex min-h-screen flex-col">
+        <div className="border-b border-border bg-bg px-7 py-3">
+          <MemoryTypePillsRow activeId="agent" />
+        </div>
 
-            {/* Header */}
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-7 py-4">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-7 py-4">
           <div className="text-[12px] text-muted">
             <Link href="/agents" className="hover:text-ink">
               Agents
@@ -728,11 +724,9 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               Unified query
             </button>
           </div>
-            </header>
-          </>
-        ) : null}
+        </header>
 
-        {tab !== "chat" && tab !== "conversations" && tab !== "core-memory" ? (
+        {tab !== "core-memory" ? (
           <div className="grid grid-cols-2 gap-4 border-b border-border bg-bg px-4 py-6 sm:grid-cols-3 md:grid-cols-5 md:gap-0 md:divide-x md:divide-border md:px-0 lg:px-0">
             {[
               {
@@ -775,27 +769,30 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           </div>
         ) : null}
 
-        {tab !== "chat" ? (
-          <div className={clsx("border-b border-border bg-bg", tab === "conversations" ? "px-5" : "px-7")}>
-            <nav className="-mb-px flex gap-8">
-              {tabs.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={clsx(
-                    "border-b-2 py-3 text-[13px] transition-colors",
-                    tab === t.id ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink",
-                  )}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </nav>
-          </div>
-        ) : null}
+        <div className="border-b border-border bg-bg px-7">
+          <nav className="-mb-px flex gap-8 overflow-x-auto">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={clsx(
+                  "shrink-0 border-b-2 py-3 text-[13px] transition-colors",
+                  tab === t.id ? "border-ink font-medium text-ink" : "border-transparent text-muted hover:text-ink",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+        </div>
 
-        <div className={clsx(tab === "chat" || tab === "conversations" ? "bg-bg3 px-0 py-0" : "px-5 py-7 md:px-7")}>
+        <div
+          className={clsx(
+            "flex min-h-0 flex-1 flex-col",
+            tab === "chat" || tab === "conversations" ? "bg-bg3" : "px-5 py-7 md:px-7",
+          )}
+        >
           {err ? (
             <div className="mb-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
           ) : null}

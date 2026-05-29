@@ -227,7 +227,7 @@ export function AgentConversationsTab({ token, agentId, selfEditingEnabled, onNa
   ];
 
   return (
-    <div className="flex min-h-[calc(100vh-52px)] flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {err ? (
         <div className="border-b border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div>
       ) : null}
