@@ -8,7 +8,7 @@
         proxy_connect_timeout 120s;
         proxy_send_timeout 120s;
         proxy_read_timeout 120s;
-        client_max_body_size 50M;
+        client_max_body_size 128M;
     }
 
     location = /health {
@@ -50,9 +50,14 @@
 
     location /wp-admin/ {
         proxy_pass http://mn_wordpress;
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        client_max_body_size 128M;
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_read_timeout 300s;
     }
 
     location /wp-content/ {
