@@ -85,6 +85,8 @@ export type PlanDTO = {
   custom_models: boolean;
   priority_workers: boolean;
   support_level: string;
+  organizations_enabled: boolean;
+  max_organizations: number;
   is_public: boolean;
   is_archived: boolean;
   sort_order: number;
@@ -348,10 +350,153 @@ export type PlanUpsertPayload = {
   max_storage_mb: number;
   allowed_memory_types: string[];
   gardener_enabled: boolean;
+  organizations_enabled: boolean;
+  max_organizations: number;
   sort_order: number;
   is_public: boolean;
   is_archived: boolean;
 };
+
+export type OrganizationDTO = {
+  id: string;
+  name: string;
+  description: string;
+  website: string;
+  role: "owner" | "admin" | "member" | string;
+  status: string;
+  member_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OrganizationMemberDTO = {
+  user_id: string;
+  email: string;
+  role: string;
+  created_at: string;
+};
+
+export type OrganizationInvitationDTO = {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  created_at: string;
+};
+
+export type OrganizationAccessDTO = {
+  organizations: OrganizationDTO[];
+  can_create: boolean;
+  max_organizations: number;
+  created_organizations: number;
+};
+
+async function organizationRequest<T>(token: string, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}/organizations${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(init?.body ? { "Content-Type": "application/json" } : {}),
+      ...init?.headers,
+    },
+  });
+  const data = (await parseJson(res)) as ApiEnvelope<T> & Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Organization request failed");
+  return data.data;
+}
+
+export async function organizationsList(token: string): Promise<OrganizationAccessDTO> {
+  return organizationRequest(token, "/");
+}
+
+export async function organizationCreate(token: string, name: string): Promise<OrganizationDTO> {
+  const result = await organizationRequest<{ organization: OrganizationDTO }>(token, "/", {
+    method: "POST",
+    body: JSON.stringify({ name }),
+  });
+  return result.organization;
+}
+
+export async function organizationGet(token: string, id: string): Promise<OrganizationDTO> {
+  const result = await organizationRequest<{ organization: OrganizationDTO }>(token, `/${encodeURIComponent(id)}`);
+  return result.organization;
+}
+
+export async function organizationUpdate(token: string, id: string, settings: Pick<OrganizationDTO, "name" | "description" | "website">): Promise<OrganizationDTO> {
+  const result = await organizationRequest<{ organization: OrganizationDTO }>(token, `/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(settings),
+  });
+  return result.organization;
+}
+
+export async function organizationArchive(token: string, id: string): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/archive`, { method: "POST" });
+}
+
+export async function organizationMembers(token: string, id: string): Promise<OrganizationMemberDTO[]> {
+  const result = await organizationRequest<{ members: OrganizationMemberDTO[] }>(token, `/${encodeURIComponent(id)}/members`);
+  return result.members;
+}
+
+export async function organizationInvitations(token: string, id: string): Promise<OrganizationInvitationDTO[]> {
+  const result = await organizationRequest<{ invitations: OrganizationInvitationDTO[] }>(token, `/${encodeURIComponent(id)}/invitations`);
+  return result.invitations;
+}
+
+export async function organizationCreateInvitation(token: string, id: string, email: string): Promise<{ invitation: OrganizationInvitationDTO; token: string }> {
+  return organizationRequest(token, `/${encodeURIComponent(id)}/invitations`, {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function organizationRevokeInvitation(token: string, id: string, invitationId: string): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}`, { method: "DELETE" });
+}
+
+export async function organizationAcceptInvitation(token: string, invitationToken: string): Promise<string> {
+  const result = await organizationRequest<{ organization_id: string }>(token, "/invitations/accept", {
+    method: "POST",
+    body: JSON.stringify({ token: invitationToken }),
+  });
+  return result.organization_id;
+}
+
+export type AdminOrganizationDTO = Pick<OrganizationDTO, "id" | "name" | "status" | "role" | "member_count" | "created_at" | "updated_at">;
+
+export async function adminOrganizations(token: string, params: { q?: string; limit?: number; offset?: number } = {}): Promise<{ organizations: AdminOrganizationDTO[]; total: number }> {
+  const query = new URLSearchParams();
+  if (params.q) query.set("q", params.q);
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.offset) query.set("offset", String(params.offset));
+  const res = await fetch(`${API_BASE}/admin/organizations?${query}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as ApiEnvelope<{ organizations: AdminOrganizationDTO[]; total: number }> & Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to load organizations");
+  return data.data;
+}
+
+export async function adminOrganizationSetStatus(token: string, id: string, status: string): Promise<{ id: string; status: string }> {
+  const res = await fetch(`${API_BASE}/admin/organizations/${encodeURIComponent(id)}/status`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  const data = (await parseJson(res)) as ApiEnvelope<{ id: string; status: string }> & Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to update organization");
+  return data.data;
+}
+
+export async function adminOrganizationRename(token: string, id: string, name: string): Promise<{ id: string; name: string }> {
+  const res = await fetch(`${API_BASE}/admin/organizations/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  const data = (await parseJson(res)) as ApiEnvelope<{ id: string; name: string }> & Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to rename organization");
+  return data.data;
+}
 
 export async function adminListPlans(token: string): Promise<PlanDTO[]> {
   const res = await fetch(`${API_BASE}/admin/plans`, {

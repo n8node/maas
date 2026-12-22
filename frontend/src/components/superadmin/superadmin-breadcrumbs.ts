@@ -11,6 +11,7 @@ export function superadminTitle(pathname: string): string {
     "/superadmin/revenue": "Revenue & MRR",
     "/superadmin/tokens": "Tokens & usage",
     "/superadmin/plans": "Plans & pricing",
+    "/superadmin/organizations": "Organizations",
     "/superadmin/packages": "Token packages",
     "/superadmin/promos": "Promo codes",
     "/superadmin/support-tickets": "Support tickets",

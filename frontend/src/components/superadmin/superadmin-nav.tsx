@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BarChart3,
+  Building2,
   Bell,
   Bot,
   Boxes,
@@ -75,6 +76,7 @@ export function getSuperadminNav(): SuperadminNavSection[] {
         { href: "/superadmin/revenue", label: "Revenue & MRR", icon: ico(LineChart) },
         { href: "/superadmin/tokens", label: "Tokens & usage", icon: ico(Coins) },
         { href: "/superadmin/plans", label: "Plans & pricing", icon: ico(CreditCard) },
+        { href: "/superadmin/organizations", label: "Organizations", icon: ico(Building2) },
         { href: "/superadmin/packages", label: "Token packages", icon: ico(Coins) },
         { href: "/superadmin/promos", label: "Promo codes", icon: ico(TicketPercent) },
       ],

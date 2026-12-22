@@ -7,6 +7,18 @@ import { useState } from "react";
 import { loginRequest } from "@/lib/api";
 import { setToken } from "@/lib/token";
 
+function safeInternalNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/";
+  try {
+    const target = new URL(raw, window.location.origin);
+    return target.origin === window.location.origin
+      ? `${target.pathname}${target.search}${target.hash}`
+      : "/";
+  } catch {
+    return "/";
+  }
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -21,7 +33,8 @@ export default function LoginPage() {
     try {
       const token = await loginRequest(email.trim(), password);
       setToken(token);
-      router.push("/");
+      const nextPath = safeInternalNext(new URLSearchParams(window.location.search).get("next"));
+      router.push(nextPath);
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
@@ -70,7 +83,17 @@ export default function LoginPage() {
         </form>
         <p className="mt-6 text-center text-sm text-muted">
           No account?{" "}
-          <Link href="/register" className="text-ink underline underline-offset-4">
+          <Link
+            href="/register"
+            onClick={(event) => {
+              const next = new URLSearchParams(window.location.search).get("next");
+              if (next) {
+                event.preventDefault();
+                router.push(`/register?next=${encodeURIComponent(next)}`);
+              }
+            }}
+            className="text-ink underline underline-offset-4"
+          >
             Register
           </Link>
         </p>

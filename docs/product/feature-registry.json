@@ -3,7 +3,7 @@
   "title": "Mnemoniqa functional requirements and implementation completeness register",
   "source": {
     "path": "MNEMONIQA_FUNCTIONAL_REQUIREMENTS.md",
-    "sha256": "3c882cb70a52e13077af1ce6ef760c3766dff8620773191992a46907487cef05",
+    "sha256": "e90393baa7b5b7def951cfd1c29fde311295a12ce51d922bf0db374dbb686646",
     "authority": "AGREED_BASELINE_WITH_APPROVED_PRODUCT_DECISIONS",
     "note": "Source requirement claims are not verified implementation status. Product Decisions PD-01–PD-41 are reconciled in product_reconciliation; no priorities, MVP, roadmap or implementation status are implied."
   },
@@ -44291,7 +44291,7 @@
         "number": 13,
         "title": "Пользователи и корпоративный функционал"
       },
-      "source_status": "ADD_CLAIMED",
+      "source_status": "IMPROVE_CLAIMED",
       "source_reference": {
         "path": "MNEMONIQA_FUNCTIONAL_REQUIREMENTS.md",
         "line": 283,
@@ -44300,12 +44300,13 @@
       "proposed_priority": "UNASSIGNED_OWNER_DECISION",
       "assessment": {
         "status": "IN_REVIEW",
-        "summary": "Requirement scope is reconciled to PD-01, PD-02, PD-07. The earlier static assessment is retained in product_reconciliation.prior_assessment_snapshot and is not evidence for the materially changed scope; implementation and runtime behavior require fresh verification.",
+        "summary": "Targeted static review and native Go tests cover configurable plan-gated organization creation, membership-scoped settings/invitations, multiple organization memberships, personal/workspace switching, and metadata-only administration. Migration/database integration, browser acceptance, and wider PD-02/PD-07 finance and data-lifecycle requirements remain unverified or outside this slice.",
         "evidence": [],
         "open_questions": [
-          "Approved direction (PD-01, PD-02, PD-07) is reflected in the reconciled requirement. Remaining owner parameters: PD-01/PD-02/PD-07 establish eligibility-controlled organization creation, separate personal/corporate finance and lifecycle; numerical limits, exact hierarchy, paid-seat/proration rules and legal deletion/restore deadlines remain open. No implementation status is inferred."
+          "PD-02 corporate balances/subscriptions/budgets and PD-07 export/permanent deletion/restore/retention/legal-hold remain outside this slice and require their linked scoped requirements; no prices, numeric limits, paid-seat/proration rules, or retention period are inferred.",
+          "No invitation expiration interval has been approved. Invitations currently remain pending until explicit revocation; tokens are single-use and acceptance is email-bound. Add an expiry only with an approved lifetime."
         ],
-        "owner_decision_required": true,
+        "owner_decision_required": false,
         "preliminary_audit_references": [
           {
             "path": "docs/audit/mnemoniqa-platform-assessment/MNEMONIQA-FUNCTIONAL-REQUIREMENTS-ASSESSMENT.md",
@@ -44324,14 +44325,20 @@
             "note": "Supporting static audit; not independent runtime verification of this requirement."
           }
         ],
-        "finding": "NEEDS_VERIFICATION",
+        "finding": "PARTIAL",
         "assessment_task_id": "ASSESS-WS-13"
       },
       "implementation": {
         "database": {
           "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior database findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/migrations/00047_organizations.sql",
+              "detail": "Adds per-plan entitlements, organizations, membership, hashed invitations, metadata-only organization audit, and non-destructive rollback guards; reviewed but not executed against a database."
+            }
+          ],
+          "rationale": "Additive schema and constraints cover plan eligibility/limits, organizations, members, hashed invitations, and metadata-only audit. Migration execution was not available; corporate finance, export, restore, permanent deletion, and legal retention remain incomplete."
         },
         "backend": {
           "status": "NOT_ASSESSED",
@@ -44350,17 +44357,40 @@
         },
         "organization_admin": {
           "status": "NOT_ASSESSED",
-          "evidence": [],
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/organization/service.go",
+              "detail": "Organization lifecycle changes append metadata-only actor/action records in the same transaction; invitations require explicit matching-email acceptance and are revocable."
+            }
+          ],
           "rationale": "Prior organization_admin findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
         },
         "platform_superadmin": {
           "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior platform_superadmin findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/organization/service.go",
+              "detail": "Superadmin status/name changes and invitation revocation are transactionally recorded in organization audit metadata."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/handler/organizations.go",
+              "detail": "Platform audit repository is required for superadmin mutations; handler fails closed if it is unavailable."
+            }
+          ],
+          "rationale": "Superadmin can view organization metadata/member counts, rename or change status without accessing content, and configure plan eligibility/limits. Mutations are recorded in both organization transaction audit and platform admin audit metadata."
         },
         "security_access": {
           "status": "NOT_ASSESSED",
-          "evidence": [],
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/organization/service.go",
+              "detail": "Invitation tokens are random one-time values persisted only as SHA-256 digests; membership acceptance is bound to the invited email and transactional."
+            }
+          ],
           "rationale": "Prior security_access findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
         },
         "commercial_entitlements": {
@@ -44375,13 +44405,24 @@
         },
         "testing": {
           "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior testing findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/",
+              "detail": "Final go test ./... and go vet ./... passed after superadmin audit hardening."
+            },
+            {
+              "kind": "TEST",
+              "path": "scripts/requirements.test.mjs",
+              "detail": "All 18 requirements tooling tests pass for the updated registry; full requirements check remains blocked by the missing .cursor/rules/mnemoniqa-brand-and-i18n.mdc."
+            }
+          ],
+          "rationale": "Native Go and requirements-tooling tests pass. No database migration/API integration, multi-user isolation, frontend typecheck/build, or authenticated browser test ran."
         },
         "documentation": {
           "status": "NOT_ASSESSED",
           "evidence": [],
-          "rationale": "Prior documentation findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "rationale": "Code/schema and FR status document implemented scope and explicit gaps; migration execution and complete user-facing API/browser documentation remain outstanding."
         }
       },
       "dependencies": [],
@@ -65755,8 +65796,8 @@
   ],
   "current_source_statuses": {
     "EXISTS_CLAIMED": 19,
-    "IMPROVE_CLAIMED": 56,
-    "ADD_CLAIMED": 224
+    "IMPROVE_CLAIMED": 57,
+    "ADD_CLAIMED": 223
   },
   "product_reconciliation": {
     "task_id": "RECONCILE-PRODUCT-DECISIONS-41",

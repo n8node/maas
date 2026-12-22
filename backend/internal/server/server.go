@@ -20,6 +20,7 @@ import (
 	appmw "github.com/n8node/maas/backend/internal/middleware"
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
+	"github.com/n8node/maas/backend/internal/organization"
 	"github.com/n8node/maas/backend/internal/repository"
 	"github.com/n8node/maas/backend/internal/support"
 	"github.com/n8node/maas/backend/internal/usersecrets"
@@ -145,6 +146,7 @@ func New(opts Options) http.Handler {
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
+	organizationsH := handler.NewOrganizations(organization.NewService(opts.Pool), auditRepo)
 	wikiH := handler.NewWiki(memSvc)
 	ragH := handler.NewRag(memSvc)
 	agentsH := handler.NewAgents(agentSvc)
@@ -175,6 +177,18 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Post("/billing/subscribe", billH.Subscribe)
 		r.With(authRoute).Post("/billing/cancel", billH.Cancel)
 		r.With(authRoute).Post("/billing/purchase-package", billH.PurchasePackage)
+		r.With(authRoute).Route("/organizations", func(r chi.Router) {
+			r.Get("/", organizationsH.List)
+			r.Post("/", organizationsH.Create)
+			r.Post("/invitations/accept", organizationsH.AcceptInvitation)
+			r.Get("/{id}/members", organizationsH.Members)
+			r.Get("/{id}/invitations", organizationsH.Invitations)
+			r.Post("/{id}/invitations", organizationsH.CreateInvitation)
+			r.Delete("/{id}/invitations/{invitationId}", organizationsH.RevokeInvitation)
+			r.Get("/{id}", organizationsH.Get)
+			r.Patch("/{id}", organizationsH.Update)
+			r.Post("/{id}/archive", organizationsH.Archive)
+		})
 
 		r.With(authRoute).Get("/platform/graph-extract-system-prompt", instH.GraphPlatformExtractPrompt)
 
@@ -325,6 +339,9 @@ func New(opts Options) http.Handler {
 			r.Post("/plans", billAdm.CreatePlan)
 			r.Patch("/plans/{id}", billAdm.UpdatePlan)
 			r.Delete("/plans/{id}", billAdm.DeletePlan)
+			r.Get("/organizations", organizationsH.AdminList)
+			r.Patch("/organizations/{id}", organizationsH.AdminRename)
+			r.Patch("/organizations/{id}/status", organizationsH.AdminSetStatus)
 			r.Get("/packages", billAdm.ListPackages)
 			r.Post("/packages", billAdm.CreatePackage)
 			r.Patch("/packages/{id}", billAdm.UpdatePackage)

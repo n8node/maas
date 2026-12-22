@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
-import { billingMeRequest } from "@/lib/api";
+import { billingMeRequest, organizationsList, type OrganizationDTO } from "@/lib/api";
 import { listUserSupportTickets, type SupportTicketDTO } from "@/lib/support-api";
 import { getToken } from "@/lib/token";
 
@@ -121,6 +121,7 @@ export function DashboardSidebar({
   onLogout,
 }: Props) {
   const pathname = usePathname();
+  const organizationWorkspaceActive = pathname.startsWith("/organizations/");
   const homeActive = pathname === "/";
   const billingActive = pathname === "/billing";
   const instancesActive = pathname === "/instances" || pathname.startsWith("/instances/");
@@ -143,8 +144,10 @@ export function DashboardSidebar({
     subtitle: string;
     href: string;
   } | null>(null);
+  const [organizations, setOrganizations] = useState<OrganizationDTO[]>([]);
 
   useEffect(() => {
+    if (organizationWorkspaceActive) return;
     if (tokensUsed != null && tokensMax != null && storageUsedBytes != null && storageMaxBytes != null) {
       return;
     }
@@ -174,9 +177,13 @@ export function DashboardSidebar({
     return () => {
       canceled = true;
     };
-  }, [tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes]);
+  }, [organizationWorkspaceActive, tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes]);
 
   useEffect(() => {
+    if (organizationWorkspaceActive) {
+      setAutoSupportTicket(null);
+      return;
+    }
     const token = getToken();
     if (!token) {
       setAutoSupportTicket(null);
@@ -230,7 +237,23 @@ export function DashboardSidebar({
       window.removeEventListener("support-ticket-read", onRead);
       window.removeEventListener("storage", onRead);
     };
-  }, [pathname, userEmail]);
+  }, [organizationWorkspaceActive, pathname, userEmail]);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    let canceled = false;
+    organizationsList(token)
+      .then((access) => {
+        if (!canceled) setOrganizations(access.organizations);
+      })
+      .catch(() => {
+        if (!canceled) setOrganizations([]);
+      });
+    return () => {
+      canceled = true;
+    };
+  }, []);
 
   const effectiveTokensUsed = tokensUsed ?? usageFallback?.tokensUsed ?? 0;
   const effectiveTokensMax = tokensMax ?? usageFallback?.tokensMax ?? 0;
@@ -250,7 +273,7 @@ export function DashboardSidebar({
   const planTagClass = /\b(pro|business)\b/i.test(planLabel)
     ? "border border-[#b5d4f4] bg-[#e6f1fb] text-[#185fa5]"
     : "border border-border2 bg-bg2 text-muted";
-  const showUsage = effectiveTokensMax > 0 || effectiveStorageMax > 0;
+  const showUsage = !organizationWorkspaceActive && (effectiveTokensMax > 0 || effectiveStorageMax > 0);
   const effectiveSupportTicket = autoSupportTicket ?? supportTicket;
 
   return (
@@ -264,11 +287,55 @@ export function DashboardSidebar({
           href="/"
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            homeActive && "bg-bg2 font-medium text-ink",
+            !organizationWorkspaceActive && homeActive && "bg-bg2 font-medium text-ink",
           )}
         >
           Overview
         </Link>
+        <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Workspaces</div>
+        <Link
+          href="/"
+          aria-current={!organizationWorkspaceActive && homeActive ? "page" : undefined}
+          className={clsx(
+            "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+            !organizationWorkspaceActive && homeActive && "bg-bg2 font-medium text-ink",
+          )}
+        >
+          Personal space
+        </Link>
+        {organizations.map((organization) => {
+          const href = `/organizations/${organization.id}`;
+          const active = pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link
+              key={organization.id}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={clsx(
+                "mt-1 flex items-center gap-2 truncate rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+                active && "bg-bg2 font-medium text-ink",
+              )}
+              title={organization.name}
+            >
+              <span className="truncate">{organization.name}</span>
+            </Link>
+          );
+        })}
+        <Link
+          href="/organizations"
+          className={clsx(
+            "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+            pathname === "/organizations" && "bg-bg2 font-medium text-ink",
+          )}
+        >
+          Organizations &amp; invitations
+        </Link>
+        {organizationWorkspaceActive ? (
+          <div className="mx-2 mt-3 rounded-md border border-border bg-bg2 px-3 py-2 text-[11px] leading-relaxed text-muted">
+            Organization resources stay separate. Personal resources and billing remain in your personal space.
+          </div>
+        ) : (
+          <>
         <Link
           href="/instances"
           className={clsx(
@@ -367,7 +434,7 @@ export function DashboardSidebar({
         >
           Billing
         </Link>
-        {isSuperadmin ? (
+        {!organizationWorkspaceActive && isSuperadmin ? (
           <>
             <Link
               href="/?welcome_preview=1"
@@ -390,15 +457,19 @@ export function DashboardSidebar({
             </Link>
           </>
         ) : null}
-        <Link
-          href="/settings/llm"
-          className={clsx(
-            "flex cursor-pointer items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            llmSettingsActive && "bg-bg2 font-medium text-ink",
-          )}
-        >
-          LLM settings
-        </Link>
+        {!organizationWorkspaceActive ? (
+          <Link
+            href="/settings/llm"
+            className={clsx(
+              "flex cursor-pointer items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+              llmSettingsActive && "bg-bg2 font-medium text-ink",
+            )}
+          >
+            LLM settings
+          </Link>
+        ) : null}
+          </>
+        )}
       </nav>
       <div className="border-t border-border px-3 pb-3 pt-3">
         <div className="mb-2.5 flex items-center gap-2">
@@ -436,7 +507,7 @@ export function DashboardSidebar({
           </div>
         ) : null}
 
-        {effectiveSupportTicket ? (
+        {!organizationWorkspaceActive && effectiveSupportTicket ? (
           <Link
             href={effectiveSupportTicket.href}
             className="mt-2.5 block rounded-[10px] border border-[#e8d9b3] bg-[#f6f0df] px-2.5 py-2 text-[11px] no-underline hover:bg-[#f3ead2]"
@@ -448,14 +519,14 @@ export function DashboardSidebar({
             </span>
             <span className="mt-1 block truncate pl-3.5 text-[10px] text-[#9f7a3b]">{effectiveSupportTicket.subtitle}</span>
           </Link>
-        ) : (
+        ) : !organizationWorkspaceActive ? (
           <Link
             href={supportTicketCreateHref}
             className="mt-2.5 flex items-center justify-center rounded-md border border-border2 bg-bg2 px-2.5 py-2 text-[11px] font-medium text-muted no-underline hover:border-border hover:text-ink"
           >
             Create support ticket
           </Link>
-        )}
+        ) : null}
 
         <div className="mt-2.5 flex items-center justify-between border-t border-border pt-2">
           {onLogout ? (
@@ -469,12 +540,14 @@ export function DashboardSidebar({
           ) : (
             <span />
           )}
-          <Link
-            href="/billing"
-            className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]"
-          >
-            Upgrade
-          </Link>
+          {!organizationWorkspaceActive ? (
+            <Link
+              href="/billing"
+              className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]"
+            >
+              Upgrade
+            </Link>
+          ) : null}
         </div>
       </div>
     </aside>

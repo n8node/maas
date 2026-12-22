@@ -7,6 +7,18 @@ import { useState } from "react";
 import { registerRequest } from "@/lib/api";
 import { setToken } from "@/lib/token";
 
+function safeInternalNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/";
+  try {
+    const target = new URL(raw, window.location.origin);
+    return target.origin === window.location.origin
+      ? `${target.pathname}${target.search}${target.hash}`
+      : "/";
+  } catch {
+    return "/";
+  }
+}
+
 export default function RegisterPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
@@ -21,7 +33,7 @@ export default function RegisterPage() {
     try {
       const token = await registerRequest(email.trim(), password);
       setToken(token);
-      router.push("/");
+      router.push(safeInternalNext(new URLSearchParams(window.location.search).get("next")));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed");
