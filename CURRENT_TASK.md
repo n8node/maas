@@ -60,7 +60,8 @@ This file is the handoff for the current Cline task. Update its JSON block befor
     "In clean publication worktree backend/: go test ./... and go vet ./... passed after the scoped changes.",
     "node scripts/requirements.mjs check passed; node --test scripts/requirements.test.mjs passed (18/18); git diff --check passed.",
     "The previously recorded disposable loopback PostgreSQL/fake-S3 integration success was not repeated because its dedicated disposable service was unavailable.",
-    "The 32 untracked registry/task dependencies were scanned for common private-key/API-key patterns; no matches were found. This is not a comprehensive secret review."
+    "The 32 untracked registry/task dependencies were scanned for common private-key/API-key patterns; no matches were found. This is not a comprehensive secret review.",
+    "Task commit c28ca00444e27dcf89f8a0c3a108ce5b4b726be6 was pushed fast-forward to origin/main; no force-push."
   ],
   "unfinished": [
     "Independent security review of authentication/impersonation audit changes remains outstanding. Requirements stay IN_REVIEW / PARTIAL; no security certification is claimed.",
