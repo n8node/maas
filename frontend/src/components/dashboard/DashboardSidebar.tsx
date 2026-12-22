@@ -408,6 +408,7 @@ export function DashboardSidebar({
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Account</div>
         <Link href="/organizations" className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations" && "bg-bg2 font-medium text-ink")}>Organizations</Link>
         <Link href="/organizations/invitations" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations/invitations" && "bg-bg2 font-medium text-ink")}>Invitations{pendingInvitations > 0 ? <span className="ml-auto rounded-full bg-[#f5f0df] px-1.5 py-0.5 text-[10px] font-semibold text-[#8b742f]">{pendingInvitations}</span> : null}</Link>
+        <Link href="/settings/email" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/settings/email" && "bg-bg2 font-medium text-ink")}>Email verification</Link>
         <Link
           href="/billing"
           className={clsx(

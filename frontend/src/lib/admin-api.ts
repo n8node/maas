@@ -338,6 +338,91 @@ export async function adminStorageS3CorsHints(token: string): Promise<AdminS3Cor
   return data.data as AdminS3CorsHintsDTO;
 }
 
+export type AdminEmailProviderDTO = {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  has_username: boolean;
+  has_password: boolean;
+  encryption: "tls" | "starttls";
+  from_name: string;
+  from_email: string;
+  reply_to_email: string;
+  enabled: boolean;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminEmailProviderInput = {
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  password?: string;
+  auth_enabled: boolean;
+  encryption: "tls" | "starttls";
+  from_name: string;
+  from_email: string;
+  reply_to_email?: string;
+  enabled: boolean;
+  is_default: boolean;
+};
+
+export async function adminEmailProvidersList(token: string): Promise<AdminEmailProviderDTO[]> {
+  const res = await fetch(`${API_BASE}/admin/email/providers`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as { data?: { providers?: AdminEmailProviderDTO[] } } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "Could not load SMTP providers");
+  return data.data?.providers ?? [];
+}
+
+export async function adminEmailProviderSave(token: string, id: string | null, body: AdminEmailProviderInput): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/email/providers${id ? `/${encodeURIComponent(id)}` : ""}`, {
+    method: id ? "PATCH" : "POST",
+    headers: authHdr(token),
+    body: JSON.stringify(body),
+  });
+  const data = (await parseJson(res)) as ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "Could not save SMTP provider");
+}
+
+export async function adminEmailProviderDelete(token: string, id: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/email/providers/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = (await parseJson(res)) as ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "Could not delete SMTP provider");
+}
+
+export type AdminEmailTestResult = { ok: boolean; message: string };
+
+export async function adminEmailTestConnection(
+  token: string,
+  id: string | null,
+  body: AdminEmailProviderInput,
+): Promise<AdminEmailTestResult> {
+  const path = id ? `/admin/email/providers/${encodeURIComponent(id)}/test-connection` : "/admin/email/providers/test-connection";
+  return adminEmailTest(token, path, body);
+}
+
+export async function adminEmailSendTest(
+  token: string,
+  id: string | null,
+  body: AdminEmailProviderInput & { test_email: string },
+): Promise<AdminEmailTestResult> {
+  const path = id ? `/admin/email/providers/${encodeURIComponent(id)}/test-email` : "/admin/email/providers/test-email";
+  return adminEmailTest(token, path, body);
+}
+
+async function adminEmailTest(token: string, path: string, body: object): Promise<AdminEmailTestResult> {
+  const res = await fetch(`${API_BASE}${path}`, { method: "POST", headers: authHdr(token), body: JSON.stringify(body) });
+  const data = (await parseJson(res)) as { data?: AdminEmailTestResult } & ApiErr;
+  if (!res.ok) throw new Error(data.error?.message ?? "SMTP test request failed");
+  return data.data ?? { ok: false, message: "SMTP test returned no result." };
+}
+
 export type AdminPromoDTO = {
   id: string;
   code: string;

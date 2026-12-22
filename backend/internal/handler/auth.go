@@ -53,9 +53,10 @@ type loginReq struct {
 
 type tokenResponse struct {
 	Data struct {
-		AccessToken string `json:"access_token"`
-		TokenType   string `json:"token_type"`
-		ExpiresIn   int64  `json:"expires_in"`
+		AccessToken        string `json:"access_token"`
+		TokenType          string `json:"token_type"`
+		ExpiresIn          int64  `json:"expires_in"`
+		VerificationNotice string `json:"verification_notice,omitempty"`
 	} `json:"data"`
 }
 
@@ -121,11 +122,10 @@ func (h *Auth) Register(w http.ResponseWriter, r *http.Request) {
 	res.Data.AccessToken = token
 	res.Data.TokenType = "Bearer"
 	res.Data.ExpiresIn = int64(h.jwtTTL.Seconds())
-	if h.verification != nil && h.verification.Configured() {
-		if err := h.verification.Request(r.Context(), u.ID); err != nil {
-			WriteError(w, http.StatusServiceUnavailable, "EMAIL_DELIVERY_FAILED", "account created but email verification could not be sent; sign in and retry verification")
-			return
-		}
+	if h.verification == nil || !h.verification.Configured() {
+		res.Data.VerificationNotice = "Email delivery is not configured yet. You can request verification after an SMTP provider is configured."
+	} else if err := h.verification.Request(r.Context(), u.ID); err != nil {
+		res.Data.VerificationNotice = "Your account was created, but the verification email could not be sent. You can retry from your account settings."
 	}
 	WriteJSON(w, http.StatusCreated, res)
 }
@@ -189,7 +189,7 @@ func (h *Auth) RequestEmailVerification(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if h.verification == nil || !h.verification.Configured() {
-		WriteError(w, http.StatusServiceUnavailable, "EMAIL_NOT_CONFIGURED", "email verification delivery is not configured")
+		WriteError(w, http.StatusServiceUnavailable, "EMAIL_NOT_CONFIGURED", "Email delivery is not configured yet. Ask a superadmin to add an SMTP provider in Email settings.")
 		return
 	}
 	if p.EmailVerified {
@@ -207,8 +207,8 @@ func (h *Auth) RequestEmailVerification(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *Auth) ConfirmEmailVerification(w http.ResponseWriter, r *http.Request) {
-	if h.verification == nil || !h.verification.Configured() {
-		WriteError(w, http.StatusServiceUnavailable, "EMAIL_NOT_CONFIGURED", "email verification delivery is not configured")
+	if h.verification == nil {
+		WriteError(w, http.StatusServiceUnavailable, "EMAIL_NOT_CONFIGURED", "email verification is not available")
 		return
 	}
 	var body struct {

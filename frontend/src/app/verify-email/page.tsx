@@ -20,7 +20,7 @@ export default function VerifyEmailPage() {
         setStatus("Email verified successfully.");
         const invite = sessionStorage.getItem("mnemoniqa_pending_organization_invitation");
         const accessToken = getToken();
-        router.replace(invite && accessToken ? "/organizations/accept" : "/organizations/invitations");
+        router.replace(invite && accessToken ? "/organizations/accept" : "/settings/email");
       })
       .catch((e) => { setError(e instanceof Error ? e.message : "Could not verify email address"); setStatus("Verification failed."); });
   }, [router]);

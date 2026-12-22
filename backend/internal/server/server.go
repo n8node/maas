@@ -64,13 +64,6 @@ func New(opts Options) http.Handler {
 	auditRepo := repository.NewAdminAuditRepo(opts.Pool)
 	promoRepo := repository.NewPromocodeRepo(opts.Pool)
 	authH := handler.NewAuth(opts.Config, userRepo, bill, platformRepo)
-	mailSender, mailErr := email.NewSMTPSender(opts.Config)
-	if mailErr != nil && opts.Logger != nil {
-		opts.Logger.Error("email sender configuration invalid", slog.Any("err", mailErr))
-	}
-	if mailErr == nil && mailSender != nil {
-		authH.SetEmailVerification(email.NewVerificationService(opts.Pool, mailSender, opts.Config.PublicAppURL))
-	}
 	objStore := objectstore.NewClient(opts.Pool, opts.Config.JWTSecret)
 	adm := handler.NewAdmin(opts.Config, opts.Pool, userRepo, bill, auditRepo, promoRepo, platformRepo, objStore)
 	keysH := handler.NewAPIKeys(opts.Config, keyRepo)
@@ -113,6 +106,10 @@ func New(opts Options) http.Handler {
 		}
 	}
 	userLLMH := handler.NewUserLLMSettings(llmUserRepo, llmCipher, llmSecretsDedicated)
+	emailProviderRepo := repository.NewEmailProviderRepo(opts.Pool)
+	mailSender := email.NewDynamicSender(emailProviderRepo, llmCipher, opts.Config)
+	authH.SetEmailVerification(email.NewVerificationService(opts.Pool, mailSender, opts.Config.PublicAppURL))
+	emailProvidersAdm := handler.NewAdminEmailProviders(opts.Pool, mailSender, llmCipher)
 	billAdm := handler.NewBillingAdmin(bill)
 	llmPromptsAdm := handler.NewAdminLLMPrompts(opts.Pool)
 	var memOpts []memory.ServiceOption
@@ -349,6 +346,14 @@ func New(opts Options) http.Handler {
 
 		r.Route("/admin", func(r chi.Router) {
 			r.Use(authRoute, appmw.RequireSuperAdmin)
+			r.Get("/email/providers", emailProvidersAdm.List)
+			r.Post("/email/providers", emailProvidersAdm.Create)
+			r.Patch("/email/providers/{id}", emailProvidersAdm.Update)
+			r.Delete("/email/providers/{id}", emailProvidersAdm.Delete)
+			r.Post("/email/providers/test-connection", emailProvidersAdm.TestConnection)
+			r.Post("/email/providers/test-email", emailProvidersAdm.SendTestEmail)
+			r.Post("/email/providers/{id}/test-connection", emailProvidersAdm.TestConnection)
+			r.Post("/email/providers/{id}/test-email", emailProvidersAdm.SendTestEmail)
 			r.Get("/storage/s3", adm.StorageS3Get)
 			r.Patch("/storage/s3", adm.StorageS3Patch)
 			r.Post("/storage/s3/test", adm.StorageS3Test)

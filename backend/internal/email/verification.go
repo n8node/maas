@@ -32,7 +32,15 @@ func NewVerificationService(pool *pgxpool.Pool, sender Sender, appURL string) *V
 	return &VerificationService{pool: pool, sender: sender, appURL: strings.TrimRight(strings.TrimSpace(appURL), "/")}
 }
 
-func (s *VerificationService) Configured() bool { return s != nil && s.sender != nil }
+func (s *VerificationService) Configured() bool {
+	if s == nil || s.sender == nil {
+		return false
+	}
+	if configured, ok := s.sender.(interface{ Configured() bool }); ok {
+		return configured.Configured()
+	}
+	return true
+}
 
 func (s *VerificationService) Request(ctx context.Context, userID uuid.UUID) error {
 	if !s.Configured() {
@@ -73,7 +81,7 @@ func (s *VerificationService) Request(ctx context.Context, userID uuid.UUID) err
 		return err
 	}
 	link := s.appURL + "/verify-email#token=" + url.QueryEscape(token)
-	text := "Verify your email address to secure your Mnemoniqa account and accept organization invitations.\n\n" + link + "\n\nThis link expires in 24 hours. If you did not request this, you can ignore this email."
+	text := "Mnemoniqa\n\nConfirm your email address to secure your account and accept organization invitations.\n\nVerify email: " + link + "\n\nThis one-time link expires in 24 hours. If you did not request this, you can ignore this email."
 	htmlBody := verificationHTML(address, link)
 	if err := s.sender.Send(ctx, Message{To: address, Subject: "Verify your Mnemoniqa email address", TextBody: text, HTMLBody: htmlBody}); err != nil {
 		return fmt.Errorf("send verification email: %w", err)
@@ -126,7 +134,7 @@ func tokenHash(token string) string {
 }
 
 func verificationHTML(address, link string) string {
-	const body = `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#20231f"><p>Hello {{.Email}},</p><p>Verify your email address to secure your Mnemoniqa account and accept organization invitations.</p><p><a href="{{.URL}}" style="display:inline-block;background:#20211f;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none">Verify email address</a></p><p>This one-time link expires in 24 hours. Ignore this email if you did not request it.</p></body></html>`
+	const body = `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#20231f"><h1>Mnemoniqa</h1><p>Hello {{.Email}},</p><p>Confirm your email address to secure your account and accept organization invitations.</p><p><a href="{{.URL}}" style="display:inline-block;background:#20211f;color:#fff;padding:12px 18px;border-radius:7px;text-decoration:none">Verify email</a></p><p>This one-time link expires in 24 hours. If you did not request this, you can ignore this email.</p></body></html>`
 	tmpl := template.Must(template.New("verification").Parse(body))
 	var out strings.Builder
 	_ = tmpl.Execute(&out, struct{ Email, URL string }{Email: address, URL: link})

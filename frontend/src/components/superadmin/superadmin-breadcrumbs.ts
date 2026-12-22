@@ -20,6 +20,7 @@ export function superadminTitle(pathname: string): string {
     "/superadmin/agents": "All agents",
     "/superadmin/workers": "Workers",
     "/superadmin/llm-platform": "LLM gateway",
+    "/superadmin/email-settings": "Email settings",
     "/superadmin/flags": "Feature flags",
     "/superadmin/storage": "Object storage",
     "/superadmin/system-prompt": "System prompt",
