@@ -1,10 +1,17 @@
-Use this repository's Go, Next.js/TypeScript, PostgreSQL, and existing patterns; do not introduce a new stack.
-Do not implement product functionality, change the database/schema, deploy, or make unapproved product decisions without explicit user authorization.
-Before each task, read `/CURRENT_TASK.md`, then use `/CONTEXT_INDEX.md` and `node scripts/requirements.mjs context <requirement-id>` to load only relevant context. Never load the full registry or documentation by default.
-Treat `/MNEMONIQA_FUNCTIONAL_REQUIREMENTS.md` as the agreed baseline. The audit is preliminary static evidence, not proof of runtime behavior. Treat additional requirements found in `.cursor/rules/` as candidates until separately approved.
-Preserve existing rules and user files; do not discard, overwrite, or stage unrelated changes. Do not infer implementation from UI/code presence alone.
-For every feature, track all 11 registry dimensions, including the user UI, organization admin, and platform superadmin. Use `NOT_APPLICABLE` only with a written reason. A feature is complete only when every applicable dimension is verified with evidence and its dependencies are complete.
-Before starting an implementation task, record its goal, scope, requirement IDs, constraints, interface changes, acceptance criteria, and checks in `/CURRENT_TASK.md`. Keep task breakdowns limited to the next feature.
-Run the narrowest relevant automated checks; report what ran and what remains unverified. After the task, update `/CURRENT_TASK.md` with results, unfinished work, issues, and the next step. Request independent AI review for major feature blocks or critical security changes, not every small task.
-9. Preserve the approved Mnemoniqa architecture: Nginx is the reverse proxy and must not be replaced by Traefik or another reverse proxy without explicit separate owner approval. Do not import architecture from AnyLLM or another project.
-10. Local testing must not start Docker, Docker Compose, virtual machines, or a local copy of project infrastructure. Test in the current environment with focused unit tests, mocks, static analysis, type checks, and native Go/Next.js builds; use only existing available test services. Never use production for security testing. If a test requires Docker/VM or unavailable services, record it as not run, never as passed. Do not repeat unchanged checks or run prolonged test loops.
+1. Реализуй поставленную задачу, сохраняя существующий рабочий функционал и пользовательские данные.
+2. Самостоятельно принимай технические решения, включая изменения БД, миграций, API и интерфейсов; соблюдай утверждённые продуктовые решения.
+3. Дорабатывай пользовательский UI, административные панели и серверную часть, когда этого требует функция.
+4. Изучай только документацию и исходный код, необходимые для текущей задачи. Подробные материалы — справочные, а не обязательные инструкции перед каждой задачей.
+5. Проводить разумный объём проверок по масштабу изменений. Не проводить повторные полные аудиты, обязательные независимые проверки и исчерпывающие тесты для каждой небольшой доработки. Кратко указывай выполненные проверки и ограничения.
+6. Не запускай локальный Docker/Compose, виртуальные машины и дополнительные ресурсоёмкие тестовые окружения. Используй доступные нативные проверки.
+7. Кратко обновляй статус затронутых функциональных требований и текущей задачи. Не создавай объёмные отчёты без необходимости.
+8. Разрешается публиковать работоспособные частичные доработки, даже если соответствующее функциональное требование ещё не закрыто полностью.
+9. После успешной реализации и необходимых проверок выполняй commit и push в `origin main`. Включай только относящиеся к задаче файлы; не включай секреты и посторонние изменения владельца. Не блокируй публикацию исключительно из-за формальных требований или отсутствия необязательных средств проверки.
+10. Предоставляй владельцу команду развёртывания:
+
+```bash
+cd /opt/maas && git fetch origin && git checkout main && git pull origin main && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+11. Сохраняй Nginx, существующую архитектурную основу и утверждённые продуктовые решения. Самостоятельно не выполняй production-деплой.
+12. Запрашивай решение владельца только по существенным нерешённым продуктовым вопросам или при наличии реальной проблемы, которую невозможно безопасно устранить самостоятельно.
