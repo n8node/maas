@@ -380,6 +380,7 @@ export type OrganizationDTO = {
   role: "owner" | "admin" | "member" | string;
   status: string;
   member_count: number;
+  max_members_per_organization: number;
   created_by?: string;
   created_at: string;
   updated_at: string;
