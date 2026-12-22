@@ -59,15 +59,15 @@ func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, inst
 	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) {
 		return uuid.Nil, fmt.Errorf("invalid object key")
 	}
+	if _, err := s.Get(ctx, userID, instanceID); err != nil {
+		return uuid.Nil, err
+	}
 	sz, _, err := s.obj.HeadObject(ctx, objectKey)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	if sz <= 0 || sz > int64(objectstore.MaxIngestFileBytes) {
 		return uuid.Nil, fmt.Errorf("file too large or empty")
-	}
-	if _, err := s.Get(ctx, userID, instanceID); err != nil {
-		return uuid.Nil, err
 	}
 
 	name := strings.TrimSpace(filename)
@@ -393,6 +393,14 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "object storage is not configured")
+		return
+	}
+	if _, err := s.Get(ctx, userID, instanceID); err != nil {
+		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "instance is not available")
+		return
+	}
+	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) {
+		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "invalid object key")
 		return
 	}
 	body, err := s.obj.GetObject(ctx, objectKey)

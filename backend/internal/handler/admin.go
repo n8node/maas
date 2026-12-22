@@ -358,7 +358,10 @@ func (a *Admin) UserImpersonate(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "token issue failed")
 		return
 	}
-	_ = a.audit.Log(r.Context(), adminID, "user.impersonate", &u.ID, map[string]any{"target_email": u.Email})
+	if err := a.audit.Log(r.Context(), adminID, "user.impersonate", &u.ID, nil); err != nil {
+		WriteError(w, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "support access is unavailable")
+		return
+	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": impersonateResp{
 			AccessToken: tok,

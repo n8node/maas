@@ -369,7 +369,7 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	if s.obj != nil && strings.TrimSpace(objectKey) != "" {
+	if s.obj != nil && strings.TrimSpace(objectKey) != "" && objectstore.ObjectKeyBelongsToUser(userID, objectKey) {
 		_ = s.obj.DeleteKeys(ctx, []string{strings.TrimSpace(objectKey)})
 	}
 	return nil
@@ -395,6 +395,9 @@ func (s *Service) PresignStoredFileDownload(ctx context.Context, userID, fileID 
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return "", fmt.Errorf("missing object key")
+	}
+	if !objectstore.ObjectKeyBelongsToUser(userID, key) {
+		return "", ErrNotFound
 	}
 	return s.obj.PresignGet(ctx, key, 15*time.Minute)
 }

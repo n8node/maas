@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/n8node/maas/backend/internal/auth"
@@ -17,6 +18,7 @@ type AuthDeps struct {
 	Cfg   *config.Config
 	Users *repository.UserRepo
 	Keys  *repository.APIKeyRepo
+	Audit *repository.AdminAuditRepo
 }
 
 // Authenticate accepts either Authorization: Bearer <JWT> or X-API-Key: <key>.
@@ -25,11 +27,17 @@ func Authenticate(d AuthDeps) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if p, ok := tryBearer(r, secret, d.Users); ok {
+				if !auditImpersonatedRequest(w, r, d.Audit, p) {
+					return
+				}
 				next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 				return
 			}
 			if d.Cfg.APIKeySalt != "" {
 				if p, ok := tryAPIKey(r, d); ok {
+					if !auditImpersonatedRequest(w, r, d.Audit, p) {
+						return
+					}
 					next.ServeHTTP(w, r.WithContext(auth.WithPrincipal(r.Context(), p)))
 					return
 				}
@@ -37,6 +45,28 @@ func Authenticate(d AuthDeps) func(http.Handler) http.Handler {
 			writeJSONErr(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing or invalid authentication")
 		})
 	}
+}
+
+func auditImpersonatedRequest(w http.ResponseWriter, r *http.Request, audit *repository.AdminAuditRepo, p *auth.Principal) bool {
+	if p == nil || p.ImpersonatorUserID == nil {
+		return true
+	}
+	if audit == nil {
+		writeJSONErr(w, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "support access is unavailable")
+		return false
+	}
+	route := ""
+	if routeContext := chi.RouteContext(r.Context()); routeContext != nil {
+		route = routeContext.RoutePattern()
+	}
+	if err := audit.Log(r.Context(), p.ImpersonatorUserID, "user.impersonation.api_request", &p.UserID, map[string]any{
+		"method": r.Method,
+		"route":  route,
+	}); err != nil {
+		writeJSONErr(w, http.StatusServiceUnavailable, "AUDIT_UNAVAILABLE", "support access is unavailable")
+		return false
+	}
+	return true
 }
 
 // RequireSuperAdmin must be used after Authenticate.
@@ -68,6 +98,10 @@ func tryBearer(r *http.Request, secret []byte, users *repository.UserRepo) (*aut
 	if err != nil {
 		return nil, false
 	}
+	impersonatorID, ok := parseImpersonatorID(claims.Impersonator)
+	if !ok {
+		return nil, false
+	}
 	uid, err := uuid.Parse(claims.Subject)
 	if err != nil {
 		return nil, false
@@ -79,13 +113,19 @@ func tryBearer(r *http.Request, secret []byte, users *repository.UserRepo) (*aut
 	if u.Status == "blocked" {
 		return nil, false
 	}
-	pr := &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role}
-	if claims.Impersonator != "" {
-		if impID, err := uuid.Parse(claims.Impersonator); err == nil {
-			pr.ImpersonatorUserID = &impID
-		}
-	}
+	pr := &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role, ImpersonatorUserID: impersonatorID}
 	return pr, true
+}
+
+func parseImpersonatorID(raw string) (*uuid.UUID, bool) {
+	if raw == "" {
+		return nil, true
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return nil, false
+	}
+	return &id, true
 }
 
 func tryAPIKey(r *http.Request, d AuthDeps) (*auth.Principal, bool) {

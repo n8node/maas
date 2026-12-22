@@ -23,6 +23,17 @@ func NewWiki(svc *memory.Service) *Wiki {
 	return &Wiki{svc: svc}
 }
 
+func (h *Wiki) requireOwnedInstance(w http.ResponseWriter, r *http.Request, userID, instanceID uuid.UUID) bool {
+	if _, err := h.svc.Get(r.Context(), userID, instanceID); errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "wiki instance not found")
+		return false
+	} else if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return false
+	}
+	return true
+}
+
 func (h *Wiki) Health(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
@@ -36,6 +47,9 @@ func (h *Wiki) Health(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
 		return
 	}
 	m, err := h.svc.WikiHealth(r.Context(), p.UserID, id)
@@ -63,6 +77,9 @@ func (h *Wiki) Sources(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
 		return
 	}
 	list, err := h.svc.ListWikiSources(r.Context(), p.UserID, id)
@@ -105,6 +122,9 @@ func (h *Wiki) Concepts(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
+		return
+	}
 	q := r.URL.Query().Get("search")
 	list, err := h.svc.ListWikiConcepts(r.Context(), p.UserID, id, q, 80)
 	if errors.Is(err, memory.ErrWikiOnly) {
@@ -138,6 +158,9 @@ func (h *Wiki) GetConcept(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid concept id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, iid) {
+		return
+	}
 	row, err := h.svc.GetWikiConcept(r.Context(), p.UserID, iid, cid)
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "concept not found")
@@ -169,6 +192,9 @@ func (h *Wiki) ActionLog(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
+		return
+	}
 	list, err := h.svc.ListWikiActionLog(r.Context(), p.UserID, id, 120)
 	if errors.Is(err, memory.ErrWikiOnly) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -194,6 +220,9 @@ func (h *Wiki) Proposals(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
 		return
 	}
 	st := r.URL.Query().Get("status")
@@ -224,6 +253,9 @@ func (h *Wiki) RepairConcepts(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
+		return
+	}
 	list, err := h.svc.ListWikiRepairConcepts(r.Context(), p.UserID, id)
 	if errors.Is(err, memory.ErrWikiOnly) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -249,6 +281,9 @@ func (h *Wiki) Triage(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(chi.URLParam(r, "id"))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
+		return
+	}
+	if !h.requireOwnedInstance(w, r, p.UserID, id) {
 		return
 	}
 	n, err := h.svc.RunWikiGardenerTriage(r.Context(), p.UserID, id)
@@ -302,6 +337,9 @@ func (h *Wiki) PatchConcept(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid concept id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, iid) {
+		return
+	}
 	var body patchConceptBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
@@ -345,6 +383,9 @@ func (h *Wiki) ApproveProposal(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid proposal id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, iid) {
+		return
+	}
 	err = h.svc.ApproveWikiProposal(r.Context(), p.UserID, iid, pid)
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
@@ -385,6 +426,9 @@ func (h *Wiki) RejectProposal(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid proposal id")
 		return
 	}
+	if !h.requireOwnedInstance(w, r, p.UserID, iid) {
+		return
+	}
 	err = h.svc.RejectWikiProposal(r.Context(), p.UserID, iid, pid)
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
@@ -419,6 +463,9 @@ func (h *Wiki) DismissProposal(w http.ResponseWriter, r *http.Request) {
 	pid, err := uuid.Parse(chi.URLParam(r, "proposalId"))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid proposal id")
+		return
+	}
+	if !h.requireOwnedInstance(w, r, p.UserID, iid) {
 		return
 	}
 	err = h.svc.DismissWikiProposal(r.Context(), p.UserID, iid, pid)

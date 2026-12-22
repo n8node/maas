@@ -349,6 +349,18 @@ func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID
 	if inst.MemoryType != "rag" {
 		return ErrInvalidType
 	}
+	var sourceExists bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM rag_sources s
+			INNER JOIN memory_instances m ON m.id = s.instance_id AND m.user_id = $3
+			WHERE s.id = $1 AND s.instance_id = $2
+		)`, sourceID, instanceID, userID).Scan(&sourceExists); err != nil {
+		return err
+	}
+	if !sourceExists {
+		return ErrNotFound
+	}
 
 	var filename, contentHash, externalKey sql.NullString
 	_ = s.pool.QueryRow(ctx, `
@@ -414,6 +426,21 @@ type ChunkRow struct {
 }
 
 func (s *Service) ListChunksBySource(ctx context.Context, userID, instanceID, sourceID uuid.UUID, limit, offset int) ([]ChunkRow, int, error) {
+	if _, err := s.Get(ctx, userID, instanceID); err != nil {
+		return nil, 0, err
+	}
+	var sourceExists bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM rag_sources s
+			INNER JOIN memory_instances m ON m.id = s.instance_id AND m.user_id = $3
+			WHERE s.id = $1 AND s.instance_id = $2
+		)`, sourceID, instanceID, userID).Scan(&sourceExists); err != nil {
+		return nil, 0, err
+	}
+	if !sourceExists {
+		return nil, 0, ErrNotFound
+	}
 	if limit < 1 {
 		limit = 20
 	}
@@ -537,6 +564,9 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (*FileIngestResult, error) {
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return nil, ErrObjectStorageUnavailable
+	}
+	if _, err := s.Get(ctx, userID, instanceID); err != nil {
+		return nil, err
 	}
 	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) && !objectstore.ObjectKeyBelongsToUser(userID, objectKey) {
 		return nil, fmt.Errorf("invalid object key")

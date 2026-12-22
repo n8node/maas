@@ -1,0 +1,421 @@
+{
+  "task_id": "FR-264-266-USER-DATA-ISOLATION",
+  "implementation_defaults": {
+    "user_interface": {
+      "status": "NOT_ASSESSED",
+      "evidence": [],
+      "rationale": "Frontend screens and API bindings were inspected, and the production build passed, but no authenticated browser E2E workflow was run."
+    },
+    "organization_admin": {
+      "status": "NOT_APPLICABLE",
+      "evidence": [],
+      "rationale": "The approved task is personal account isolation only; organization administration and shared spaces are explicitly outside scope and have no surface to validate here."
+    },
+    "platform_superadmin": {
+      "status": "NEEDS_VERIFICATION",
+      "evidence": [
+        {
+          "kind": "TEST",
+          "path": "backend/internal/server/isolation_integration_test.go",
+          "detail": "Synthetic superadmin API access to selected user, instance, agent and audit routes was exercised; admin UI/browser behavior and complete operator content access were not."
+        }
+      ],
+      "rationale": "Only selected admin API metadata/access paths were verified; no browser/admin-surface review or independent security review was performed."
+    },
+    "security_access": {
+      "status": "NEEDS_VERIFICATION",
+      "evidence": [
+        {
+          "kind": "TEST",
+          "path": "backend/internal/server/isolation_integration_test.go",
+          "detail": "Synthetic cross-account HTTP cases cover selected ownership paths, fail-closed impersonation auditing and fake object-storage flows; the matrix and independent review are incomplete."
+        }
+      ],
+    "commercial_entitlements": {
+      "status": "PARTIAL",
+      "evidence": [
+        {
+          "kind": "TEST",
+          "path": "backend/internal/server/isolation_integration_test.go",
+          "detail": "The disposable test enabled all six existing memory types on its synthetic plan for positive ownership scenarios; entitlement-denial cases are outside this authorization matrix."
+        }
+      ],
+      "rationale": "Only positive synthetic plan flows needed for memory ownership were exercised; full commercial entitlement behavior was not tested."
+    },
+    "localization": {
+      "status": "NOT_ASSESSED",
+      "evidence": [],
+      "rationale": "No localization review was performed for these access-control paths."
+    },
+      "rationale": "A targeted runtime test is not exhaustive security certification; nested IDs, scopes, deletion and administrative/content access remain incompletely covered."
+    },
+    "commercial_entitlements": {
+      "status": "PARTIAL",
+      "evidence": [
+        {
+          "kind": "TEST",
+          "path": "backend/internal/server/isolation_integration_test.go",
+          "detail": "The isolated integration test enables the six existing memory types on its synthetic free-plan fixture and verifies selected owner paths; entitlement-denial cases are not covered."
+        }
+      ],
+      "rationale": "Only positive synthetic flows needed for ownership were exercised; plan denial and entitlement boundaries are not the subject of this complete task check."
+    },
+    "localization": {
+      "status": "NOT_ASSESSED",
+      "evidence": [],
+      "rationale": "No localization review was needed for the tested access-control paths, and no browser UI review was performed."
+    },
+    "documentation": {
+      "status": "PARTIAL",
+      "evidence": [
+        {
+          "kind": "DOCUMENTATION",
+          "path": "docs/product/FR-264-266-isolation-review.md",
+          "detail": "The task report records confirmed defects, tested scenarios, limitations and residual review requirements."
+        }
+      ],
+      "rationale": "This task's evidence and limitations are documented, but it does not establish a complete security policy or operational runbook."
+    }
+  },
+  "updates": [
+    {
+      "id": "FR-264",
+      "assessment": {
+        "status": "IN_REVIEW",
+        "finding": "PARTIAL",
+        "summary": "Expanded guarded synthetic two-account HTTP integration testing on fresh disposable loopback PostgreSQL, covering all six memory instance types, selected RAG/Wiki nested resources, agents, file/object-storage paths, synthetic superadmin API metadata access and impersonation auditing. Confirmed and fixed parent-ownership response gaps for RAG chunks and Wiki subresources, corrected the order of S3 access checks, and validated fail-closed audit behavior. The reviewed set remains a targeted matrix, not exhaustive security certification.",
+        "evidence": [
+          {
+            "kind": "TEST",
+            "path": "backend/internal/server/isolation_integration_test.go",
+            "detail": "Expanded opt-in HTTP test passed on fresh disposable loopback PostgreSQL after applying 25 migrations; verifies selected positive/negative user A/B, all six memory type setup/access paths, nested resource IDs, fake S3 direct upload/download and sync/async completion, synthetic admin API metadata routes, and fail-closed impersonation audit."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/handler/instances.go",
+            "detail": "RAG chunk handlers validate parent ownership before returning chunks or deleting a child; missing/foreign source IDs resolve as 404."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/handler/wiki.go",
+            "detail": "Wiki nested handlers resolve parent instance ownership before exposing or mutating source/concept/action/proposal/repair resources."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/middleware/auth.go",
+            "detail": "Impersonated requests are audited with actor, target, method and route template only; API access returns 503 if the audit write fails."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/handler/admin.go",
+            "detail": "Impersonation token issuance fails closed if the start audit write fails and omits target email from audit details."
+          },
+          {
+            "kind": "DOCUMENTATION",
+            "path": "docs/product/FR-264-266-isolation-review.md",
+            "detail": "Documents verified scenarios, the fake-storage scope and explicit remaining limitations."
+          }
+        ],
+        "open_questions": [
+          "Run authenticated browser E2E for user and superadmin interfaces; the frontend build is not UI authorization evidence.",
+          "Complete the remaining per-operation, nested-ID, scope and admin/content-access matrix and obtain independent security review of auth/audit changes.",
+          "Review impersonation consent, content access and session duration as separate policy decisions; this task did not change them."
+        ],
+        "owner_decision_required": false
+      },
+      "implementation": {
+        "database": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "A fresh disposable PostgreSQL database applied all 25 existing migrations and stored only synthetic test rows; no schema changes were made."
+            }
+          ],
+          "rationale": "Application ownership paths were tested on PostgreSQL; database-level row security, every query and migration/backup operational policy were not assessed."
+        },
+        "backend": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/handler/wiki.go",
+              "detail": "Wiki subresource handlers now fail closed on foreign parent instance IDs before child operations."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/memory/files.go",
+              "detail": "Sync/async object operations validate instance ownership and object-key prefix before object access; source listing validates the owned source."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/memory/stored_files.go",
+              "detail": "Download presigning and stored-object deletion validate the key belongs to the authenticated user and parent instance."
+            }
+          ],
+          "rationale": "The directly exercised defects are corrected, but not every backend repository or background operation has been exhaustively assessed."
+        },
+        "api": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Authenticated synthetic HTTP tests cover selected personal instance, chunk, Wiki child, agent, memory, file, ingest-task, admin metadata and impersonation routes."
+            }
+          ],
+          "rationale": "The test exercises a broad representative set, not every personal resource/action combination or UI workflow."
+        },
+        "platform_superadmin": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Synthetic superadmin can reach selected admin user/instance/agent/audit APIs; a normal user is denied; test confirms selected user resource metadata listing."
+            }
+          ],
+          "rationale": "Only selected admin API behavior was exercised. Admin browser UI and the full intended operator content-access policy remain unverified."
+        },
+        "testing": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Guarded synthetic two-user HTTP integration test passed on a new loopback PostgreSQL fixture; see task report for checks and exclusions."
+            }
+          ],
+          "rationale": "The new test is broad but targeted; no browser E2E was available and no exhaustive security matrix or independent review was completed."
+        },
+        "security_access": {
+          "status": "NEEDS_VERIFICATION",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Selected foreign-owner requests are denied and impersonation API access fails closed when audit storage is unavailable."
+            }
+          ],
+          "rationale": "Independent security review is outstanding; the implemented authorization matrix and user/admin surfaces are not exhaustive."
+        }
+      }
+    },
+    {
+      "id": "FR-265",
+      "assessment": {
+        "status": "IN_REVIEW",
+        "finding": "PARTIAL",
+        "summary": "The guarded integration test creates all six memory types for synthetic user A and exercises selected RAG, Wiki, episodic, working, graph and reflective reads/writes plus foreign-owner denial; it also checks agent layers that reference personal instances. Parent instance ownership is enforced on covered service/API paths. Not every nested object, scope, mutation or administrative/browser surface is covered, so memory isolation remains partially verified.",
+        "evidence": [
+          {
+            "kind": "TEST",
+            "path": "backend/internal/server/isolation_integration_test.go",
+            "detail": "Fresh disposable PostgreSQL HTTP test applies 25 migrations and exercises synthetic cross-account access for RAG, Wiki, episodic, working, graph, reflective and agent-layer scenarios."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/handler/wiki.go",
+            "detail": "Nested Wiki HTTP routes now fail closed on an unowned parent instance before listing or modifying child resources."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/agent/agent.go",
+            "detail": "Agent ownership and attached memory instance queries retain owner-scoped account checks."
+          },
+          {
+            "kind": "DOCUMENTATION",
+            "path": "docs/product/FR-264-266-isolation-review.md",
+            "detail": "Records which memory types and scoped/nested paths were exercised and which remain open."
+          }
+        ],
+        "open_questions": [
+          "Expand to every read/write/delete operation and nested ID on every memory type; explicitly test cross-scope isolation and complete positive behavior.",
+          "Run authenticated browser UI E2E and obtain independent security review; retain IN_REVIEW until these and the other remaining dimensions are evidenced."
+        ],
+        "owner_decision_required": false
+      },
+      "implementation": {
+        "database": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "All six existing memory types and synthetic cross-account parent rows were exercised after all 25 migrations on an isolated disposable PostgreSQL database."
+            }
+          ],
+          "rationale": "No RLS or exhaustive direct SQL/repository authorization audit was part of this targeted test."
+        },
+        "backend": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/handler/wiki.go",
+              "detail": "Wiki handlers validate parent ownership before child resource access."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/memory/files.go",
+              "detail": "RAG source and chunk reads/deletes include owner-scoped instance constraints."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/agent/agent.go",
+              "detail": "Agent and layer access resolves owner-scoped agents and memory instances."
+            }
+          ],
+          "rationale": "Representative backends were exercised; other graph, wiki gardener, working/episodic/reflective operations and concurrency paths are not all independently verified."
+        },
+        "api": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Synthetic HTTP test covers positive and negative access for representative endpoints across all six memory types and agent layers."
+            }
+          ],
+          "rationale": "Only a subset of operations and scoped/nested IDs is exercised; the full route matrix remains open."
+        },
+        "security_access": {
+          "status": "NEEDS_VERIFICATION",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Selected cross-account reads and mutations are denied for all six memory type setup paths and agent memory associations."
+            }
+          ],
+          "rationale": "No independent security review or exhaustive per-operation/scoped nested ID authorization matrix was completed."
+        },
+        "testing": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Fresh loopback PostgreSQL HTTP integration test passed for selected all-type memory and agent scenarios."
+            }
+          ],
+          "rationale": "Coverage is representative and does not include authenticated browser E2E or every resource/action/scope combination."
+        }
+      }
+    },
+    {
+      "id": "FR-266",
+      "assessment": {
+        "status": "IN_REVIEW",
+        "finding": "PARTIAL",
+        "summary": "Fake S3-compatible HTTP storage was used only with synthetic content. The expanded runtime test verified owner presigned upload URL creation and PUT, synchronous upload completion, async task enqueue/processing, owner download URL and denial for foreign user/parent/object keys. It also tests stored-file/task list and delete paths. Parent ownership is now checked before HEAD/GET, and stored object keys are validated before download signing or deletion. Browser-direct UI, expiry/revocation, a provider-backed S3 integration and the complete document endpoint matrix remain open.",
+        "evidence": [
+          {
+            "kind": "TEST",
+            "path": "backend/internal/server/isolation_integration_test.go",
+            "detail": "Disposable PostgreSQL and local fake S3 HTTP service verified positive and negative presigned upload, PUT, sync/async completion, task status, download URL, file listing/delete and foreign object-key cases."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/memory/files.go",
+            "detail": "Sync completion and async enqueue resolve owned instance before object HEAD; workers validate owned instance and object-key prefix before object GET."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/memory/stored_files.go",
+            "detail": "Download URL issuance and deletion refuse stored object keys outside the authenticated account and parent-instance prefix."
+          },
+          {
+            "kind": "DOCUMENTATION",
+            "path": "docs/product/FR-264-266-isolation-review.md",
+            "detail": "Describes the fake-storage lifecycle tested and explicitly distinguishes it from provider/browser coverage."
+          }
+        ],
+        "open_questions": [
+          "Run authenticated browser E2E for document and direct-upload surfaces and a provider-backed S3 test if a safe isolated provider is available.",
+          "Test expiry/revocation, all source/task/file nested IDs and cross-account delete/bulk-delete behavior more exhaustively; get independent security review."
+        ],
+        "owner_decision_required": false
+      },
+      "implementation": {
+        "database": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Existing migration schema was exercised with synthetic file/task rows in a disposable PostgreSQL database; no schema change was made."
+            }
+          ],
+          "rationale": "The application metadata paths were runtime-tested; object lifecycle, RLS and all document SQL paths are not covered."
+        },
+        "backend": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/memory/files.go",
+              "detail": "Instance ownership is resolved before HEAD/GET or task creation, and worker execution validates the task parent and key prefix before object access."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/memory/stored_files.go",
+              "detail": "Persisted download/delete object keys must match the owner's instance prefix before signed URL generation or object deletion."
+            },
+            {
+              "kind": "CODE",
+              "path": "backend/internal/memory/wiki_service.go",
+              "detail": "Wiki source deletion filters original object keys through the authenticated owner/instance prefix."
+            }
+          ],
+          "rationale": "The discovered object access ordering and key checks are covered; broader lifecycle/race/provider behavior is not."
+        },
+        "api": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Authenticated HTTP test covers owner presign, upload, completion, async task and download plus foreign-owner denial on representative file/task routes."
+            }
+          ],
+          "rationale": "Not every document/source/task identifier or browser upload flow was exercised."
+        },
+        "platform_superadmin": {
+          "status": "NEEDS_VERIFICATION",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Synthetic superadmin instance and agent metadata APIs are tested, but object-storage settings UI/API and file-content administrative access are not."
+            }
+          ],
+          "rationale": "The platform admin's document/object-storage browser/API surface has not been independently reviewed."
+        },
+        "security_access": {
+          "status": "NEEDS_VERIFICATION",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Fake S3 tests demonstrate denial before object HEAD for foreign parent/key and denial of foreign download URL; provider/browser coverage remains open."
+            }
+          ],
+          "rationale": "No independent security review, signed-URL expiry/revocation check or exhaustive resource matrix was completed."
+        },
+        "testing": {
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/server/isolation_integration_test.go",
+              "detail": "Fresh disposable PostgreSQL integration test and in-process synthetic S3 server passed sync and async lifecycle scenarios."
+            }
+          ],
+          "rationale": "Fake S3 does not replace provider-backed/browser E2E and only representative resource IDs are covered."
+        }
+      }
+    }
+  ]
+}

@@ -116,6 +116,18 @@ func (s *Service) DeleteWikiSource(ctx context.Context, userID, instanceID, sour
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
+	var sourceExists bool
+	if err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM wiki_sources w
+			INNER JOIN memory_instances m ON m.id = w.instance_id AND m.user_id = $3
+			WHERE w.id = $1 AND w.instance_id = $2
+		)`, sourceID, instanceID, userID).Scan(&sourceExists); err != nil {
+		return err
+	}
+	if !sourceExists {
+		return ErrNotFound
+	}
 	_, _ = s.pool.Exec(ctx, `
 		DELETE FROM memory_file_attachments a
 		USING memory_stored_files f, memory_instances m

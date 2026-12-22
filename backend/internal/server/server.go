@@ -148,7 +148,7 @@ func New(opts Options) http.Handler {
 	wikiH := handler.NewWiki(memSvc)
 	ragH := handler.NewRag(memSvc)
 	agentsH := handler.NewAgents(agentSvc)
-	authDeps := appmw.AuthDeps{Cfg: opts.Config, Users: userRepo, Keys: keyRepo}
+	authDeps := appmw.AuthDeps{Cfg: opts.Config, Users: userRepo, Keys: keyRepo, Audit: auditRepo}
 	authRoute := appmw.Authenticate(authDeps)
 
 	r.Route("/api/v1", func(r chi.Router) {

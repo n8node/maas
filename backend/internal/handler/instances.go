@@ -1147,10 +1147,10 @@ func (h *Instances) SyncSources(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
 		"results": results,
 		"summary": map[string]any{
-			"created":       out.Summary.Created,
-			"updated":       out.Summary.Updated,
-			"skipped":       out.Summary.Skipped,
-			"deleted":       out.Summary.Deleted,
+			"created":         out.Summary.Created,
+			"updated":         out.Summary.Updated,
+			"skipped":         out.Summary.Skipped,
+			"deleted":         out.Summary.Deleted,
 			"tokens_consumed": out.Summary.TokensConsumed,
 		},
 	}})
@@ -1194,6 +1194,13 @@ func (h *Instances) ListSourceChunks(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid source id")
 		return
 	}
+	if _, err := h.svc.Get(r.Context(), p.UserID, iid); errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	} else if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+		return
+	}
 	limit := 20
 	if v := r.URL.Query().Get("limit"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -1207,6 +1214,10 @@ func (h *Instances) ListSourceChunks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rows, total, err := h.svc.ListChunksBySource(r.Context(), p.UserID, iid, sid, limit, offset)
+	if errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "source not found")
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -1248,6 +1259,13 @@ func (h *Instances) DeleteChunk(w http.ResponseWriter, r *http.Request) {
 	cid, err := uuid.Parse(chi.URLParam(r, "chunkId"))
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid chunk id")
+		return
+	}
+	if _, err := h.svc.Get(r.Context(), p.UserID, iid); errors.Is(err, memory.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	} else if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
 	err = h.svc.DeleteChunk(r.Context(), p.UserID, iid, cid)
