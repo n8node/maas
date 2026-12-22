@@ -14,16 +14,18 @@ import (
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/config"
+	"github.com/n8node/maas/backend/internal/email"
 	"github.com/n8node/maas/backend/internal/repository"
 )
 
 type Auth struct {
-	cfg       *config.Config
-	users     *repository.UserRepo
-	billing   *billing.Service
-	platform  *repository.PlatformSettingsRepo
-	jwtTTL    time.Duration
-	jwtSecret []byte
+	cfg          *config.Config
+	users        *repository.UserRepo
+	billing      *billing.Service
+	platform     *repository.PlatformSettingsRepo
+	jwtTTL       time.Duration
+	jwtSecret    []byte
+	verification *email.VerificationService
 }
 
 func NewAuth(cfg *config.Config, users *repository.UserRepo, billing *billing.Service, platform *repository.PlatformSettingsRepo) *Auth {
@@ -36,6 +38,8 @@ func NewAuth(cfg *config.Config, users *repository.UserRepo, billing *billing.Se
 		jwtSecret: []byte(cfg.JWTSecret),
 	}
 }
+
+func (h *Auth) SetEmailVerification(service *email.VerificationService) { h.verification = service }
 
 type registerReq struct {
 	Email    string `json:"email"`
@@ -117,6 +121,12 @@ func (h *Auth) Register(w http.ResponseWriter, r *http.Request) {
 	res.Data.AccessToken = token
 	res.Data.TokenType = "Bearer"
 	res.Data.ExpiresIn = int64(h.jwtTTL.Seconds())
+	if h.verification != nil && h.verification.Configured() {
+		if err := h.verification.Request(r.Context(), u.ID); err != nil {
+			WriteError(w, http.StatusServiceUnavailable, "EMAIL_DELIVERY_FAILED", "account created but email verification could not be sent; sign in and retry verification")
+			return
+		}
+	}
 	WriteJSON(w, http.StatusCreated, res)
 }
 
@@ -172,6 +182,52 @@ func (h *Auth) Login(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, res)
 }
 
+func (h *Auth) RequestEmailVerification(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	if h.verification == nil || !h.verification.Configured() {
+		WriteError(w, http.StatusServiceUnavailable, "EMAIL_NOT_CONFIGURED", "email verification delivery is not configured")
+		return
+	}
+	if p.EmailVerified {
+		WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"verified": true}})
+		return
+	}
+	if err := h.verification.Request(r.Context(), p.UserID); errors.Is(err, email.ErrVerificationRate) {
+		WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error())
+		return
+	} else if err != nil {
+		WriteError(w, http.StatusServiceUnavailable, "EMAIL_DELIVERY_FAILED", "could not send verification email")
+		return
+	}
+	WriteJSON(w, http.StatusAccepted, map[string]any{"data": map[string]any{"verification_email_sent": true}})
+}
+
+func (h *Auth) ConfirmEmailVerification(w http.ResponseWriter, r *http.Request) {
+	if h.verification == nil || !h.verification.Configured() {
+		WriteError(w, http.StatusServiceUnavailable, "EMAIL_NOT_CONFIGURED", "email verification delivery is not configured")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	if err := h.verification.Confirm(r.Context(), strings.TrimSpace(body.Token)); errors.Is(err, email.ErrVerificationToken) {
+		WriteError(w, http.StatusBadRequest, "INVALID_TOKEN", err.Error())
+		return
+	} else if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify email")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"verified": true}})
+}
+
 // Me godoc
 // @Summary Current user
 // @Tags auth
@@ -193,9 +249,10 @@ func (h *Auth) Me(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
 			"user": map[string]any{
-				"id":    p.UserID.String(),
-				"email": p.Email,
-				"role":  p.Role,
+				"id":             p.UserID.String(),
+				"email":          p.Email,
+				"role":           p.Role,
+				"email_verified": p.EmailVerified,
 			},
 		},
 	})

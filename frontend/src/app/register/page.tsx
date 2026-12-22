@@ -33,7 +33,10 @@ export default function RegisterPage() {
     try {
       const token = await registerRequest(email.trim(), password);
       setToken(token);
-      router.push(safeInternalNext(new URLSearchParams(window.location.search).get("next")));
+      let requestedNext = new URLSearchParams(window.location.search).get("next");
+      const invitation = sessionStorage.getItem("mnemoniqa_pending_organization_invitation");
+      if (invitation && !requestedNext) requestedNext = "/organizations/accept";
+      router.push(safeInternalNext(requestedNext));
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Registration failed");

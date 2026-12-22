@@ -7,30 +7,31 @@ import (
 )
 
 type Plan struct {
-	ID                   uuid.UUID
-	Name                 string
-	Slug                 string
-	PriceMonthlyUSD      int
-	PriceYearlyUSD       int
-	MaxInstances         int
-	MaxAgents            int
-	APIRequestsPerDay    int
-	MonthlyTokens        int64
-	MaxStorageMB         int64
-	AllowedMemoryTypes   []string
-	GardenerEnabled      bool
-	ReflectiveEnabled    bool
-	BiTemporalEnabled    bool
-	CustomModels         bool
-	PriorityWorkers      bool
-	SupportLevel         string
-	OrganizationsEnabled bool
-	MaxOrganizations     int
-	IsPublic             bool
-	IsArchived           bool
-	SortOrder            int
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	ID                        uuid.UUID
+	Name                      string
+	Slug                      string
+	PriceMonthlyUSD           int
+	PriceYearlyUSD            int
+	MaxInstances              int
+	MaxAgents                 int
+	APIRequestsPerDay         int
+	MonthlyTokens             int64
+	MaxStorageMB              int64
+	AllowedMemoryTypes        []string
+	GardenerEnabled           bool
+	ReflectiveEnabled         bool
+	BiTemporalEnabled         bool
+	CustomModels              bool
+	PriorityWorkers           bool
+	SupportLevel              string
+	OrganizationsEnabled      bool
+	MaxOrganizations          int
+	MaxMembersPerOrganization int
+	IsPublic                  bool
+	IsArchived                bool
+	SortOrder                 int
+	CreatedAt                 time.Time
+	UpdatedAt                 time.Time
 }
 
 type Subscription struct {

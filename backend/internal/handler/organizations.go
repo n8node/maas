@@ -44,6 +44,10 @@ func (h *Organizations) Create(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
+	if !p.EmailVerified {
+		WriteError(w, http.StatusForbidden, "EMAIL_UNVERIFIED", "verify your email address before accepting organization invitations")
+		return
+	}
 	var body struct {
 		Name string `json:"name"`
 	}
@@ -160,12 +164,13 @@ func (h *Organizations) CreateInvitation(w http.ResponseWriter, r *http.Request)
 	}
 	var body struct {
 		Email string `json:"email"`
+		Role  string `json:"role"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	invitation, token, err := h.svc.CreateInvitation(r.Context(), p.UserID, id, body.Email)
+	invitation, _, err := h.svc.CreateInvitation(r.Context(), p.UserID, id, body.Email, body.Role)
 	switch {
 	case errors.Is(err, organization.ErrNotFound):
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "organization or member not found")
@@ -175,14 +180,94 @@ func (h *Organizations) CreateInvitation(w http.ResponseWriter, r *http.Request)
 		WriteError(w, http.StatusConflict, "CONFLICT", err.Error())
 	case errors.Is(err, organization.ErrAlreadyMember):
 		WriteError(w, http.StatusConflict, "CONFLICT", err.Error())
+	case errors.Is(err, organization.ErrMemberLimit):
+		WriteError(w, http.StatusConflict, "MEMBER_LIMIT_REACHED", err.Error())
 	case errors.Is(err, organization.ErrInvalidInput):
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 	case err != nil:
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not create invitation")
 	default:
-		// The bearer token is returned once. Only its SHA-256 digest is persisted.
-		WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"invitation": invitation, "token": token}})
+		WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{"invitation": invitation}})
 	}
+}
+
+func (h *Organizations) ResendInvitation(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	orgID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	invID, err := uuid.Parse(chi.URLParam(r, "invitationId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid invitation id")
+		return
+	}
+	err = h.svc.ResendInvitation(r.Context(), p.UserID, orgID, invID)
+	if errors.Is(err, organization.ErrNotAllowed) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	}
+	if errors.Is(err, organization.ErrInvitationNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusServiceUnavailable, "EMAIL_DELIVERY_FAILED", "could not resend invitation email")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Organizations) IncomingInvitations(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	items, err := h.svc.IncomingInvitations(r.Context(), p.UserID, p.Email)
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not list invitations")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"invitations": items}})
+}
+
+func (h *Organizations) DeclineInvitation(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	if !p.EmailVerified {
+		WriteError(w, http.StatusForbidden, "EMAIL_UNVERIFIED", organization.ErrEmailUnverified.Error())
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	err := h.svc.DeclineInvitation(r.Context(), p.UserID, p.Email, strings.TrimSpace(body.Token))
+	if errors.Is(err, organization.ErrInvitationNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "invitation is invalid, revoked, expired, or already used")
+		return
+	}
+	if errors.Is(err, organization.ErrInvitationEmail) || errors.Is(err, organization.ErrEmailUnverified) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not decline invitation")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Organizations) RevokeInvitation(w http.ResponseWriter, r *http.Request) {
@@ -223,6 +308,10 @@ func (h *Organizations) AcceptInvitation(w http.ResponseWriter, r *http.Request)
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
+	if !p.EmailVerified {
+		WriteError(w, http.StatusForbidden, "EMAIL_UNVERIFIED", organization.ErrEmailUnverified.Error())
+		return
+	}
 	var body struct {
 		Token string `json:"token"`
 	}
@@ -239,6 +328,18 @@ func (h *Organizations) AcceptInvitation(w http.ResponseWriter, r *http.Request)
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
 		return
 	}
+	if errors.Is(err, organization.ErrEmailUnverified) {
+		WriteError(w, http.StatusForbidden, "EMAIL_UNVERIFIED", err.Error())
+		return
+	}
+	if errors.Is(err, organization.ErrInvitationExpired) {
+		WriteError(w, http.StatusGone, "INVITATION_EXPIRED", err.Error())
+		return
+	}
+	if errors.Is(err, organization.ErrMemberLimit) {
+		WriteError(w, http.StatusConflict, "MEMBER_LIMIT_REACHED", err.Error())
+		return
+	}
 	if errors.Is(err, organization.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "organization or user is not active")
 		return
@@ -248,6 +349,147 @@ func (h *Organizations) AcceptInvitation(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"organization_id": organizationID.String()}})
+}
+
+func (h *Organizations) UpdateMemberRole(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	orgID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	targetID, err := uuid.Parse(chi.URLParam(r, "userId"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid user id")
+		return
+	}
+	var body struct {
+		Role string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	err = h.svc.UpdateMemberRole(r.Context(), p.UserID, orgID, targetID, strings.TrimSpace(body.Role))
+	if errors.Is(err, organization.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		return
+	}
+	if errors.Is(err, organization.ErrNotAllowed) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Organizations) RemoveMember(w http.ResponseWriter, r *http.Request) {
+	h.memberAccessMutation(w, r, false)
+}
+func (h *Organizations) Leave(w http.ResponseWriter, r *http.Request) {
+	h.memberAccessMutation(w, r, true)
+}
+func (h *Organizations) memberAccessMutation(w http.ResponseWriter, r *http.Request, leaving bool) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	orgID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	targetID := p.UserID
+	if !leaving {
+		targetID, err = uuid.Parse(chi.URLParam(r, "userId"))
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid user id")
+			return
+		}
+	}
+	if leaving {
+		err = h.svc.Leave(r.Context(), p.UserID, orgID)
+	} else {
+		err = h.svc.RemoveMember(r.Context(), p.UserID, orgID, targetID)
+	}
+	if errors.Is(err, organization.ErrLastOwner) {
+		WriteError(w, http.StatusConflict, "OWNER_REQUIRED", err.Error())
+		return
+	}
+	if errors.Is(err, organization.ErrNotAllowed) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	}
+	if errors.Is(err, organization.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update organization membership")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Organizations) SetInvitationExpiry(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	var body struct {
+		Days int `json:"days"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	err = h.svc.SetInvitationExpiry(r.Context(), p.UserID, id, body.Days)
+	if errors.Is(err, organization.ErrNotAllowed) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"days": body.Days}})
+}
+
+func (h *Organizations) InvitationExpiry(w http.ResponseWriter, r *http.Request) {
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	days, err := h.svc.InvitationExpiryDays(r.Context(), p.UserID, id)
+	if errors.Is(err, organization.ErrNotAllowed) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load invitation expiry")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"days": days}})
 }
 
 func (h *Organizations) Update(w http.ResponseWriter, r *http.Request) {
@@ -322,6 +564,24 @@ func (h *Organizations) AdminList(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"organizations": metadata, "total": total, "limit": limit, "offset": offset}})
+}
+
+func (h *Organizations) AdminDetails(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	details, err := h.svc.AdminDetails(r.Context(), id)
+	if errors.Is(err, organization.ErrNotFound) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "organization not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load organization metadata")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": details})
 }
 
 func (h *Organizations) AdminSetStatus(w http.ResponseWriter, r *http.Request) {

@@ -33,7 +33,10 @@ export default function LoginPage() {
     try {
       const token = await loginRequest(email.trim(), password);
       setToken(token);
-      const nextPath = safeInternalNext(new URLSearchParams(window.location.search).get("next"));
+      let requestedNext = new URLSearchParams(window.location.search).get("next");
+      const invitation = sessionStorage.getItem("mnemoniqa_pending_organization_invitation");
+      if (invitation && !requestedNext) requestedNext = "/organizations/accept";
+      const nextPath = safeInternalNext(requestedNext);
       router.push(nextPath);
       router.refresh();
     } catch (err) {

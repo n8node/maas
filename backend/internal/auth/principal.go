@@ -14,6 +14,7 @@ type Principal struct {
 	UserID             uuid.UUID
 	Email              string
 	Role               string
+	EmailVerified      bool
 	ImpersonatorUserID *uuid.UUID // set when JWT was issued via admin impersonation
 }
 

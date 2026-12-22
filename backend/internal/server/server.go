@@ -14,6 +14,7 @@ import (
 	"github.com/n8node/maas/backend/internal/agent"
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/config"
+	"github.com/n8node/maas/backend/internal/email"
 	"github.com/n8node/maas/backend/internal/handler"
 	"github.com/n8node/maas/backend/internal/mcpconnect"
 	"github.com/n8node/maas/backend/internal/memory"
@@ -63,6 +64,13 @@ func New(opts Options) http.Handler {
 	auditRepo := repository.NewAdminAuditRepo(opts.Pool)
 	promoRepo := repository.NewPromocodeRepo(opts.Pool)
 	authH := handler.NewAuth(opts.Config, userRepo, bill, platformRepo)
+	mailSender, mailErr := email.NewSMTPSender(opts.Config)
+	if mailErr != nil && opts.Logger != nil {
+		opts.Logger.Error("email sender configuration invalid", slog.Any("err", mailErr))
+	}
+	if mailErr == nil && mailSender != nil {
+		authH.SetEmailVerification(email.NewVerificationService(opts.Pool, mailSender, opts.Config.PublicAppURL))
+	}
 	objStore := objectstore.NewClient(opts.Pool, opts.Config.JWTSecret)
 	adm := handler.NewAdmin(opts.Config, opts.Pool, userRepo, bill, auditRepo, promoRepo, platformRepo, objStore)
 	keysH := handler.NewAPIKeys(opts.Config, keyRepo)
@@ -146,7 +154,7 @@ func New(opts Options) http.Handler {
 	instH := handler.NewInstances(memSvc)
 	storedFilesH := handler.NewStoredFiles(memSvc)
 	webhooksH := handler.NewWebhooks(opts.Pool)
-	organizationsH := handler.NewOrganizations(organization.NewService(opts.Pool), auditRepo)
+	organizationsH := handler.NewOrganizations(organization.NewService(opts.Pool, organization.WithEmailSender(mailSender, opts.Config.PublicAppURL)), auditRepo)
 	wikiH := handler.NewWiki(memSvc)
 	ragH := handler.NewRag(memSvc)
 	agentsH := handler.NewAgents(agentSvc)
@@ -163,7 +171,9 @@ func New(opts Options) http.Handler {
 
 		r.Post("/auth/register", authH.Register)
 		r.Post("/auth/login", authH.Login)
+		r.Post("/auth/email-verification/confirm", authH.ConfirmEmailVerification)
 		r.With(authRoute).Get("/auth/me", authH.Me)
+		r.With(authRoute).Post("/auth/email-verification/request", authH.RequestEmailVerification)
 		r.With(authRoute).Get("/api-keys", keysH.List)
 		r.With(authRoute).Post("/api-keys", keysH.Create)
 		r.With(authRoute).Delete("/api-keys/{id}", keysH.Delete)
@@ -181,10 +191,18 @@ func New(opts Options) http.Handler {
 			r.Get("/", organizationsH.List)
 			r.Post("/", organizationsH.Create)
 			r.Post("/invitations/accept", organizationsH.AcceptInvitation)
+			r.Get("/invitations/incoming", organizationsH.IncomingInvitations)
+			r.Post("/invitations/decline", organizationsH.DeclineInvitation)
 			r.Get("/{id}/members", organizationsH.Members)
 			r.Get("/{id}/invitations", organizationsH.Invitations)
 			r.Post("/{id}/invitations", organizationsH.CreateInvitation)
+			r.Post("/{id}/invitations/{invitationId}/resend", organizationsH.ResendInvitation)
 			r.Delete("/{id}/invitations/{invitationId}", organizationsH.RevokeInvitation)
+			r.Get("/{id}/invitation-expiry", organizationsH.InvitationExpiry)
+			r.Put("/{id}/invitation-expiry", organizationsH.SetInvitationExpiry)
+			r.Patch("/{id}/members/{userId}", organizationsH.UpdateMemberRole)
+			r.Delete("/{id}/members/{userId}", organizationsH.RemoveMember)
+			r.Post("/{id}/leave", organizationsH.Leave)
 			r.Get("/{id}", organizationsH.Get)
 			r.Patch("/{id}", organizationsH.Update)
 			r.Post("/{id}/archive", organizationsH.Archive)
@@ -340,6 +358,7 @@ func New(opts Options) http.Handler {
 			r.Patch("/plans/{id}", billAdm.UpdatePlan)
 			r.Delete("/plans/{id}", billAdm.DeletePlan)
 			r.Get("/organizations", organizationsH.AdminList)
+			r.Get("/organizations/{id}", organizationsH.AdminDetails)
 			r.Patch("/organizations/{id}", organizationsH.AdminRename)
 			r.Patch("/organizations/{id}/status", organizationsH.AdminSetStatus)
 			r.Get("/packages", billAdm.ListPackages)

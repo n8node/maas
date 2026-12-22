@@ -113,7 +113,7 @@ func tryBearer(r *http.Request, secret []byte, users *repository.UserRepo) (*aut
 	if u.Status == "blocked" {
 		return nil, false
 	}
-	pr := &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role, ImpersonatorUserID: impersonatorID}
+	pr := &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role, EmailVerified: u.EmailVerified, ImpersonatorUserID: impersonatorID}
 	return pr, true
 }
 
@@ -150,7 +150,7 @@ func tryAPIKey(r *http.Request, d AuthDeps) (*auth.Principal, bool) {
 	if u.Status == "blocked" {
 		return nil, false
 	}
-	return &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role}, true
+	return &auth.Principal{UserID: u.ID, Email: u.Email, Role: u.Role, EmailVerified: u.EmailVerified}, true
 }
 
 func writeJSONErr(w http.ResponseWriter, status int, code, msg string) {

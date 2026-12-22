@@ -296,22 +296,23 @@ func (a *BillingAdmin) ListPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 type planBody struct {
-	Name                 string   `json:"name"`
-	Slug                 string   `json:"slug"`
-	PriceMonthlyUSD      int      `json:"price_monthly_usd"`
-	PriceYearlyUSD       int      `json:"price_yearly_usd"`
-	MaxInstances         int      `json:"max_instances"`
-	MaxAgents            int      `json:"max_agents"`
-	APIRequestsPerDay    int      `json:"api_requests_per_day"`
-	MonthlyTokens        int64    `json:"monthly_tokens"`
-	MaxStorageMB         int64    `json:"max_storage_mb"`
-	AllowedMemoryTypes   []string `json:"allowed_memory_types"`
-	GardenerEnabled      bool     `json:"gardener_enabled"`
-	OrganizationsEnabled *bool    `json:"organizations_enabled"`
-	MaxOrganizations     *int     `json:"max_organizations"`
-	SortOrder            int      `json:"sort_order"`
-	IsPublic             bool     `json:"is_public"`
-	IsArchived           bool     `json:"is_archived"`
+	Name                      string   `json:"name"`
+	Slug                      string   `json:"slug"`
+	PriceMonthlyUSD           int      `json:"price_monthly_usd"`
+	PriceYearlyUSD            int      `json:"price_yearly_usd"`
+	MaxInstances              int      `json:"max_instances"`
+	MaxAgents                 int      `json:"max_agents"`
+	APIRequestsPerDay         int      `json:"api_requests_per_day"`
+	MonthlyTokens             int64    `json:"monthly_tokens"`
+	MaxStorageMB              int64    `json:"max_storage_mb"`
+	AllowedMemoryTypes        []string `json:"allowed_memory_types"`
+	GardenerEnabled           bool     `json:"gardener_enabled"`
+	OrganizationsEnabled      *bool    `json:"organizations_enabled"`
+	MaxOrganizations          *int     `json:"max_organizations"`
+	MaxMembersPerOrganization *int     `json:"max_members_per_organization"`
+	SortOrder                 int      `json:"sort_order"`
+	IsPublic                  bool     `json:"is_public"`
+	IsArchived                bool     `json:"is_archived"`
 }
 
 func (a *BillingAdmin) CreatePlan(w http.ResponseWriter, r *http.Request) {
@@ -341,13 +342,26 @@ func (a *BillingAdmin) CreatePlan(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "max_organizations cannot be negative")
 		return
 	}
+	maxMembers := 0
+	if body.MaxMembersPerOrganization != nil {
+		maxMembers = *body.MaxMembersPerOrganization
+	}
+	if maxMembers < 0 {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "max_members_per_organization cannot be negative")
+		return
+	}
+	if body.MaxMembersPerOrganization != nil && *body.MaxMembersPerOrganization < 0 {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "max_members_per_organization cannot be negative")
+		return
+	}
 	organizationsEnabled := body.OrganizationsEnabled != nil && *body.OrganizationsEnabled
 	id, err := a.svc.AdminCreatePlan(r.Context(), billing.PlanUpsert{
 		Name: body.Name, Slug: body.Slug, PriceMonthlyUSD: body.PriceMonthlyUSD, PriceYearlyUSD: body.PriceYearlyUSD,
 		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, APIRequestsPerDay: body.APIRequestsPerDay, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		OrganizationsEnabled: &organizationsEnabled, MaxOrganizations: &maxOrganizations,
-		SortOrder: body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
+		MaxMembersPerOrganization: &maxMembers,
+		SortOrder:                 body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	})
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -384,12 +398,17 @@ func (a *BillingAdmin) UpdatePlan(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "max_organizations cannot be negative")
 		return
 	}
+	if body.MaxMembersPerOrganization != nil && *body.MaxMembersPerOrganization < 0 {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "max_members_per_organization cannot be negative")
+		return
+	}
 	if err := a.svc.AdminUpdatePlan(r.Context(), id, billing.PlanUpsert{
 		Name: body.Name, Slug: body.Slug, PriceMonthlyUSD: body.PriceMonthlyUSD, PriceYearlyUSD: body.PriceYearlyUSD,
 		MaxInstances: body.MaxInstances, MaxAgents: body.MaxAgents, APIRequestsPerDay: body.APIRequestsPerDay, MonthlyTokens: body.MonthlyTokens, MaxStorageMB: body.MaxStorageMB,
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		OrganizationsEnabled: body.OrganizationsEnabled, MaxOrganizations: body.MaxOrganizations,
-		SortOrder: body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
+		MaxMembersPerOrganization: body.MaxMembersPerOrganization,
+		SortOrder:                 body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	}); err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return

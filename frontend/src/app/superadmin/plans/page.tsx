@@ -28,6 +28,7 @@ function emptyPayload(): PlanUpsertPayload {
     gardener_enabled: false,
     organizations_enabled: false,
     max_organizations: 0,
+    max_members_per_organization: 0,
     sort_order: 0,
     is_public: true,
     is_archived: false,
@@ -49,6 +50,7 @@ function dtoToPayload(p: PlanDTO): PlanUpsertPayload {
     gardener_enabled: !!p.gardener_enabled,
     organizations_enabled: !!p.organizations_enabled,
     max_organizations: p.max_organizations ?? 0,
+    max_members_per_organization: p.max_members_per_organization ?? 0,
     sort_order: p.sort_order,
     is_public: p.is_public,
     is_archived: p.is_archived,
@@ -207,7 +209,7 @@ export default function SuperadminPlansPage() {
                     <span className="ml-1 rounded bg-success-bg px-1.5 py-0.5 text-success-text">gardener</span>
                   ) : null}
                   {p.organizations_enabled ? (
-                    <span className="ml-1 rounded bg-accent-bg px-1.5 py-0.5 text-accent">organizations · {p.max_organizations > 0 ? p.max_organizations : "unlimited"}</span>
+                    <span className="ml-1 rounded bg-accent-bg px-1.5 py-0.5 text-accent">organizations · {p.max_organizations > 0 ? p.max_organizations : "unlimited"} · {p.max_members_per_organization > 0 ? `${p.max_members_per_organization} members` : "unlimited members"}</span>
                   ) : null}
                 </td>
                 <td className="px-4 py-3">
@@ -334,6 +336,17 @@ export default function SuperadminPlansPage() {
                     onChange={(e) => setDraft((d) => ({ ...d, max_organizations: Number(e.target.value) || 0 }))}
                   />
                 </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-muted">Maximum members per organization (includes the owner; 0 = Unlimited)</label>
+                <input
+                  type="number"
+                  min={0}
+                  disabled={!draft.organizations_enabled}
+                  className="h-[34px] w-full rounded-lg border border-border2 px-3 text-[13px] text-ink disabled:bg-bg2 disabled:text-subtle"
+                  value={draft.max_members_per_organization}
+                  onChange={(e) => setDraft((d) => ({ ...d, max_members_per_organization: Number(e.target.value) || 0 }))}
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs text-muted">API requests / day</label>

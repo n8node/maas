@@ -11,6 +11,7 @@ type User struct {
 	Email        string
 	Role         string
 	Status       string
+	EmailVerified bool
 	PasswordHash string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time

@@ -37,7 +37,7 @@ export async function registerRequest(email: string, password: string): Promise<
   return data.data.access_token;
 }
 
-export type MeUser = { id: string; email: string; role: string };
+export type MeUser = { id: string; email: string; role: string; email_verified: boolean };
 
 export async function meRequest(token: string): Promise<MeUser> {
   const res = await fetch(`${API_BASE}/auth/me`, {
@@ -56,7 +56,20 @@ export async function meRequest(token: string): Promise<MeUser> {
     id: String(o.id ?? ""),
     email: typeof o.email === "string" ? o.email : "",
     role: typeof o.role === "string" ? o.role : "user",
+    email_verified: Boolean(o.email_verified),
   };
+}
+
+export async function requestEmailVerification(token: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/auth/email-verification/request`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Could not send verification email");
+}
+
+export async function confirmEmailVerification(token: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/auth/email-verification/confirm`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+  const data = (await parseJson(res)) as Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Could not verify email address");
 }
 
 export type SubscriptionDTO = {
@@ -87,6 +100,7 @@ export type PlanDTO = {
   support_level: string;
   organizations_enabled: boolean;
   max_organizations: number;
+  max_members_per_organization: number;
   is_public: boolean;
   is_archived: boolean;
   sort_order: number;
@@ -352,6 +366,7 @@ export type PlanUpsertPayload = {
   gardener_enabled: boolean;
   organizations_enabled: boolean;
   max_organizations: number;
+  max_members_per_organization: number;
   sort_order: number;
   is_public: boolean;
   is_archived: boolean;
@@ -365,6 +380,7 @@ export type OrganizationDTO = {
   role: "owner" | "admin" | "member" | string;
   status: string;
   member_count: number;
+  created_by?: string;
   created_at: string;
   updated_at: string;
 };
@@ -378,10 +394,31 @@ export type OrganizationMemberDTO = {
 
 export type OrganizationInvitationDTO = {
   id: string;
+  organization_id: string;
+  organization_name?: string;
   email: string;
   role: string;
   status: string;
+  invited_by?: string;
   created_at: string;
+  expires_at: string;
+  resend_count: number;
+};
+
+export type OrganizationAdminDetailsDTO = {
+  organization: OrganizationDTO;
+  owner_email: string;
+  owner_id: string | null;
+  member_count: number;
+  pending_invitation_count: number;
+  resource_counts: { instances: number; agents: number; files: number };
+  plan_name: string | null;
+  organizations_enabled: boolean;
+  max_organizations: number;
+  max_members_per_organization: number;
+  invitation_expiry_days: number;
+  members: OrganizationMemberDTO[];
+  invitations: OrganizationInvitationDTO[];
 };
 
 export type OrganizationAccessDTO = {
@@ -444,11 +481,15 @@ export async function organizationInvitations(token: string, id: string): Promis
   return result.invitations;
 }
 
-export async function organizationCreateInvitation(token: string, id: string, email: string): Promise<{ invitation: OrganizationInvitationDTO; token: string }> {
+export async function organizationCreateInvitation(token: string, id: string, email: string, role: "admin" | "member" = "member"): Promise<{ invitation: OrganizationInvitationDTO }> {
   return organizationRequest(token, `/${encodeURIComponent(id)}/invitations`, {
     method: "POST",
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ email, role }),
   });
+}
+
+export async function organizationResendInvitation(token: string, id: string, invitationId: string): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/invitations/${encodeURIComponent(invitationId)}/resend`, { method: "POST" });
 }
 
 export async function organizationRevokeInvitation(token: string, id: string, invitationId: string): Promise<void> {
@@ -463,7 +504,44 @@ export async function organizationAcceptInvitation(token: string, invitationToke
   return result.organization_id;
 }
 
+export async function organizationDeclineInvitation(token: string, invitationToken: string): Promise<void> {
+  await organizationRequest<unknown>(token, "/invitations/decline", { method: "POST", body: JSON.stringify({ token: invitationToken }) });
+}
+
+export async function organizationIncomingInvitations(token: string): Promise<OrganizationInvitationDTO[]> {
+  const result = await organizationRequest<{ invitations: OrganizationInvitationDTO[] }>(token, "/invitations/incoming");
+  return result.invitations;
+}
+
+export async function organizationUpdateMemberRole(token: string, id: string, userId: string, role: "admin" | "member"): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: "PATCH", body: JSON.stringify({ role }) });
+}
+
+export async function organizationRemoveMember(token: string, id: string, userId: string): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/members/${encodeURIComponent(userId)}`, { method: "DELETE" });
+}
+
+export async function organizationLeave(token: string, id: string): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/leave`, { method: "POST" });
+}
+
+export async function organizationInvitationExpiry(token: string, id: string): Promise<number> {
+  const result = await organizationRequest<{ days: number }>(token, `/${encodeURIComponent(id)}/invitation-expiry`);
+  return result.days;
+}
+
+export async function organizationSetInvitationExpiry(token: string, id: string, days: number): Promise<void> {
+  await organizationRequest<unknown>(token, `/${encodeURIComponent(id)}/invitation-expiry`, { method: "PUT", body: JSON.stringify({ days }) });
+}
+
 export type AdminOrganizationDTO = Pick<OrganizationDTO, "id" | "name" | "status" | "role" | "member_count" | "created_at" | "updated_at">;
+
+export async function adminOrganizationDetails(token: string, id: string): Promise<OrganizationAdminDetailsDTO> {
+  const res = await fetch(`${API_BASE}/admin/organizations/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as ApiEnvelope<OrganizationAdminDetailsDTO> & Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to load organization details");
+  return data.data;
+}
 
 export async function adminOrganizations(token: string, params: { q?: string; limit?: number; offset?: number } = {}): Promise<{ organizations: AdminOrganizationDTO[]; total: number }> {
   const query = new URLSearchParams();

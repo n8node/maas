@@ -624,7 +624,7 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		       p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
 		       p.api_requests_per_day, p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
 		       p.gardener_enabled, p.reflective_enabled, p.bi_temporal_enabled,
-		       p.custom_models, p.priority_workers, p.support_level, p.organizations_enabled, p.max_organizations,
+	       p.custom_models, p.priority_workers, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
 		       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
 		FROM subscriptions s
 		JOIN plans p ON p.id = s.plan_id
@@ -635,7 +635,7 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
 		&plan.APIRequestsPerDay, &plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
 		&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
-		&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations,
+		&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations, &plan.MaxMembersPerOrganization,
 		&plan.IsPublic, &plan.IsArchived, &plan.SortOrder, &plan.CreatedAt, &plan.UpdatedAt,
 	)
 	if err != nil {
@@ -790,7 +790,7 @@ func (s *Service) ListPlansPublic(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
-		       custom_models, priority_workers, support_level, organizations_enabled, max_organizations, is_public, is_archived, sort_order, created_at, updated_at
+	       custom_models, priority_workers, support_level, organizations_enabled, max_organizations, max_members_per_organization, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans WHERE is_public = true AND is_archived = false ORDER BY sort_order ASC, name ASC`)
 	if err != nil {
 		return nil, err
@@ -803,7 +803,7 @@ func (s *Service) ListPlansAdmin(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
-		       custom_models, priority_workers, support_level, organizations_enabled, max_organizations, is_public, is_archived, sort_order, created_at, updated_at
+	       custom_models, priority_workers, support_level, organizations_enabled, max_organizations, max_members_per_organization, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans ORDER BY sort_order ASC, name ASC`)
 	if err != nil {
 		return nil, err
@@ -820,7 +820,7 @@ func scanPlans(rows pgx.Rows) ([]models.Plan, error) {
 			&p.ID, &p.Name, &p.Slug, &p.PriceMonthlyUSD, &p.PriceYearlyUSD, &p.MaxInstances, &p.MaxAgents,
 			&p.APIRequestsPerDay, &p.MonthlyTokens, &p.MaxStorageMB, &p.AllowedMemoryTypes,
 			&p.GardenerEnabled, &p.ReflectiveEnabled, &p.BiTemporalEnabled,
-			&p.CustomModels, &p.PriorityWorkers, &p.SupportLevel, &p.OrganizationsEnabled, &p.MaxOrganizations,
+			&p.CustomModels, &p.PriorityWorkers, &p.SupportLevel, &p.OrganizationsEnabled, &p.MaxOrganizations, &p.MaxMembersPerOrganization,
 			&p.IsPublic, &p.IsArchived, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -831,26 +831,34 @@ func scanPlans(rows pgx.Rows) ([]models.Plan, error) {
 }
 
 type PlanUpsert struct {
-	Name                 string
-	Slug                 string
-	PriceMonthlyUSD      int
-	PriceYearlyUSD       int
-	MaxInstances         int
-	MaxAgents            int
-	APIRequestsPerDay    int
-	MonthlyTokens        int64
-	MaxStorageMB         int64
-	AllowedMemoryTypes   []string
-	GardenerEnabled      bool
-	OrganizationsEnabled *bool
-	MaxOrganizations     *int
-	SortOrder            int
-	IsPublic             bool
-	IsArchived           bool
+	Name                      string
+	Slug                      string
+	PriceMonthlyUSD           int
+	PriceYearlyUSD            int
+	MaxInstances              int
+	MaxAgents                 int
+	APIRequestsPerDay         int
+	MonthlyTokens             int64
+	MaxStorageMB              int64
+	AllowedMemoryTypes        []string
+	GardenerEnabled           bool
+	OrganizationsEnabled      *bool
+	MaxOrganizations          *int
+	MaxMembersPerOrganization *int
+	SortOrder                 int
+	IsPublic                  bool
+	IsArchived                bool
 }
 
 func (s *Service) AdminCreatePlan(ctx context.Context, in PlanUpsert) (uuid.UUID, error) {
 	var id uuid.UUID
+	maxMembers := 0
+	if in.MaxMembersPerOrganization != nil {
+		maxMembers = *in.MaxMembersPerOrganization
+	}
+	if maxMembers < 0 {
+		return uuid.Nil, errors.New("max_members_per_organization cannot be negative")
+	}
 	organizationsEnabled := false
 	if in.OrganizationsEnabled != nil {
 		organizationsEnabled = *in.OrganizationsEnabled
@@ -860,11 +868,11 @@ func (s *Service) AdminCreatePlan(ctx context.Context, in PlanUpsert) (uuid.UUID
 		maxOrganizations = *in.MaxOrganizations
 	}
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
-			allowed_memory_types, gardener_enabled, organizations_enabled, max_organizations, sort_order, is_public, is_archived)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+	INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
+		allowed_memory_types, gardener_enabled, organizations_enabled, max_organizations, max_members_per_organization, sort_order, is_public, is_archived)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
 		in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,
-		in.AllowedMemoryTypes, in.GardenerEnabled, organizationsEnabled, maxOrganizations, in.SortOrder, in.IsPublic, in.IsArchived,
+		in.AllowedMemoryTypes, in.GardenerEnabled, organizationsEnabled, maxOrganizations, maxMembers, in.SortOrder, in.IsPublic, in.IsArchived,
 	).Scan(&id)
 	return id, err
 }
@@ -876,11 +884,12 @@ func (s *Service) AdminUpdatePlan(ctx context.Context, id uuid.UUID, in PlanUpse
 			max_instances = $6, max_agents = $7, api_requests_per_day = $8, monthly_tokens = $9, max_storage_mb = $10,
 			allowed_memory_types = $11, gardener_enabled = $12,
 			organizations_enabled = COALESCE($13, organizations_enabled), max_organizations = COALESCE($14, max_organizations),
-			sort_order = $15, is_public = $16, is_archived = $17,
+			max_members_per_organization = COALESCE($15, max_members_per_organization),
+			sort_order = $16, is_public = $17, is_archived = $18,
 			updated_at = now()
 		WHERE id = $1`,
 		id, in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,
-		in.AllowedMemoryTypes, in.GardenerEnabled, in.OrganizationsEnabled, in.MaxOrganizations, in.SortOrder, in.IsPublic, in.IsArchived,
+		in.AllowedMemoryTypes, in.GardenerEnabled, in.OrganizationsEnabled, in.MaxOrganizations, in.MaxMembersPerOrganization, in.SortOrder, in.IsPublic, in.IsArchived,
 	)
 	return err
 }
@@ -1189,29 +1198,30 @@ func (s *Service) AdminCountPayingSubs(ctx context.Context) (int64, error) {
 // PlanToJSON maps plan to API shape
 func PlanToJSON(p models.Plan) map[string]any {
 	return map[string]any{
-		"id":                    p.ID.String(),
-		"name":                  p.Name,
-		"slug":                  p.Slug,
-		"price_monthly_usd":     p.PriceMonthlyUSD,
-		"price_yearly_usd":      p.PriceYearlyUSD,
-		"max_instances":         p.MaxInstances,
-		"max_agents":            p.MaxAgents,
-		"api_requests_per_day":  p.APIRequestsPerDay,
-		"monthly_tokens":        p.MonthlyTokens,
-		"max_storage_mb":        p.MaxStorageMB,
-		"allowed_memory_types":  p.AllowedMemoryTypes,
-		"gardener_enabled":      p.GardenerEnabled,
-		"reflective_enabled":    p.ReflectiveEnabled,
-		"bi_temporal_enabled":   p.BiTemporalEnabled,
-		"custom_models":         p.CustomModels,
-		"priority_workers":      p.PriorityWorkers,
-		"support_level":         p.SupportLevel,
-		"organizations_enabled": p.OrganizationsEnabled,
-		"max_organizations":     p.MaxOrganizations,
-		"is_public":             p.IsPublic,
-		"is_archived":           p.IsArchived,
-		"sort_order":            p.SortOrder,
-		"created_at":            p.CreatedAt.UTC().Format(time.RFC3339Nano),
-		"updated_at":            p.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		"id":                           p.ID.String(),
+		"name":                         p.Name,
+		"slug":                         p.Slug,
+		"price_monthly_usd":            p.PriceMonthlyUSD,
+		"price_yearly_usd":             p.PriceYearlyUSD,
+		"max_instances":                p.MaxInstances,
+		"max_agents":                   p.MaxAgents,
+		"api_requests_per_day":         p.APIRequestsPerDay,
+		"monthly_tokens":               p.MonthlyTokens,
+		"max_storage_mb":               p.MaxStorageMB,
+		"allowed_memory_types":         p.AllowedMemoryTypes,
+		"gardener_enabled":             p.GardenerEnabled,
+		"reflective_enabled":           p.ReflectiveEnabled,
+		"bi_temporal_enabled":          p.BiTemporalEnabled,
+		"custom_models":                p.CustomModels,
+		"priority_workers":             p.PriorityWorkers,
+		"support_level":                p.SupportLevel,
+		"organizations_enabled":        p.OrganizationsEnabled,
+		"max_organizations":            p.MaxOrganizations,
+		"max_members_per_organization": p.MaxMembersPerOrganization,
+		"is_public":                    p.IsPublic,
+		"is_archived":                  p.IsArchived,
+		"sort_order":                   p.SortOrder,
+		"created_at":                   p.CreatedAt.UTC().Format(time.RFC3339Nano),
+		"updated_at":                   p.UpdatedAt.UTC().Format(time.RFC3339Nano),
 	}
 }

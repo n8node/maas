@@ -26,20 +26,20 @@ func (r *UserRepo) Create(ctx context.Context, email, passwordHash, role string)
 	id := uuid.New()
 	q := `INSERT INTO users (id, email, password_hash, role, status)
 		VALUES ($1, $2, $3, $4, 'active')
-		RETURNING id, email, password_hash, role, status, created_at, updated_at`
+		RETURNING id, email, password_hash, role, status, created_at, updated_at, (email_verified_at IS NOT NULL)`
 	row := r.pool.QueryRow(ctx, q, id, email, passwordHash, role)
 	var u models.User
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.EmailVerified); err != nil {
 		return nil, fmt.Errorf("insert user: %w", err)
 	}
 	return &u, nil
 }
 
 func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*models.User, error) {
-	q := `SELECT id, email, password_hash, role, COALESCE(status, 'active'), created_at, updated_at FROM users WHERE email = $1`
+	q := `SELECT id, email, password_hash, role, COALESCE(status, 'active'), created_at, updated_at, (email_verified_at IS NOT NULL) FROM users WHERE email = $1`
 	row := r.pool.QueryRow(ctx, q, email)
 	var u models.User
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.EmailVerified); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
@@ -49,10 +49,10 @@ func (r *UserRepo) GetByEmail(ctx context.Context, email string) (*models.User, 
 }
 
 func (r *UserRepo) GetByID(ctx context.Context, id uuid.UUID) (*models.User, error) {
-	q := `SELECT id, email, password_hash, role, COALESCE(status, 'active'), created_at, updated_at FROM users WHERE id = $1`
+	q := `SELECT id, email, password_hash, role, COALESCE(status, 'active'), created_at, updated_at, (email_verified_at IS NOT NULL) FROM users WHERE id = $1`
 	row := r.pool.QueryRow(ctx, q, id)
 	var u models.User
-	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role, &u.Status, &u.CreatedAt, &u.UpdatedAt, &u.EmailVerified); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
