@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
-import { billingMeRequest, isOrganizationMemoryWorkspace, organizationIncomingInvitations, organizationsList, type OrganizationDTO } from "@/lib/api";
+import { billingMeRequest, isOrganizationMemoryWorkspace, listAgents, listInstances, organizationIncomingInvitations, organizationsList, type OrganizationDTO } from "@/lib/api";
 import { listUserSupportTickets, type SupportTicketDTO } from "@/lib/support-api";
 import { getToken } from "@/lib/token";
 
@@ -151,6 +151,7 @@ export function DashboardSidebar({
     href: string;
   } | null>(null);
   const [organizations, setOrganizations] = useState<OrganizationDTO[]>([]);
+  const [workspaceCounts, setWorkspaceCounts] = useState<{ organizationID: string; instances: number; agents: number } | null>(null);
   const [pendingInvitations, setPendingInvitations] = useState(0);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -269,8 +270,35 @@ export function DashboardSidebar({
   }, []);
 
   const activeOrganization = organizations.find((organization) => pathname.startsWith(`/organizations/${organization.id}`)) ?? null;
+  const organizationID = pathname.match(/^\/organizations\/([^/]+)/)?.[1];
+  const organizationRouteID = organizationID === "invitations" || organizationID === "accept" ? null : organizationID ?? null;
   const activeWorkspaceBillingHref = organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/billing` : "/billing";
   const billingActive = pathname === "/billing" || (organizationWorkspaceActive && pathname === activeWorkspaceBillingHref);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token || !organizationRouteID) return;
+    let canceled = false;
+    void Promise.all([listInstances(token).catch(() => []), listAgents(token).catch(() => [])])
+      .then(([instances, agents]) => {
+        if (canceled) return;
+        setWorkspaceCounts({
+          organizationID: organizationRouteID,
+          instances: Array.isArray(instances) ? instances.length : 0,
+          agents: Array.isArray(agents) ? agents.length : 0,
+        });
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [organizationRouteID]);
+
+  const visibleInstanceCount = organizationRouteID && workspaceCounts?.organizationID === organizationRouteID
+    ? workspaceCounts.instances
+    : instanceCount;
+  const visibleAgentCount = organizationRouteID && workspaceCounts?.organizationID === organizationRouteID
+    ? workspaceCounts.agents
+    : agentCount;
 
   const organizationUsageVisible = organizationWorkspaceActive && activeOrganization?.role !== "member";
   const effectiveTokensUsed = organizationWorkspaceActive ? usageFallback?.tokensUsed ?? 0 : tokensUsed ?? usageFallback?.tokensUsed ?? 0;
@@ -332,12 +360,12 @@ export function DashboardSidebar({
         <Link
           href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/instances` : "/instances"}
           className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", instancesActive && "bg-bg2 font-medium text-ink")}
-        >Instances<span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent-bg px-1.5 text-[10px] font-semibold text-accent">{instanceCount}</span></Link>
+        >Instances<span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent-bg px-1.5 text-[10px] font-semibold text-accent">{visibleInstanceCount}</span></Link>
         <Link
           href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/agents` : "/agents"}
           className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", agentsActive && "bg-bg2 font-medium text-ink")}
         >
-          Agents<span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{agentCount}</span>
+          <span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{visibleAgentCount}</span>
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
         <Link href={organizationWorkspaceActive ? "#organization-files-unavailable" : "/files"} aria-disabled={organizationWorkspaceActive} onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined} title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined} className={clsx(organizationWorkspaceActive ? organizationUnavailableClass : "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && filesActive && "bg-bg2 font-medium text-ink")}>Files{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">{storedFilesCount ?? "—"}</span>}</Link>

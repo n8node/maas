@@ -35,7 +35,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
     if (!token) return;
     const organizationPath = isOrganizationMemoryWorkspace();
     const listPromise = listInstances(token).catch(() => []);
-    const agentsPromise = organizationPath ? Promise.resolve([]) : listAgents(token).catch(() => []);
+    const agentsPromise = listAgents(token).catch(() => []);
     Promise.all([listPromise, agentsPromise]).then(([list, agents]) => {
       setInstanceCount(Array.isArray(list) ? list.length : 0);
       setAgentCount(Array.isArray(agents) ? agents.length : 0);

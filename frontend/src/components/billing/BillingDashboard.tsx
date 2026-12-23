@@ -143,7 +143,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
       try {
         const [inst, ag] = await Promise.all([
           listInstances(token).catch(() => []),
-          organizationWorkspace ? Promise.resolve([]) : listAgents(token).catch(() => []),
+          listAgents(token).catch(() => []),
         ]);
         setInstanceCount(Array.isArray(inst) ? inst.length : 0);
         setAgentCount(Array.isArray(ag) ? ag.length : 0);
