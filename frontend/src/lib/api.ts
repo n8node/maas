@@ -1,9 +1,17 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 export const REGISTRATION_VERIFICATION_NOTICE_KEY = "mnemoniqa_registration_verification_notice";
 
+const NEXT_BASE_PATH = "/dashboard";
+
+function appPathname(): string {
+  if (typeof window === "undefined") return "/";
+  const pathname = window.location.pathname;
+  if (pathname === NEXT_BASE_PATH) return "/";
+  return pathname.startsWith(`${NEXT_BASE_PATH}/`) ? pathname.slice(NEXT_BASE_PATH.length) : pathname;
+}
+
 function workspaceOrganizationID(): string | null {
-  if (typeof window === "undefined") return null;
-  const match = window.location.pathname.match(/^\/organizations\/([^/]+)(?:\/|$)/);
+  const match = appPathname().match(/^\/organizations\/([^/]+)(?:\/|$)/);
   if (!match?.[1]) return null;
   try {
     return decodeURIComponent(match[1]);
@@ -1986,7 +1994,7 @@ export function getLastMemoryWorkspace(): MemoryWorkspaceDTO | null {
 }
 
 export function isOrganizationMemoryWorkspace(): boolean {
-  return typeof window !== "undefined" && window.location.pathname.startsWith("/organizations/");
+  return workspaceOrganizationID() !== null;
 }
 
 function normalizeMemoryInstance(raw: unknown): MemoryInstanceDTO {

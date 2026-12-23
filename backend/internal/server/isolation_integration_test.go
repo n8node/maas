@@ -248,6 +248,9 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	if !strings.Contains(string(orgList.body), orgInstanceA) || strings.Contains(string(orgList.body), orgInstanceB) {
 		t.Fatalf("organization member list did not isolate organization resources: %s", orgList.body)
 	}
+	if strings.Contains(string(orgList.body), instanceA) || strings.Contains(string(orgList.body), instancesByType["wiki"]) {
+		t.Fatalf("organization list contains personal instances: %s", orgList.body)
+	}
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, nil), http.StatusOK)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenA, nil, nil), http.StatusNotFound)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenB, orgBHeader, nil), http.StatusNotFound)
