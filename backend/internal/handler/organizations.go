@@ -49,13 +49,14 @@ func (h *Organizations) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Name string `json:"name"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	result, err := h.svc.Create(r.Context(), p.UserID, body.Name)
+	result, err := h.svc.Create(r.Context(), p.UserID, body.Name, body.Description)
 	switch {
 	case errors.Is(err, organization.ErrCreationNotAllowed):
 		WriteError(w, http.StatusForbidden, "ORGANIZATION_CREATION_NOT_ALLOWED", err.Error())

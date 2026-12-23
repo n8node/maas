@@ -382,6 +382,7 @@ export type OrganizationDTO = {
   status: string;
   member_count: number;
   max_members_per_organization: number;
+  plan_name?: string;
   created_by?: string;
   created_at: string;
   updated_at: string;
@@ -448,10 +449,10 @@ export async function organizationsList(token: string): Promise<OrganizationAcce
   return organizationRequest(token, "/");
 }
 
-export async function organizationCreate(token: string, name: string): Promise<OrganizationDTO> {
+export async function organizationCreate(token: string, name: string, description = ""): Promise<OrganizationDTO> {
   const result = await organizationRequest<{ organization: OrganizationDTO }>(token, "/", {
     method: "POST",
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, description }),
   });
   return result.organization;
 }

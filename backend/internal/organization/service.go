@@ -44,6 +44,7 @@ type Organization struct {
 	Status                    string     `json:"status"`
 	MemberCount               int        `json:"member_count"`
 	MaxMembersPerOrganization int        `json:"max_members_per_organization"`
+	PlanName                  string     `json:"plan_name"`
 	CreatedAt                 time.Time  `json:"created_at"`
 	UpdatedAt                 time.Time  `json:"updated_at"`
 }
@@ -145,7 +146,8 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) (*Access, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT o.id, o.name, o.description, o.website, om.role, o.status,
 		       (SELECT COUNT(*)::int FROM organization_members members WHERE members.organization_id = o.id),
-		       o.created_at, o.updated_at
+		       o.created_at, o.updated_at,
+		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.user_id=o.created_by AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
 		FROM organization_members om
 		JOIN organizations o ON o.id = om.organization_id
 		WHERE om.user_id = $1 AND o.status = 'active'
@@ -156,7 +158,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) (*Access, error) {
 	access := &Access{Organizations: make([]Organization, 0)}
 	for rows.Next() {
 		var o Organization
-		if err := rows.Scan(&o.ID, &o.Name, &o.Description, &o.Website, &o.Role, &o.Status, &o.MemberCount, &o.CreatedAt, &o.UpdatedAt); err != nil {
+		if err := rows.Scan(&o.ID, &o.Name, &o.Description, &o.Website, &o.Role, &o.Status, &o.MemberCount, &o.CreatedAt, &o.UpdatedAt, &o.PlanName); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -186,9 +188,13 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) (*Access, error) {
 	return access, nil
 }
 
-func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string) (*Organization, error) {
+func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, descriptions ...string) (*Organization, error) {
 	name = strings.TrimSpace(name)
-	if !validOrganizationName(name) {
+	description := ""
+	if len(descriptions) > 0 {
+		description = strings.TrimSpace(descriptions[0])
+	}
+	if !validOrganizationName(name) || len([]rune(description)) > 2000 {
 		return nil, ErrInvalidInput
 	}
 
@@ -213,11 +219,12 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string) (*O
 	var enabled bool
 	var max int
 	var planID uuid.UUID
+	var planName string
 	err = tx.QueryRow(ctx, `
-		SELECT sub.plan_id, p.organizations_enabled, p.max_organizations
+		SELECT sub.plan_id, p.name, p.organizations_enabled, p.max_organizations
 		FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
 		WHERE sub.user_id = $1 AND sub.status = 'active' AND p.is_archived = false
-		LIMIT 1 FOR SHARE OF sub, p`, userID).Scan(&planID, &enabled, &max)
+		LIMIT 1 FOR SHARE OF sub, p`, userID).Scan(&planID, &planName, &enabled, &max)
 	if err != nil || !enabled {
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
@@ -234,15 +241,16 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string) (*O
 
 	var org Organization
 	err = tx.QueryRow(ctx, `
-		INSERT INTO organizations (name, created_by)
-		VALUES ($1, $2)
-		RETURNING id, created_by, name, description, website, status, created_at, updated_at`, name, userID).
+		INSERT INTO organizations (name, description, created_by)
+		VALUES ($1, $2, $3)
+		RETURNING id, created_by, name, description, website, status, created_at, updated_at`, name, description, userID).
 		Scan(&org.ID, &org.CreatedBy, &org.Name, &org.Description, &org.Website, &org.Status, &org.CreatedAt, &org.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	org.Role = "owner"
 	org.MemberCount = 1
+	org.PlanName = planName
 	if _, err := tx.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')`, org.ID, userID); err != nil {
 		return nil, err
 	}
@@ -263,10 +271,11 @@ func (s *Service) Get(ctx context.Context, userID, organizationID uuid.UUID) (*O
 		       COALESCE((SELECT p.max_members_per_organization
 		                 FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
 		                 WHERE sub.user_id = o.created_by AND sub.status = 'active' LIMIT 1), 0),
-		       o.created_at, o.updated_at
+		       o.created_at, o.updated_at,
+		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.user_id=o.created_by AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
 		FROM organization_members om JOIN organizations o ON o.id = om.organization_id
 		WHERE om.user_id = $1 AND o.id = $2 AND o.status = 'active'`, userID, organizationID).
-		Scan(&org.ID, &org.CreatedBy, &org.Name, &org.Description, &org.Website, &org.Role, &org.Status, &org.MemberCount, &org.MaxMembersPerOrganization, &org.CreatedAt, &org.UpdatedAt)
+		Scan(&org.ID, &org.CreatedBy, &org.Name, &org.Description, &org.Website, &org.Role, &org.Status, &org.MemberCount, &org.MaxMembersPerOrganization, &org.CreatedAt, &org.UpdatedAt, &org.PlanName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -297,9 +306,10 @@ func (s *Service) Update(ctx context.Context, userID, organizationID uuid.UUID, 
 		          (SELECT COUNT(*)::int FROM organization_members WHERE organization_id = o.id),
 		          COALESCE((SELECT p.max_members_per_organization
 		                    FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
-		                    WHERE sub.user_id = o.created_by AND sub.status = 'active' LIMIT 1), 0)`,
+		                    WHERE sub.user_id = o.created_by AND sub.status = 'active' LIMIT 1), 0),
+		          COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.user_id=o.created_by AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')`,
 		userID, organizationID, in.Name, strings.TrimSpace(in.Description), in.Website).
-		Scan(&org.ID, &org.Name, &org.Description, &org.Website, &org.Status, &org.CreatedAt, &org.UpdatedAt, &org.Role, &org.MemberCount, &org.MaxMembersPerOrganization)
+		Scan(&org.ID, &org.Name, &org.Description, &org.Website, &org.Status, &org.CreatedAt, &org.UpdatedAt, &org.Role, &org.MemberCount, &org.MaxMembersPerOrganization, &org.PlanName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var member bool
 		if checkErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM organization_members WHERE organization_id = $1 AND user_id = $2)`, organizationID, userID).Scan(&member); checkErr != nil {

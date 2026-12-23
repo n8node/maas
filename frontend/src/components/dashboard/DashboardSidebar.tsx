@@ -121,7 +121,7 @@ export function DashboardSidebar({
   onLogout,
 }: Props) {
   const pathname = usePathname();
-  const organizationWorkspaceActive = pathname.startsWith("/organizations/");
+  const organizationWorkspaceActive = pathname.startsWith("/organizations/") && pathname !== "/organizations/invitations" && pathname !== "/organizations/accept";
   const homeActive = pathname === "/";
   const billingActive = pathname === "/billing";
   const instancesActive = pathname === "/instances" || pathname.startsWith("/instances/");
@@ -147,9 +147,9 @@ export function DashboardSidebar({
   const [organizations, setOrganizations] = useState<OrganizationDTO[]>([]);
   const [pendingInvitations, setPendingInvitations] = useState(0);
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
-    if (organizationWorkspaceActive) return;
     if (tokensUsed != null && tokensMax != null && storageUsedBytes != null && storageMaxBytes != null) {
       return;
     }
@@ -179,13 +179,9 @@ export function DashboardSidebar({
     return () => {
       canceled = true;
     };
-  }, [organizationWorkspaceActive, tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes]);
+  }, [tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes]);
 
   useEffect(() => {
-    if (organizationWorkspaceActive) {
-      setAutoSupportTicket(null);
-      return;
-    }
     const token = getToken();
     if (!token) {
       setAutoSupportTicket(null);
@@ -239,7 +235,7 @@ export function DashboardSidebar({
       window.removeEventListener("support-ticket-read", onRead);
       window.removeEventListener("storage", onRead);
     };
-  }, [organizationWorkspaceActive, pathname, userEmail]);
+  }, [pathname, userEmail]);
 
   useEffect(() => {
     const token = getToken();
@@ -272,14 +268,20 @@ export function DashboardSidebar({
   }, [effectiveStorageMax, effectiveStorageUsed]);
   const tokenBarClass = tokensPct >= 90 ? "bg-error" : tokensPct >= 75 ? "bg-[#ba7517]" : "bg-accent";
   const storageBarClass = storagePct >= 90 ? "bg-error" : storagePct >= 75 ? "bg-[#ba7517]" : "bg-[#639922]";
-  const planTagClass = /\b(pro|business)\b/i.test(planLabel)
+  const effectivePlanLabel = organizationWorkspaceActive ? `${activeOrganization?.plan_name || planLabel}` : planLabel;
+  const planTagClass = /\b(pro|business)\b/i.test(effectivePlanLabel)
     ? "border border-[#b5d4f4] bg-[#e6f1fb] text-[#185fa5]"
     : "border border-border2 bg-bg2 text-muted";
-  const showUsage = !organizationWorkspaceActive && (effectiveTokensMax > 0 || effectiveStorageMax > 0);
+  const showUsage = effectiveTokensMax > 0 || effectiveStorageMax > 0;
   const effectiveSupportTicket = autoSupportTicket ?? supportTicket;
+  const organizationUnavailableClass = "flex cursor-not-allowed items-center gap-2 rounded-md px-3 py-[7px] text-muted/60";
+  const organizationUnavailableTitle = "Not available in organization workspaces: organization-owned resources are not supported yet.";
 
   return (
-    <aside className="fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg">
+    <>
+    <button type="button" aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"} aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((open) => !open)} className="fixed left-3 top-3 z-50 hidden rounded-md border border-border bg-bg px-2.5 py-2 text-sm text-ink shadow-sm max-[700px]:block">{mobileMenuOpen ? "×" : "☰"}</button>
+    {mobileMenuOpen ? <button type="button" aria-label="Close navigation menu" onClick={() => setMobileMenuOpen(false)} className="fixed inset-0 z-10 bg-black/30 min-[701px]:hidden" /> : null}
+    <aside className={clsx("fixed left-0 top-0 z-20 flex h-screen w-[220px] shrink-0 flex-col border-r border-border bg-bg transition-transform", mobileMenuOpen ? "max-[700px]:translate-x-0" : "max-[700px]:-translate-x-full")}>
       <div className="flex items-center gap-2 border-b border-border px-5 pb-4 pt-5">
         <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-ink">{logoIcon}</div>
         <span className="text-sm font-medium text-ink">Mnemoniqa</span>
@@ -293,83 +295,46 @@ export function DashboardSidebar({
         </button>
         {workspaceMenuOpen ? <div className="absolute left-2 right-2 top-full z-30 mt-1 rounded-lg border border-border bg-bg p-1 shadow-xl">
           <Link href="/" onClick={() => setWorkspaceMenuOpen(false)} className="block rounded-md px-3 py-2 text-xs text-ink no-underline hover:bg-bg2">Personal workspace</Link>
-          {organizations.map((organization) => <Link key={organization.id} href={`/organizations/${organization.id}`} onClick={() => setWorkspaceMenuOpen(false)} className="block truncate rounded-md px-3 py-2 text-xs text-ink no-underline hover:bg-bg2">{organization.name} <span className="text-subtle">· {organization.role}</span></Link>)}
+          {organizations.map((organization) => <Link key={organization.id} href={`/organizations/${organization.id}/overview`} onClick={() => setWorkspaceMenuOpen(false)} className="block truncate rounded-md px-3 py-2 text-xs text-ink no-underline hover:bg-bg2">{organization.name} <span className="text-subtle">· {organization.role}</span></Link>)}
           <Link href="/organizations" onClick={() => setWorkspaceMenuOpen(false)} className="block rounded-md border-t border-border px-3 py-2 text-xs text-accent no-underline hover:bg-bg2">All organizations</Link>
         </div> : null}
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-3 text-[13px]">
         <Link
-          href="/"
+          href={activeOrganization ? `/organizations/${activeOrganization.id}/overview` : "/"}
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            !organizationWorkspaceActive && homeActive && "bg-bg2 font-medium text-ink",
+            organizationWorkspaceActive ? pathname === `/organizations/${activeOrganization?.id}/overview` && "bg-bg2 font-medium text-ink" : homeActive && "bg-bg2 font-medium text-ink",
           )}
         >
           Overview
         </Link>
-        {organizationWorkspaceActive ? (
-          <>
-            <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Organization</div>
-            <Link href={activeOrganization ? `/organizations/${activeOrganization.id}` : "/organizations"} className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === (activeOrganization ? `/organizations/${activeOrganization.id}` : "/organizations") && "bg-bg2 font-medium text-ink")}>Overview</Link>
-            <Link href={activeOrganization ? `/organizations/${activeOrganization.id}/members` : "/organizations"} className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname.includes("/members") && "bg-bg2 font-medium text-ink")}>Members</Link>
-            <Link href={activeOrganization ? `/organizations/${activeOrganization.id}/settings` : "/organizations"} className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname.includes("/settings") && "bg-bg2 font-medium text-ink")}>Organization settings</Link>
-            <div className="mx-2 mt-3 rounded-md border border-border bg-bg2 px-3 py-2 text-[11px] leading-relaxed text-muted">Organization resources stay separate. Personal resources and billing remain in your personal space.</div>
-          </>
-        ) : (
-          <>
         <Link
-          href="/instances"
-          className={clsx(
-            "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            instancesActive && "bg-bg2 font-medium text-ink",
-          )}
-        >
-          Instances
-          <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent-bg px-1.5 text-[10px] font-semibold text-accent">
-            {instanceCount}
-          </span>
-        </Link>
+          href={organizationWorkspaceActive ? "#organization-instances-unavailable" : "/instances"}
+          aria-disabled={organizationWorkspaceActive}
+          onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined}
+          title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined}
+          className={clsx(organizationWorkspaceActive ? organizationUnavailableClass : "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && instancesActive && "bg-bg2 font-medium text-ink")}
+        >Instances{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent-bg px-1.5 text-[10px] font-semibold text-accent">{instanceCount}</span>}</Link>
         <Link
-          href="/agents"
-          className={clsx(
-            "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            agentsActive && "bg-bg2 font-medium text-ink",
-          )}
+          href={organizationWorkspaceActive ? "#organization-agents-unavailable" : "/agents"}
+          aria-disabled={organizationWorkspaceActive}
+          onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined}
+          title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined}
+          className={clsx(organizationWorkspaceActive ? `${organizationUnavailableClass} mt-1` : "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && agentsActive && "bg-bg2 font-medium text-ink")}
         >
-          Agents
-          <span
-            className={clsx(
-              "ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold",
-              agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted",
-            )}
-          >
-            {agentCount}
-          </span>
+          Agents{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{agentCount}</span>}
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
-        <Link
-          href="/files"
-          className={clsx(
-            "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            filesActive && "bg-bg2 font-medium text-ink",
-          )}
-        >
-          Files
-          <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">
-            {storedFilesCount ?? "—"}
-          </span>
-        </Link>
-        <Link
-          href="/tasks"
-          className={clsx(
-            "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            tasksActive && "bg-bg2 font-medium text-ink",
-          )}
-        >
-          Tasks
-        </Link>
+        <Link href={organizationWorkspaceActive ? "#organization-files-unavailable" : "/files"} aria-disabled={organizationWorkspaceActive} onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined} title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined} className={clsx(organizationWorkspaceActive ? organizationUnavailableClass : "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && filesActive && "bg-bg2 font-medium text-ink")}>Files{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">{storedFilesCount ?? "—"}</span>}</Link>
+        {organizationWorkspaceActive ? <span title="Tasks are account-scoped and are not available in organization workspaces." className={`${organizationUnavailableClass} mt-1`}>Tasks<span className="ml-auto text-[10px] text-subtle">Unavailable</span></span> : <Link href="/tasks" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", tasksActive && "bg-bg2 font-medium text-ink")}>Tasks</Link>}
+        {organizationWorkspaceActive ? <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Organization</div> : null}
+        {organizationWorkspaceActive && activeOrganization ? <>
+          <Link href={`/organizations/${activeOrganization.id}/members`} className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname.includes("/members") && "bg-bg2 font-medium text-ink")}>Members</Link>
+          <Link href={`/organizations/${activeOrganization.id}/settings`} className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname.includes("/settings") && "bg-bg2 font-medium text-ink")}>Organization settings</Link>
+        </> : null}
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Developer</div>
-        <Link
+        {organizationWorkspaceActive ? <span title="API keys belong to your personal account." className={organizationUnavailableClass}>API keys<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
           href="/api-keys"
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
@@ -377,7 +342,7 @@ export function DashboardSidebar({
           )}
         >
           API keys
-        </Link>
+        </Link>}
         <Link
           href="/docs"
           className={clsx(
@@ -387,7 +352,7 @@ export function DashboardSidebar({
         >
           API docs
         </Link>
-        <Link
+        {organizationWorkspaceActive ? <span title="MCP connections are account-scoped." className={`${organizationUnavailableClass} mt-1`}>MCP Connect<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
           href="/mcp-connect"
           className={clsx(
             "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
@@ -395,8 +360,8 @@ export function DashboardSidebar({
           )}
         >
           MCP Connect
-        </Link>
-        <Link
+        </Link>}
+        {organizationWorkspaceActive ? <span title="Webhooks are account-scoped." className={organizationUnavailableClass}>Webhooks<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
           href="/webhooks"
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
@@ -404,12 +369,12 @@ export function DashboardSidebar({
           )}
         >
           Webhooks
-        </Link>
+        </Link>}
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Account</div>
         <Link href="/organizations" className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations" && "bg-bg2 font-medium text-ink")}>Organizations</Link>
         <Link href="/organizations/invitations" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations/invitations" && "bg-bg2 font-medium text-ink")}>Invitations{pendingInvitations > 0 ? <span className="ml-auto rounded-full bg-[#f5f0df] px-1.5 py-0.5 text-[10px] font-semibold text-[#8b742f]">{pendingInvitations}</span> : null}</Link>
-        <Link href="/settings/email" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/settings/email" && "bg-bg2 font-medium text-ink")}>Email verification</Link>
-        <Link
+        {organizationWorkspaceActive ? <span title="Email verification is an account setting." className={`${organizationUnavailableClass} mt-1`}>Email verification<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link href="/settings/email" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2", pathname === "/settings/email" && "bg-bg2 font-medium text-ink")}>Email verification</Link>}
+        {organizationWorkspaceActive ? <span title="Billing belongs to your personal account." className={organizationUnavailableClass}>Billing<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
           href="/billing"
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
@@ -417,8 +382,8 @@ export function DashboardSidebar({
           )}
         >
           Billing
-        </Link>
-        {!organizationWorkspaceActive && isSuperadmin ? (
+        </Link>}
+        {isSuperadmin ? (
           <>
             <Link
               href="/?welcome_preview=1"
@@ -452,8 +417,6 @@ export function DashboardSidebar({
             LLM settings
           </Link>
         ) : null}
-          </>
-        )}
       </nav>
       <div className="border-t border-border px-3 pb-3 pt-3">
         <div className="mb-2.5 flex items-center gap-2">
@@ -461,14 +424,14 @@ export function DashboardSidebar({
             {initialsFromEmail(userEmail || "?")}
           </div>
           <div className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{(userEmail || "").split("@")[0] || "—"}</div>
-          <span className={clsx("rounded-full px-2 py-0.5 text-[10px] font-semibold", planTagClass)}>{planLabel.replace(/\s+plan$/i, "")}</span>
+          <span className={clsx("rounded-full px-2 py-0.5 text-[10px] font-semibold", planTagClass)}>{effectivePlanLabel.replace(/\s+plan$/i, "")}</span>
         </div>
 
         {showUsage ? (
           <div className="space-y-2">
             <div>
               <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-                <span className="text-subtle">Tokens</span>
+                <span className="text-subtle">{organizationWorkspaceActive ? "Personal tokens" : "Tokens"}</span>
                 <span className={clsx("font-medium", tokensPct >= 90 ? "text-error" : tokensPct >= 75 ? "text-[#ba7517]" : "text-muted")}>
                   {formatCompact(effectiveTokensUsed)} / {formatCompact(effectiveTokensMax)}
                 </span>
@@ -479,7 +442,7 @@ export function DashboardSidebar({
             </div>
             <div>
               <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-                <span className="text-subtle">Storage</span>
+                <span className="text-subtle">{organizationWorkspaceActive ? "Personal storage" : "Storage"}</span>
                 <span className={clsx("font-medium", storagePct >= 90 ? "text-error" : storagePct >= 75 ? "text-[#ba7517]" : "text-muted")}>
                   {formatStorage(effectiveStorageUsed)} / {formatStorage(effectiveStorageMax)}
                 </span>
@@ -524,16 +487,10 @@ export function DashboardSidebar({
           ) : (
             <span />
           )}
-          {!organizationWorkspaceActive ? (
-            <Link
-              href="/billing"
-              className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]"
-            >
-              Upgrade
-            </Link>
-          ) : null}
+          <Link href="/billing" title={organizationWorkspaceActive ? "Billing applies to your personal account." : undefined} className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]">Upgrade</Link>
         </div>
       </div>
     </aside>
+    </>
   );
 }
