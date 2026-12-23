@@ -4,6 +4,8 @@
 
 Таблицы `agents`/`agent_layers` описывают объект агента и ссылки на memory instances с ролью/весом/порядком. Backend service `UnifiedQuery` получает слои и параллельно запрашивает пригодные типы памяти, затем собирает результат. Это orchestrator для retrieval, но не автономный agent execution loop.
 
+Agents поддерживает личный и организационный workspace. Владение и данные агентов, чатов, запросов и snapshots изолированы по workspace; участники организации могут читать, выполнять запросы и работать с чатом, а управленческие операции доступны владельцам и администраторам. Лимиты создания и биллинг выбираются по workspace.
+
 `UnifiedIngest` требует `target_memory_type` и маршрутизирует запись на соответствующий слой. UI quickstart прямо говорит, что auto-routing planned. В handler `agentQueryBody` нет полей synthesis model, merge strategy, contradiction flags, max context или self-edit tool choices.
 
 ## Реальные ограничения
