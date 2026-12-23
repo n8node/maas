@@ -42519,10 +42519,27 @@
       "proposed_priority": "UNASSIGNED_OWNER_DECISION",
       "assessment": {
         "status": "IN_REVIEW",
-        "summary": "Requirement scope is reconciled to PD-21. The earlier static assessment is retained in product_reconciliation.prior_assessment_snapshot and is not evidence for the materially changed scope; implementation and runtime behavior require fresh verification.",
-        "evidence": [],
+        "summary": "Owner-confirmed production scenario: email/password registration creates a usable account, the verification email arrives, the dashboard verification link succeeds, and the user returns to account email settings. Scope verified here is only this email/password + email-verification slice; the reconciled PD-21 identity scope remains broader and is not complete.",
+        "evidence": [
+          {
+            "kind": "MANUAL_REVIEW",
+            "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+            "detail": "On 2026-12-23 the owner confirmed the production registration, verification-email receipt, link confirmation and return-to-account happy path; SMTP provider/test email was also confirmed. Other PD-21 identity methods and failure/security cases were not thereby verified."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/handler/auth.go",
+            "detail": "Email/password registration returns a session and starts verification delivery asynchronously; delivery failures are logged without holding the registration request open."
+          },
+          {
+            "kind": "CODE",
+            "path": "backend/internal/email/verification.go",
+            "detail": "One-time verification token digest, 24-hour expiry, rate-limited resend and confirmation behavior are implemented."
+          }
+        ],
         "open_questions": [
-          "Confirm the reconciled functional scope and its applicable acceptance criteria for PD-21; prior implementation evidence is historical only."
+          "Only the email/password registration and email-verification happy path is owner-confirmed. Implement and assess the remaining reconciled PD-21 authentication methods and recovery/session/device/domain/role provisioning requirements under their individual contracts.",
+          "General authentication abuse controls, complete authorization/security review, browser coverage beyond the confirmed flow, and reliable durable delivery across process restarts remain unverified."
         ],
         "owner_decision_required": false,
         "preliminary_audit_references": [
@@ -42543,29 +42560,68 @@
             "note": "Supporting static audit; not independent runtime verification of this requirement."
           }
         ],
-        "finding": "NEEDS_VERIFICATION",
-        "assessment_task_id": "ASSESS-WS-13"
+        "finding": "PARTIAL",
+        "assessment_task_id": "OWNER-CONFIRMATION-EMAIL-VERIFICATION-2026-12-23"
       },
       "implementation": {
         "database": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior database findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/migrations/00048_organization_collaboration.sql",
+              "detail": "Adds email_verified_at and a verification-token table with unique digest, expiry, consumption timestamp and user/created index."
+            }
+          ],
+          "rationale": "Only the email/password registration and verification slice is covered; this does not establish the complete reconciled PD-21 identity scope."
         },
         "backend": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior backend findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/handler/auth.go",
+              "detail": "Registration responds independently from SMTP delivery and launches verification asynchronously."
+            },
+            {
+              "kind": "MANUAL_REVIEW",
+              "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+              "detail": "Owner confirmed production email/password registration and successful verification email/link flow."
+            }
+          ],
+          "rationale": "Only the email/password registration and verification slice is covered; this does not establish the complete reconciled PD-21 identity scope."
         },
         "api": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior api findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/server/server.go",
+              "detail": "Registers public email-verification confirmation and authenticated request/resend endpoints."
+            },
+            {
+              "kind": "MANUAL_REVIEW",
+              "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+              "detail": "Owner confirmed successful use of the verification link and return to account settings."
+            }
+          ],
+          "rationale": "Only the email/password registration and verification slice is covered; this does not establish the complete reconciled PD-21 identity scope."
         },
         "user_interface": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior user_interface findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "frontend/src/app/verify-email/page.tsx",
+              "detail": "The dashboard verification page confirms the one-time token and redirects to account email settings with a success notice."
+            },
+            {
+              "kind": "MANUAL_REVIEW",
+              "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+              "detail": "Owner confirmed production link use and successful return to the account."
+            }
+          ],
+          "rationale": "Only the email verification page and reported happy path were verified; full registration, auth and cross-browser UI acceptance remains open."
         },
         "organization_admin": {
           "status": "NOT_ASSESSED",
@@ -42573,9 +42629,20 @@
           "rationale": "Prior organization_admin findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
         },
         "platform_superadmin": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior platform_superadmin findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "CODE",
+              "path": "backend/internal/handler/admin_email.go",
+              "detail": "Superadmin SMTP-provider connection-test and real test-email handlers are implemented."
+            },
+            {
+              "kind": "MANUAL_REVIEW",
+              "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+              "detail": "Owner confirmed SMTP provider setup, connection test and test-email delivery."
+            }
+          ],
+          "rationale": "SMTP operator setup/testing is confirmed; wider PD-21 identity administration, enterprise identity and policy controls are not."
         },
         "security_access": {
           "status": "NOT_ASSESSED",
@@ -42593,14 +42660,31 @@
           "rationale": "Prior localization findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
         },
         "testing": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior testing findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "TEST",
+              "path": "backend/internal/email/smtp_test.go",
+              "detail": "Unit coverage asserts verification links include the Next.js /dashboard base path."
+            },
+            {
+              "kind": "MANUAL_REVIEW",
+              "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+              "detail": "Owner confirmed the production email/password registration and email-verification happy path."
+            }
+          ],
+          "rationale": "Unit coverage and one owner-confirmed happy path do not cover all PD-21 methods, failure cases, abuse/security cases or browser variants."
         },
         "documentation": {
-          "status": "NOT_ASSESSED",
-          "evidence": [],
-          "rationale": "Prior documentation findings/evidence are preserved in product_reconciliation.prior_assessment_snapshot and do not verify the reconciled scope."
+          "status": "PARTIAL",
+          "evidence": [
+            {
+              "kind": "DOCUMENTATION",
+              "path": "docs/product/EMAIL-VERIFICATION-OPS.md",
+              "detail": "Records the verified production slice, setup, operation, delivery failure diagnostics and explicit remaining invitation/reliability gaps."
+            }
+          ],
+          "rationale": "The verified slice and remaining limitations are documented; full PD-21 identity behavior is not."
         }
       },
       "dependencies": [],

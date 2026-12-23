@@ -6,7 +6,7 @@
 |---|---|---|
 | Health | `GET /health` | отдельный health handler |
 | API metadata/plans | `GET /api/v1/`, `/plans`, `/token-packages` | public |
-| Auth | `POST /auth/register`, `/auth/login`; `GET /auth/me` | register/login public; me protected |
+| Auth | `POST /auth/register`, `/auth/login`; `GET /auth/me`; `POST /auth/email-verification/request`, `/auth/email-verification/confirm` | register/login/confirm public; me/request protected |
 | API keys | `GET/POST /api-keys`, `DELETE /api-keys/{id}` | user |
 | User LLM | `GET/PATCH /user/llm-settings` | user |
 | Billing | `GET /billing/me`; `POST /subscribe`, `/cancel`, `/purchase-package` | user |
@@ -24,6 +24,9 @@
 - Instance memory query/ingest имеет общий endpoint, но semantics зависят от memory type.
 - RAG stats/topics, Wiki/Gardener, Graph traversal, Working sessions и Episodic list имеют отдельные endpoints.
 - Auth middleware допускает Bearer или `X-API-Key`, если API key salt настроен.
+- Registration returns an access token and verification notice immediately; email delivery is attempted asynchronously. Resend is authenticated and rate-limited; confirmation accepts a one-time token in JSON.
+- Verification link: `{PUBLIC_APP_URL}/dashboard/verify-email#token=…` (Next.js `basePath`); the browser posts the fragment token to `POST /auth/email-verification/confirm` and is redirected to `/dashboard/settings/email` after success.
+- Organization invitation acceptance API exists, but the email-link source currently builds `/organizations/accept#token=…` without the frontend `/dashboard` base path. Since site-root `/` is WordPress, treat invitation-link delivery/acceptance as unverified and fix/validate the path before production acceptance testing.
 
 ## Пробелы
 

@@ -6,61 +6,57 @@ This file is the handoff for the current Cline task. Keep the task scope and rem
 ```json
 {
   "status": "COMPLETE",
-  "task_id": "FR-209-ORGANIZATIONS",
-  "goal": "Implement FR-209 organization creation and workspace management aligned to PD-01, PD-02, and PD-07, without inventing pricing or numeric limits.",
+  "task_id": "EMAIL-VERIFICATION-DOCS-2026-12-23",
+  "goal": "Update the roadmap, operations guidance and evidence records to reflect the owner-confirmed production email registration and verification flow without overstating invitation or full identity readiness.",
   "scope": [
-    "Add organization records, memberships, invitations, and per-plan organization eligibility/limit settings.",
-    "Add server-authorized organization creation, settings, explicit invitation acceptance, membership-scoped reads, and organization archival.",
-    "Add personal/organization workspace navigation, organization administration, and superadmin organization/plan surfaces.",
-    "Preserve existing personal resources and Nginx; update FR-209 status/evidence without claiming full product completion."
+    "Record SMTP setup, registration delivery, the /dashboard verification link and the owner-confirmed confirmation result.",
+    "Refresh the roadmap, auth/API/data/reliability audit notes and the targeted FR-201 assessment.",
+    "Keep organization invitation delivery and acceptance as the next unverified runtime check."
   ],
-  "requirement_ids": ["FR-209"],
+  "requirement_ids": [
+    "FR-201",
+    "FR-119"
+  ],
   "constraints": [
-    "Do not set prices or hard-code new commercial numeric limits; existing organization eligibility remains disabled by default. A configured limit of zero means unlimited only when creation is enabled.",
-    "Do not move or expose existing personal resources as organization resources; corporate resources/finance require their own scoped implementation.",
-    "No production database, user data, deployment, local Docker/Compose, or virtual machine testing.",
-    "Use only scoped changes, preserve IDs/data, and do not include unrelated owner files."
+    "Do not mark FR-201 or FR-119 complete; PD-21 and PD-04 have broader reconciled scopes than the confirmed happy path.",
+    "Do not claim invitation email delivery or acceptance has been tested.",
+    "Keep historical pre-reconciliation requirement evidence as a snapshot; do not reuse it as evidence for modified scope.",
+    "Do not change application behavior, production data, SMTP secrets, Nginx architecture or deployment configuration."
   ],
   "interfaces": [
-    "Use existing Go/Chi/PostgreSQL/Goose and Next.js/React architecture.",
-    "Protect platform administration with existing RequireSuperAdmin middleware and audit mutations.",
-    "Keep Nginx unchanged."
+    "Documentation and existing functional-requirement evidence only; no API/schema changes."
   ],
   "acceptance_criteria": [
-    "Creation verifies active plan entitlement and configured creator limit server-side in a transaction.",
-    "Personal data remains separate; users can switch to any organization they belong to.",
-    "Organization admin operations are membership/role checked; invitations require explicit email-matched acceptance.",
-    "Superadmin can manage organization metadata/status and plan creation entitlement/limit without viewing organization content.",
-    "Run available native Go and requirements checks, inspect diff, and accurately record remaining PD-02/PD-07 work."
+    "Roadmap and operational guide match the owner-confirmed SMTP and email-verification flow.",
+    "FR-201 records only the confirmed subset as PARTIAL/IN_REVIEW with fresh evidence.",
+    "Invitation delivery and explicit acceptance remain an open next step.",
+    "Requirements registry JSON, schema check, Markdown diff and working tree are validated."
   ],
   "checks": [
-    "go test ./... and go vet ./... from backend/.",
-    "node --test scripts/requirements.test.mjs and node scripts/requirements.mjs check.",
-    "Check FR-209 ID/source reconciliation, git diff --check, and scoped final diff/status.",
-    "Do not install frontend dependencies or run Docker/Compose/VM or production tests."
+    "node scripts/requirements.mjs check",
+    "node --test scripts/requirements.test.mjs",
+    "Parse docs/product/feature-registry.json and confirm FR-201/FR-119 statuses.",
+    "git diff --check and scoped git status/diff inspection."
   ],
   "completed": [
-    "Added additive reversible organization, membership, hashed invitation and plan-entitlement migration; no existing personal rows are migrated.",
-    "Implemented plan-gated creation/limit checks, metadata settings, organization invitations with one-time SHA-256-hashed tokens and explicit matching-email acceptance, owner archive/revoke, membership/admin boundaries, and superadmin metadata/status/rename/audit.",
-    "Added workspace switcher, isolated organization settings and invitation flows, member management view, superadmin organization page, and tariff entitlement/limit controls.",
-    "Changed FR-209 baseline status to ДОРАБОТАТЬ and updated only its registry evidence/dimensions; FR identifiers remain stable."
+    "Updated the roadmap, authentication/API/product capability/reliability documentation and added docs/product/EMAIL-VERIFICATION-OPS.md.",
+    "Added fresh owner-confirmed evidence for the verified email/password registration and verification subset of FR-201; left FR-201 IN_REVIEW/PARTIAL and FR-119 open.",
+    "Recorded that invitation email delivery and acceptance, broader PD-21 authentication scope, and durable background delivery remain unverified."
   ],
   "verified": [
-    "Latest backend go test ./... passed, including organization validation/token tests and existing server tests.",
-    "Dashboard sidebar JSX nesting and source brace/parenthesis counts were checked after the workspace-navigation changes.",
-    "Frontend node_modules is absent; TypeScript/build checks were not run and no dependencies were installed.",
-    "No production service, local Docker/Compose, VM, migration execution against a database, or deployment was used."
+    "Owner reports SMTP provider test mail and registration verification email were received; the verification link completed successfully and returned to the account.",
+    "Source inspection confirms the /dashboard base path, asynchronous registration send, token-expiry/rate-limit behavior and invitation acceptance prerequisite.",
+    "Pending native documentation/registry checks listed above."
   ],
   "unfinished": [
-    "Requirement remains IN_REVIEW/PARTIAL: corporate balances/subscriptions/budgets and organization export/restore/permanent deletion/legal retention lifecycle are not implemented here; invitations currently have no automatic expiry because no duration was approved.",
-    "No database-backed synthetic cross-organization acceptance/authorization test, migration execution, frontend typecheck/build, or browser E2E was available.",
-    "Additional user-facing organization UI strings remain English-only, matching current UI patterns; Russian localization is not implemented."
+    "Before runtime invitation acceptance testing, fix the statically observed invite URL missing the /dashboard Next.js base path; the current /organizations/accept root path is routed to WordPress. Then verify real invitation delivery, link opening and acceptance; none is claimed here.",
+    "The FR-201 assessment remains partial under PD-21; broader authentication, recovery, MFA/SSO/SCIM and security cases need separate assessment.",
+    "Registration email dispatch is in-process, not a durable queue; restarts can interrupt pending sends."
   ],
   "issues": [
-    "node scripts/requirements.mjs check reports the existing missing .cursor/rules/mnemoniqa-brand-and-i18n.mdc reference; the archived copy exists and the missing baseline documentation was not imported or broadly rewritten.",
-    "A pre-existing unrelated untracked Mnemoniqa-FR209-organizations-prototype.html was excluded from this task and must not be staged."
+    "none"
   ],
-  "next_step": "Continue corporate finance, resource ownership, and lifecycle requirements under their approved FR/PD scopes; keep FR-209 PARTIAL pending linked finance/lifecycle and database/browser/runtime verification."
+  "next_step": "Fix the organization invite URL to include /dashboard, then verify invitation email delivery and explicit link acceptance in production; do not close FR-119 until the broader PD-04 scope is separately assessed."
 }
 ```
 <!-- current-task:end -->

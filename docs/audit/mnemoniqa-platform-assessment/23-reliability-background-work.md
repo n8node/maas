@@ -4,6 +4,12 @@
 
 PostgreSQL сохраняет status/progress/result; in-process goroutine ограничены семафором capacity 3; timeout 20 минут. Startup recovery меняет все `processing` tasks в queued и заново schedule'ит queued задачи. Это полезно при single-process restart, однако orchestration не эквивалентно durable broker/worker service.
 
+## Email verification delivery
+
+Registration persists the account and returns the session without waiting for SMTP; it launches verification delivery in an in-process goroutine with a one-minute context timeout. Delivery failures are logged with `email verification request failed` and `source=registration`. A successful send and link confirmation were manually reported by the owner. The send is not a durable queued job: a process restart can lose pending work, and SMTP response timeouts have occurred intermittently. Authenticated resend remains available from account Email settings.
+
+Operational notes: the verification link must include the frontend base path `/dashboard`; the root path is routed to WordPress. For the reported Yandex setup, owner-confirmed SMTP used port 587 with STARTTLS after intermittent port-465 response timeouts. Test-email success validates that test request/provider path only; it does not by itself prove application verification/invitation delivery.
+
 ## Webhook delivery
 
 Publisher inserts pending rows в DB; dispatcher запускает polling каждые 2 секунды и обрабатывает batch до 25. HTTP timeout 10 секунд. Retry до 4 attempts (initial + 3 retries) с возрастающим backoff 10/60/300 seconds; после failure updates delivery и consecutive failures, выключает webhook по threshold 10. Схема/код поддерживают retry history.

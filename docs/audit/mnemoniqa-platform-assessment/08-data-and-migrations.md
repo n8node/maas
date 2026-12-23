@@ -2,7 +2,7 @@
 
 ## Источник схемы
 
-25 Goose SQL migrations в `backend/migrations/00001`–`00025`; PostgreSQL — основная база, migration `00005` включает extension `vector`. Schema рассматривается по SQL-файлам, не по живой базе.
+49 Goose SQL migrations; PostgreSQL — основная база, migration `00005` включает extension `vector`. Schema рассматривается по SQL-файлам, не по живой базе.
 
 ## Ключевые сущности
 
@@ -13,6 +13,7 @@
 - Platform: `platform_settings`, admin audit, promo-related tables.
 - Files/tasks: `memory_stored_files`, `memory_file_ingest_tasks`.
 - Webhooks: `webhooks`, `webhook_deliveries` с retry timestamps в 00025.
+- Identity/email: migration `00048` adds `users.email_verified_at` and `user_email_verification_tokens` (unique token digest, expiry/consumed timestamps, per-user creation index); migration `00049` adds encrypted SMTP provider settings with enabled/default selection and a unique single-default index.
 - Tenant boundary в большинстве memory entities — instance ID, owner join/FK; требуется SQL-level review для каждого path.
 
 ## Наблюдения

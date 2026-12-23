@@ -2,7 +2,7 @@
 
 | Возможность | Статус в исходниках | Наблюдаемая граница |
 |---|---|---|
-| Регистрация, login, `/auth/me` | Реализовано | Email/password, JWT; runtime-поток не интеграционно проверялся |
+| Регистрация, login, `/auth/me`, email verification | Реализовано для проверенного основного сценария | Владелец подтвердил регистрацию, доставку verification email, открытие ссылки и возврат с успехом в кабинет; отправка при регистрации асинхронная. Полный scope FR-201 по PD-21 и непрерывная SMTP-доставка этим не подтверждаются |
 | API keys | Реализовано | Создание/листинг/удаление и Bearer/X-API-Key auth |
 | RAG | Реализовано частично | Embeddings, vector search, источники/chunks; метрики и topics не полноценные |
 | Wiki | Реализовано частично | Инgest, concept/source lifecycle, предложения Gardener; модель/качество не измерялись |
@@ -15,6 +15,7 @@
 | Webhooks | Реализовано | PostgreSQL delivery rows, signature, retries в in-process dispatcher |
 | Billing | MVP | Планы и токеновые buckets; нет внешнего PSP/settlement |
 | BYOK | Реализовано условно | AES-GCM encrypted key, пользовательский base URL и models; зависит от key и клиента |
+| SMTP application email | Реализовано и вручную проверено для verification email | Суперадмин-провайдер с TLS/STARTTLS; тестовое письмо и verification email доставлены. При эксплуатации был intermittent timeout на Yandex: порт 587/STARTTLS с VPS проверен как рабочий. Delivery писем-приглашений и их acceptance ещё не проверены |
 | Self-editing core memory | Не подтверждено | Wizard/UI описывает возможности; рабочий backend tool API/runtime не найден |
 | Feature flags | Хранение без применения | JSON в platform settings; вызовов/guards в бизнес-коде не найдено |
 | Admin workers dashboard | Placeholder | API возвращает пустой список и пояснение |
