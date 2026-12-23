@@ -365,6 +365,7 @@ export function DashboardSidebar({
           href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/agents` : "/agents"}
           className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", agentsActive && "bg-bg2 font-medium text-ink")}
         >
+          Agents
           <span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{visibleAgentCount}</span>
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
