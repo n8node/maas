@@ -1,7 +1,7 @@
 # Email delivery and verification — verified status
 
 **Last updated:** 2026-12-23  
-**Production status:** owner-confirmed email-verification happy path works. The owner reported that an organization invitation link opened a 404 and that the recipient could not see invitation details. Source fixes are in place; invitation delivery/listing/acceptance still need a fresh production end-to-end check.
+**Production status:** the owner confirms that organization invitations work and invitation emails arrive. The previously reported 404 and missing invitation details have been resolved in production. The exact acceptance steps were not separately described.
 
 ## Confirmed in production by the owner
 
@@ -9,6 +9,7 @@
 - For the Yandex setup, `smtp.yandex.ru:587` with STARTTLS was selected after intermittent read timeouts on port 465. A TLS/SMTP greeting was observed from the VPS on both ports; port 587/STARTTLS subsequently delivered the verification message.
 - New account registration completes without waiting on SMTP. Verification delivery is attempted asynchronously.
 - The verification email is received, its link opens the application, the address is verified, and the user returns to the account with a success notice.
+- The owner confirms organization invitations work and invitation emails arrive after the invitation fixes were published.
 
 ## Runtime flow
 
@@ -30,12 +31,11 @@
 
 - Do not include SMTP credentials, verification tokens, or `.env` contents in incident reports.
 
-## Explicitly not confirmed
+## Scope and implementation notes
 
-- The owner has now reported sending an organization invitation and receiving a broken (404) link. This confirms the previous route issue was user-visible, but does not confirm that a newly corrected invitation has been delivered or accepted.
-- Accepting an organization invitation through the received invitation link has not been reported as tested. Email verification is a prerequisite but is not itself invitation acceptance.
-- Invitation URLs now use `/dashboard/organizations/accept#token=…`, respecting the Next.js base path and avoiding the WordPress root route. A backend unit test covers `PUBLIC_APP_URL` with and without a trailing slash or an existing `/dashboard` suffix. Send a fresh invitation after deployment: existing emails retain the old URL and their one-time token may need to be resent.
-- The recipient invitations page requires an authenticated account whose email matches the invitation address. If the invitee does not yet have an account, they must register/sign in using that address; the page now explains this when no invitation matches. A list-fetch failure is also rendered with a retry action instead of leaving the page indefinitely on “Loading”.
+- The owner confirmed the invitation flow now works and emails arrive; the exact acceptance steps were not separately described, so this note does not assert which link/account path was used.
+- Invitation URLs use `/dashboard/organizations/accept#token=…`, respecting the Next.js base path and avoiding the WordPress root route. A backend unit test covers `PUBLIC_APP_URL` with and without a trailing slash or an existing `/dashboard` suffix.
+- The recipient invitations page requires an authenticated account whose email matches the invitation address. If the invitee does not yet have an account, they must register/sign in using that address; the page explains this when no invitation matches. A list-fetch failure is rendered with a retry action instead of leaving the page indefinitely on “Loading”.
 - Background registration delivery runs in-process rather than through a durable queue; a process restart can interrupt a pending send. This is a known reliability limitation, not part of the confirmed happy-path claim.
 
 ## Related implementation and documentation
