@@ -192,7 +192,7 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, func(), error) 
 	dialer := &net.Dialer{Timeout: 15 * time.Second}
 	connection, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
-		return nil, func() {}, fmt.Errorf("connect to SMTP server: %w", err)
+		return nil, func() {}, explainSMTPDialError(s.host, s.port, err)
 	}
 	closeDone := make(chan struct{})
 	go func() {
@@ -253,6 +253,14 @@ func (s *SMTPSender) connect(ctx context.Context) (*smtp.Client, func(), error) 
 		}
 	}
 	return client, stop, nil
+}
+
+func explainSMTPDialError(host string, port int, err error) error {
+	var networkErr net.Error
+	if errors.As(err, &networkErr) && networkErr.Timeout() {
+		return fmt.Errorf("could not reach SMTP server %s:%d: connection timed out before TLS or authentication; check outbound firewall/network access from the application server. For Yandex, use port 465 with TLS or port 587 with STARTTLS: %w", host, port, err)
+	}
+	return fmt.Errorf("could not establish TCP connection to SMTP server %s:%d before TLS or authentication; check the host, port, and outbound network access from the application server: %w", host, port, err)
 }
 
 func encodeMessage(from, to mail.Address, replyTo string, message Message) string {

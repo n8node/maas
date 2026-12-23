@@ -1,6 +1,7 @@
 package email
 
 import (
+	"net"
 	"net/mail"
 	"strings"
 	"testing"
@@ -45,3 +46,20 @@ func TestDynamicSenderWithoutConfigurationReturnsError(t *testing.T) {
 		t.Fatal("expected missing SMTP configuration error")
 	}
 }
+
+func TestExplainSMTPDialTimeoutIdentifiesNetworkStage(t *testing.T) {
+	err := explainSMTPDialError("smtp.yandex.ru", 465, timeoutError{})
+	for _, want := range []string{"timed out", "before TLS or authentication", "outbound firewall", "465 with TLS"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("timeout diagnostic %q does not contain %q", err, want)
+		}
+	}
+}
+
+type timeoutError struct{}
+
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
+
+var _ net.Error = timeoutError{}

@@ -48,9 +48,10 @@ export default function SuperadminEmailSettingsPage() {
     setError(null);
     setNotice(null);
     setEditingID(provider?.id ?? null);
+    const port = provider?.port ?? 587;
     setDraft(provider ? {
-      name: provider.name, host: provider.host, port: provider.port, username: "", password: "", auth_enabled: provider.has_username,
-      encryption: provider.encryption, from_name: provider.from_name, from_email: provider.from_email,
+      name: provider.name, host: provider.host, port, username: "", password: "", auth_enabled: provider.has_username,
+      encryption: port === 465 ? "tls" : port === 587 ? "starttls" : provider.encryption, from_name: provider.from_name, from_email: provider.from_email,
       reply_to_email: provider.reply_to_email, enabled: provider.enabled, is_default: provider.is_default,
     } : emptyDraft());
   }
@@ -118,7 +119,7 @@ export default function SuperadminEmailSettingsPage() {
         <div className="grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2">
           <Field label="Provider name"><input value={draft.name} onChange={(e) => update("name", e.target.value)} placeholder="Primary mail server" className={inputClass}/></Field>
           <Field label="SMTP host"><input value={draft.host} onChange={(e) => update("host", e.target.value)} placeholder="smtp.example.com" className={inputClass}/></Field>
-          <Field label="SMTP port"><input type="number" min={1} max={65535} value={draft.port} onChange={(e) => update("port", Number(e.target.value))} className={inputClass}/></Field>
+          <Field label="SMTP port"><input type="number" min={1} max={65535} value={draft.port} onChange={(e) => { const port = Number(e.target.value); update("port", port); if (port === 465) update("encryption", "tls"); else if (port === 587) update("encryption", "starttls"); }} className={inputClass}/></Field>
           <Field label="Encryption"><select value={draft.encryption} onChange={(e) => update("encryption", e.target.value as "tls" | "starttls")} className={inputClass}><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select></Field>
           <div className="flex items-center gap-2 self-end pb-2"><input id="smtp-auth-enabled" type="checkbox" checked={draft.auth_enabled} onChange={(e) => update("auth_enabled", e.target.checked)}/><label htmlFor="smtp-auth-enabled" className="text-xs text-muted">Use SMTP authentication</label></div>
           {draft.auth_enabled ? <><Field label={`Username${editingID ? " (leave blank to keep current)" : ""}`}><input autoComplete="username" value={draft.username} onChange={(e) => update("username", e.target.value)} placeholder={editingID ? "Leave blank to keep current" : "SMTP username"} className={inputClass}/></Field>
@@ -129,7 +130,7 @@ export default function SuperadminEmailSettingsPage() {
           <div className="flex flex-wrap items-center gap-5 pt-5"><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={draft.enabled} onChange={(e) => update("enabled", e.target.checked)}/>Enabled</label><label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={draft.is_default} onChange={(e) => { update("is_default", e.target.checked); if (e.target.checked) update("enabled", true); }}/>Default provider</label></div>
         </div>
         <div className="mt-5 flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void save()} className={primaryButton}>{busy ? "Saving…" : "Save provider"}</button><button type="button" disabled={busy} onClick={() => void testConnection(editingID)} className={secondaryButton}>{busy ? "Testing…" : "Test connection"}</button><button type="button" disabled={busy} onClick={() => void sendTestEmail(editingID)} className={secondaryButton}>{busy ? "Sending…" : "Send test email"}</button><input type="email" value={testEmail} onChange={(e) => setTestEmail(e.target.value)} placeholder="Test recipient email" className="min-w-[220px] flex-1 rounded-lg border border-border2 bg-bg px-3 py-2 text-xs"/></div>
-        <p className="mt-3 text-[11px] text-subtle">Connection test checks SMTP negotiation and authentication only. Test email sends a real message to the recipient you specify.</p>
+        <p className="mt-3 text-[11px] text-subtle">Connection test checks SMTP negotiation and authentication only. Port 465 normally uses implicit TLS; port 587 normally uses STARTTLS. A connection timeout happens before credentials are checked and usually means outbound SMTP access is blocked from the application server. Test email sends a real message to the recipient you specify.</p>
       </section> : null}
 
       <section className="overflow-hidden rounded-xl border border-border bg-bg">
