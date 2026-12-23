@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -200,6 +201,7 @@ func (h *Auth) RequestEmailVerification(w http.ResponseWriter, r *http.Request) 
 		WriteError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error())
 		return
 	} else if err != nil {
+		slog.Error("email verification request failed", "user_id", p.UserID, "err", err)
 		WriteError(w, http.StatusServiceUnavailable, "EMAIL_DELIVERY_FAILED", "could not send verification email")
 		return
 	}

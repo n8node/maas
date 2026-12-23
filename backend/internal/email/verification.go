@@ -48,37 +48,37 @@ func (s *VerificationService) Request(ctx context.Context, userID uuid.UUID) err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("begin email verification request: %w", err)
 	}
 	defer tx.Rollback(ctx)
 	var address, status string
 	var verifiedAt *time.Time
-	err = tx.QueryRow(ctx, `SELECT email, status, email_verified_at FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&address, &status, &verifiedAt)
+	err = tx.QueryRow(ctx, `SELECT email, COALESCE(status, 'active'), email_verified_at FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&address, &status, &verifiedAt)
 	if errors.Is(err, pgx.ErrNoRows) || status == "blocked" {
 		return ErrVerificationToken
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("load account for email verification: %w", err)
 	}
 	if verifiedAt != nil {
 		return tx.Commit(ctx)
 	}
 	var recentlyRequested bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM user_email_verification_tokens WHERE user_id = $1 AND created_at > now() - interval '60 seconds')`, userID).Scan(&recentlyRequested); err != nil {
-		return err
+		return fmt.Errorf("check email verification rate limit: %w", err)
 	}
 	if recentlyRequested {
 		return ErrVerificationRate
 	}
 	token, err := randomToken()
 	if err != nil {
-		return err
+		return fmt.Errorf("generate email verification token: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE user_email_verification_tokens SET consumed_at = now() WHERE user_id = $1 AND consumed_at IS NULL`, userID); err != nil {
-		return err
+		return fmt.Errorf("invalidate previous email verification tokens: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO user_email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '24 hours')`, userID, tokenHash(token)); err != nil {
-		return err
+		return fmt.Errorf("store email verification token: %w", err)
 	}
 	link := s.appURL + "/verify-email#token=" + url.QueryEscape(token)
 	text := "Mnemoniqa\n\nConfirm your email address to secure your account and accept organization invitations.\n\nVerify email: " + link + "\n\nThis one-time link expires in 24 hours. If you did not request this, you can ignore this email."
@@ -86,7 +86,10 @@ func (s *VerificationService) Request(ctx context.Context, userID uuid.UUID) err
 	if err := s.sender.Send(ctx, Message{To: address, Subject: "Verify your Mnemoniqa email address", TextBody: text, HTMLBody: htmlBody}); err != nil {
 		return fmt.Errorf("send verification email: %w", err)
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit email verification request: %w", err)
+	}
+	return nil
 }
 
 func (s *VerificationService) Confirm(ctx context.Context, token string) error {
@@ -101,7 +104,7 @@ func (s *VerificationService) Confirm(ctx context.Context, token string) error {
 	var userID uuid.UUID
 	var status string
 	err = tx.QueryRow(ctx, `
-		SELECT v.user_id, u.status
+		SELECT v.user_id, COALESCE(u.status, 'active')
 		FROM user_email_verification_tokens v JOIN users u ON u.id = v.user_id
 		WHERE v.token_hash = $1 AND v.consumed_at IS NULL AND v.expires_at > now()
 		FOR UPDATE OF v, u`, tokenHash(token)).Scan(&userID, &status)

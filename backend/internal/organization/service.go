@@ -512,7 +512,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, userID uuid.UUID, userEm
 		return uuid.Nil, ErrInvitationEmail
 	}
 	var verified bool
-	if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id=$1 AND lower(email)=lower($2) AND status='active'`, userID, email).Scan(&verified); err != nil || !verified {
+	if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id=$1 AND lower(email)=lower($2) AND COALESCE(status, 'active')='active'`, userID, email).Scan(&verified); err != nil || !verified {
 		return uuid.Nil, ErrEmailUnverified
 	}
 	if status != "pending" {
@@ -610,7 +610,7 @@ func (s *Service) DeclineInvitation(ctx context.Context, userID uuid.UUID, userE
 		return ErrInvitationEmail
 	}
 	var verified bool
-	if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id=$1 AND lower(email)=lower($2) AND status='active'`, userID, address).Scan(&verified); err != nil || !verified {
+	if err := tx.QueryRow(ctx, `SELECT email_verified_at IS NOT NULL FROM users WHERE id=$1 AND lower(email)=lower($2) AND COALESCE(status, 'active')='active'`, userID, address).Scan(&verified); err != nil || !verified {
 		return ErrEmailUnverified
 	}
 	if !expiry.After(time.Now()) {
