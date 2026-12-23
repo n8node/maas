@@ -147,7 +147,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) (*Access, error) {
 		SELECT o.id, o.name, o.description, o.website, om.role, o.status,
 		       (SELECT COUNT(*)::int FROM organization_members members WHERE members.organization_id = o.id),
 		       o.created_at, o.updated_at,
-		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.user_id=o.created_by AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
+		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
 		FROM organization_members om
 		JOIN organizations o ON o.id = om.organization_id
 		WHERE om.user_id = $1 AND o.status = 'active'
@@ -270,9 +270,9 @@ func (s *Service) Get(ctx context.Context, userID, organizationID uuid.UUID) (*O
 		       (SELECT COUNT(*)::int FROM organization_members members WHERE members.organization_id = o.id),
 		       COALESCE((SELECT p.max_members_per_organization
 		                 FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
-		                 WHERE sub.user_id = o.created_by AND sub.status = 'active' LIMIT 1), 0),
+		                 WHERE sub.owner_type = 'organization' AND sub.owner_id = o.id AND sub.status = 'active' LIMIT 1), 0),
 		       o.created_at, o.updated_at,
-		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.user_id=o.created_by AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
+		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
 		FROM organization_members om JOIN organizations o ON o.id = om.organization_id
 		WHERE om.user_id = $1 AND o.id = $2 AND o.status = 'active'`, userID, organizationID).
 		Scan(&org.ID, &org.CreatedBy, &org.Name, &org.Description, &org.Website, &org.Role, &org.Status, &org.MemberCount, &org.MaxMembersPerOrganization, &org.CreatedAt, &org.UpdatedAt, &org.PlanName)
@@ -306,8 +306,8 @@ func (s *Service) Update(ctx context.Context, userID, organizationID uuid.UUID, 
 		          (SELECT COUNT(*)::int FROM organization_members WHERE organization_id = o.id),
 		          COALESCE((SELECT p.max_members_per_organization
 		                    FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
-		                    WHERE sub.user_id = o.created_by AND sub.status = 'active' LIMIT 1), 0),
-		          COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.user_id=o.created_by AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')`,
+		                    WHERE sub.owner_type = 'organization' AND sub.owner_id = o.id AND sub.status = 'active' LIMIT 1), 0),
+		          COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')`,
 		userID, organizationID, in.Name, strings.TrimSpace(in.Description), in.Website).
 		Scan(&org.ID, &org.Name, &org.Description, &org.Website, &org.Status, &org.CreatedAt, &org.UpdatedAt, &org.Role, &org.MemberCount, &org.MaxMembersPerOrganization, &org.PlanName)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
-import { billingMeRequest, organizationIncomingInvitations, organizationsList, type OrganizationDTO } from "@/lib/api";
+import { billingMeRequest, isOrganizationMemoryWorkspace, organizationIncomingInvitations, organizationsList, type OrganizationDTO } from "@/lib/api";
 import { listUserSupportTickets, type SupportTicketDTO } from "@/lib/support-api";
 import { getToken } from "@/lib/token";
 
@@ -123,9 +123,8 @@ export function DashboardSidebar({
   onLogout,
 }: Props) {
   const pathname = usePathname();
-  const organizationWorkspaceActive = pathname.startsWith("/organizations/") && pathname !== "/organizations/invitations" && pathname !== "/organizations/accept";
+  const organizationWorkspaceActive = isOrganizationMemoryWorkspace() || (pathname.startsWith("/organizations/") && pathname !== "/organizations/invitations" && pathname !== "/organizations/accept");
   const homeActive = pathname === "/";
-  const billingActive = pathname === "/billing";
   const organizationPathMatch = pathname.match(/^\/organizations\/([^/]+)/);
   const organizationInstancesPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/instances` : null;
   const instancesActive = pathname === "/instances" || pathname.startsWith("/instances/") ||
@@ -155,15 +154,22 @@ export function DashboardSidebar({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
-    if (hidePersonalUsage) {
+    const token = getToken();
+    if (!token) return;
+    const orgID = pathname.match(/^\/organizations\/([^/]+)/)?.[1];
+    const org = orgID ? organizations.find((item) => item.id === orgID) : null;
+    const inOrganization = Boolean(orgID);
+    if (inOrganization && org?.role === "member") {
       setUsageFallback(null);
       return;
     }
-    if (tokensUsed != null && tokensMax != null && storageUsedBytes != null && storageMaxBytes != null) {
+    if (!inOrganization && hidePersonalUsage) {
+      setUsageFallback(null);
       return;
     }
-    const token = getToken();
-    if (!token) return;
+    if (!inOrganization && tokensUsed != null && tokensMax != null && storageUsedBytes != null && storageMaxBytes != null) {
+      return;
+    }
     let canceled = false;
     billingMeRequest(token)
       .then((bill) => {
@@ -188,7 +194,7 @@ export function DashboardSidebar({
     return () => {
       canceled = true;
     };
-  }, [tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes, hidePersonalUsage]);
+  }, [tokensUsed, tokensMax, storageUsedBytes, storageMaxBytes, hidePersonalUsage, pathname, organizations]);
 
   useEffect(() => {
     const token = getToken();
@@ -261,11 +267,14 @@ export function DashboardSidebar({
   }, []);
 
   const activeOrganization = organizations.find((organization) => pathname.startsWith(`/organizations/${organization.id}`)) ?? null;
+  const activeWorkspaceBillingHref = organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/billing` : "/billing";
+  const billingActive = pathname === "/billing" || (organizationWorkspaceActive && pathname === activeWorkspaceBillingHref);
 
-  const effectiveTokensUsed = tokensUsed ?? usageFallback?.tokensUsed ?? 0;
-  const effectiveTokensMax = tokensMax ?? usageFallback?.tokensMax ?? 0;
-  const effectiveStorageUsed = storageUsedBytes ?? usageFallback?.storageUsedBytes ?? 0;
-  const effectiveStorageMax = storageMaxBytes ?? usageFallback?.storageMaxBytes ?? 0;
+  const organizationUsageVisible = organizationWorkspaceActive && activeOrganization?.role !== "member";
+  const effectiveTokensUsed = organizationWorkspaceActive ? usageFallback?.tokensUsed ?? 0 : tokensUsed ?? usageFallback?.tokensUsed ?? 0;
+  const effectiveTokensMax = organizationWorkspaceActive ? usageFallback?.tokensMax ?? 0 : tokensMax ?? usageFallback?.tokensMax ?? 0;
+  const effectiveStorageUsed = organizationWorkspaceActive ? usageFallback?.storageUsedBytes ?? 0 : storageUsedBytes ?? usageFallback?.storageUsedBytes ?? 0;
+  const effectiveStorageMax = organizationWorkspaceActive ? usageFallback?.storageMaxBytes ?? 0 : storageMaxBytes ?? usageFallback?.storageMaxBytes ?? 0;
 
   const tokensPct = useMemo(() => {
     if (!effectiveTokensMax) return 0;
@@ -281,7 +290,7 @@ export function DashboardSidebar({
   const planTagClass = /\b(pro|business)\b/i.test(effectivePlanLabel)
     ? "border border-[#b5d4f4] bg-[#e6f1fb] text-[#185fa5]"
     : "border border-border2 bg-bg2 text-muted";
-  const showUsage = !hidePersonalUsage && (effectiveTokensMax > 0 || effectiveStorageMax > 0);
+  const showUsage = organizationWorkspaceActive ? organizationUsageVisible : !hidePersonalUsage && (effectiveTokensMax > 0 || effectiveStorageMax > 0);
   const effectiveSupportTicket = autoSupportTicket ?? supportTicket;
   const organizationUnavailableClass = "flex cursor-not-allowed items-center gap-2 rounded-md px-3 py-[7px] text-muted/60";
   const organizationUnavailableTitle = "Not available in organization workspaces: this resource type is not connected yet.";
@@ -380,8 +389,8 @@ export function DashboardSidebar({
         <Link href="/organizations" className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations" && "bg-bg2 font-medium text-ink")}>Organizations</Link>
         <Link href="/organizations/invitations" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations/invitations" && "bg-bg2 font-medium text-ink")}>Invitations{pendingInvitations > 0 ? <span className="ml-auto rounded-full bg-[#f5f0df] px-1.5 py-0.5 text-[10px] font-semibold text-[#8b742f]">{pendingInvitations}</span> : null}</Link>
         {organizationWorkspaceActive ? <span title="Email verification is an account setting." className={`${organizationUnavailableClass} mt-1`}>Email verification<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link href="/settings/email" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2", pathname === "/settings/email" && "bg-bg2 font-medium text-ink")}>Email verification</Link>}
-        {organizationWorkspaceActive ? <span title="Billing belongs to your personal account." className={organizationUnavailableClass}>Billing<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
-          href="/billing"
+        {organizationWorkspaceActive && activeOrganization?.role === "member" ? <span title="Organization finance is visible to organization owners and admins." className={organizationUnavailableClass}>Billing<span className="ml-auto text-[10px] text-subtle">Admin only</span></span> : <Link
+          href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/billing` : "/billing"}
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
             billingActive && "bg-bg2 font-medium text-ink",
@@ -433,11 +442,11 @@ export function DashboardSidebar({
           <span className={clsx("rounded-full px-2 py-0.5 text-[10px] font-semibold", planTagClass)}>{effectivePlanLabel.replace(/\s+plan$/i, "")}</span>
         </div>
 
-        {showUsage ? (
+        {showUsage || organizationWorkspaceActive ? (
           <div className="space-y-2">
             <div>
               <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-                <span className="text-subtle">{organizationWorkspaceActive ? "Personal tokens" : "Tokens"}</span>
+                <span className="text-subtle">{organizationWorkspaceActive ? "Organization tokens" : "Tokens"}</span>
                 <span className={clsx("font-medium", tokensPct >= 90 ? "text-error" : tokensPct >= 75 ? "text-[#ba7517]" : "text-muted")}>
                   {formatCompact(effectiveTokensUsed)} / {formatCompact(effectiveTokensMax)}
                 </span>
@@ -448,7 +457,7 @@ export function DashboardSidebar({
             </div>
             <div>
               <div className="mb-1 flex items-center justify-between gap-2 text-[10px]">
-                <span className="text-subtle">{organizationWorkspaceActive ? "Personal storage" : "Storage"}</span>
+                <span className="text-subtle">{organizationWorkspaceActive ? "Organization storage" : "Storage"}</span>
                 <span className={clsx("font-medium", storagePct >= 90 ? "text-error" : storagePct >= 75 ? "text-[#ba7517]" : "text-muted")}>
                   {formatStorage(effectiveStorageUsed)} / {formatStorage(effectiveStorageMax)}
                 </span>
@@ -493,7 +502,7 @@ export function DashboardSidebar({
           ) : (
             <span />
           )}
-          <Link href="/billing" title={organizationWorkspaceActive ? "Billing applies to your personal account." : undefined} className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]">Upgrade</Link>
+          {(!organizationWorkspaceActive || activeOrganization?.role !== "member") ? <Link href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/billing` : "/billing"} title={organizationWorkspaceActive ? "View organization billing." : undefined} className="rounded-full border border-[#b5d4f4] bg-[#e6f1fb] px-2 py-0.5 text-[10px] font-semibold text-[#185fa5] no-underline hover:bg-[#d9ecff]">Billing</Link> : null}
         </div>
       </div>
     </aside>

@@ -76,12 +76,18 @@ func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openroute
 	return s.embed
 }
 
-// billPlatformTokens debits plan tokens unless the user uses BYOK (then records usage with zero debit).
+// billPlatformTokens debits the active workspace's shared token buckets unless
+// the user uses BYOK (then records usage with zero debit).
 func (s *Service) billPlatformTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *billing.UsageLedger) error {
-	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		return ErrOrganizationBillingUnavailable
+	if ledger != nil {
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+			actorID := scope.ActorID
+			ledger.ActorID = &actorID
+		}
 	}
-	if s.userUsesBYOK(ctx, userID) {
+	scope, scoped := resource.ScopeFromContext(ctx)
+	organizationOwner := scoped && scope.OwnerType == resource.OwnerOrganization
+	if !organizationOwner && s.userUsesBYOK(ctx, userID) {
 		return s.bill.ConsumeTokensWithUsage(ctx, userID, 0, ledger)
 	}
 	return s.bill.ConsumeTokensWithUsage(ctx, userID, amount, ledger)
@@ -90,8 +96,10 @@ func (s *Service) billPlatformTokens(ctx context.Context, userID uuid.UUID, amou
 // billPlatformTokensSplit debits sum(lines) once and records separate usage_events per line (platform mode).
 // Under BYOK, records a single zero-debit usage row (first line only) for compatibility.
 func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType string, lines []billing.UsageSplitLine) error {
+	var actorID *uuid.UUID
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		return ErrOrganizationBillingUnavailable
+		id := scope.ActorID
+		actorID = &id
 	}
 	var filtered []billing.UsageSplitLine
 	for _, l := range lines {
@@ -104,11 +112,14 @@ func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID,
 	if len(filtered) == 0 {
 		return fmt.Errorf("billPlatformTokensSplit: no lines")
 	}
-	if s.userUsesBYOK(ctx, userID) {
+	scope, scoped := resource.ScopeFromContext(ctx)
+	organizationOwner := scoped && scope.OwnerType == resource.OwnerOrganization
+	if !organizationOwner && s.userUsesBYOK(ctx, userID) {
 		return s.bill.ConsumeTokensWithUsage(ctx, userID, 0, &billing.UsageLedger{
 			Operation:  filtered[0].Operation,
 			InstanceID: instanceID,
 			MemoryType: memoryType,
+			ActorID:    actorID,
 		})
 	}
 	if len(filtered) == 1 {
@@ -116,7 +127,11 @@ func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID,
 			Operation:  filtered[0].Operation,
 			InstanceID: instanceID,
 			MemoryType: memoryType,
+			ActorID:    actorID,
 		})
+	}
+	if actorID != nil {
+		return s.bill.ConsumeTokensWithSplitUsage(ctx, userID, instanceID, memoryType, filtered)
 	}
 	return s.bill.ConsumeTokensWithSplitUsage(ctx, userID, instanceID, memoryType, filtered)
 }

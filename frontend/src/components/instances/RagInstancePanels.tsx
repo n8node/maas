@@ -111,8 +111,8 @@ export function RagInstancePanels({
   const token = getToken() ?? "";
   const organizationWorkspace = isOrganizationMemoryWorkspace();
   const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
-  const billingAvailable = !organizationWorkspace && getLastMemoryWorkspace()?.billing_available !== false;
-  const organizationMeteredUnavailable = organizationWorkspace;
+  const billingAvailable = getLastMemoryWorkspace()?.billing_available !== false;
+  const organizationMeteredUnavailable = organizationWorkspace && !billingAvailable;
   const [tab, setTab] = useState<RagTab>("playground");
   const [stats, setStats] = useState<RAGStatsDTO | null>(null);
   const [tokensMonth, setTokensMonth] = useState<number | null>(null);
@@ -849,9 +849,7 @@ export function RagInstancePanels({
                   <dd className="font-mono text-[11px] text-ink">{inst.id}</dd>
                 </div>
               </dl>
-              {billingAvailable ? <p className="mt-4 text-[11px] text-subtle">
-                Tokens (month, all instances): {tokensMonth != null ? formatTokens(tokensMonth) : "—"}
-              </p> : <p className="mt-4 text-[11px] text-subtle">Organization billing is not available yet.</p>}
+              {organizationWorkspace ? <p className="mt-4 text-[11px] text-subtle">{billingAvailable ? `Organization tokens (month): ${tokensMonth != null ? formatTokens(tokensMonth) : "—"}` : "Organization billing is not configured yet."}</p> : <p className="mt-4 text-[11px] text-subtle">Tokens (month, all instances): {tokensMonth != null ? formatTokens(tokensMonth) : "—"}</p>}
             </section>
 
             <section className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5">

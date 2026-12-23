@@ -5,16 +5,18 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { BillingDashboard } from "@/components/billing/BillingDashboard";
-import { meRequest, type MeUser } from "@/lib/api";
+import { isOrganizationMemoryWorkspace, meRequest, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 export default function BillingPage() {
   const router = useRouter();
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [organizationWorkspace, setOrganizationWorkspace] = useState(false);
 
   useEffect(() => {
     const token = getToken();
+    setOrganizationWorkspace(isOrganizationMemoryWorkspace());
     if (!token) {
       setLoading(false);
       return;
@@ -59,5 +61,5 @@ export default function BillingPage() {
     );
   }
 
-  return <BillingDashboard user={user} onLogout={logout} />;
+  return <BillingDashboard key={organizationWorkspace ? "organization" : "personal"} user={user} onLogout={logout} />;
 }

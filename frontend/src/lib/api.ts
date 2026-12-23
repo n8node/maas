@@ -28,11 +28,20 @@ function scopedInstanceInit(init?: RequestInit): RequestInit | undefined {
   return { ...init, headers };
 }
 
+function scopedWorkspaceInit(init?: RequestInit): RequestInit | undefined {
+  const organizationID = workspaceOrganizationID();
+  if (!organizationID) return init;
+  const headers = new Headers(init?.headers);
+  headers.set("X-Organization-ID", organizationID);
+  return { ...init, headers };
+}
+
 // Apply the active workspace to every shared Instances API operation, including
 // nested memory panels and requests using XMLHttpRequest for upload progress.
 const fetch: typeof globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
+  if (url.startsWith(`${API_BASE}/billing/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   return globalThis.fetch(input, init);
 };
 
@@ -172,6 +181,8 @@ export type UsageBreakdownRowDTO = {
   operation: string;
   tokens: number;
   events: number;
+  actor_id?: string;
+  actor_email?: string;
 };
 
 export type UsageRecentActivityRowDTO = {
@@ -182,6 +193,8 @@ export type UsageRecentActivityRowDTO = {
   created_at: string;
   instance_id?: string;
   instance_name?: string;
+  actor_id?: string;
+  actor_email?: string;
 };
 
 export type BillingMeData = {
@@ -203,6 +216,20 @@ export type BillingMeData = {
     since: string;
     rows: UsageRecentActivityRowDTO[];
   };
+};
+
+export type OrganizationBillingAdminDTO = {
+  organization_id: string;
+  organization_name: string;
+  status: string;
+  owner_id?: string;
+  owner_email: string;
+  member_count: number;
+  active_instances: number;
+  storage_files: number;
+  summary: BillingMeData;
+  payments: PaymentDTO[];
+  usage: UsageRecentActivityRowDTO[];
 };
 
 export async function billingMeRequest(token: string): Promise<BillingMeData> {
@@ -584,6 +611,33 @@ export async function adminOrganizationDetails(token: string, id: string): Promi
   const data = (await parseJson(res)) as ApiEnvelope<OrganizationAdminDetailsDTO> & Partial<ApiErrBody>;
   if (!res.ok) throw new Error(data.error?.message ?? "Failed to load organization details");
   return data.data;
+}
+
+export async function adminOrganizationBilling(token: string, id: string): Promise<OrganizationBillingAdminDTO> {
+  const res = await fetch(`${API_BASE}/admin/organizations/${encodeURIComponent(id)}/billing`, { headers: { Authorization: `Bearer ${token}` } });
+  const data = (await parseJson(res)) as ApiEnvelope<OrganizationBillingAdminDTO> & Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to load organization billing");
+  return data.data;
+}
+
+export async function adminOrganizationSetPlan(token: string, id: string, planSlug: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/organizations/${encodeURIComponent(id)}/plan`, {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ plan_slug: planSlug }),
+  });
+  const data = (await parseJson(res)) as Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to assign organization plan");
+}
+
+export async function adminOrganizationGrantTokens(token: string, id: string, tokens: number, reason: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/organizations/${encodeURIComponent(id)}/grant-tokens`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ tokens, reason }),
+  });
+  const data = (await parseJson(res)) as Partial<ApiErrBody>;
+  if (!res.ok) throw new Error(data.error?.message ?? "Failed to grant organization tokens");
 }
 
 export async function adminOrganizations(token: string, params: { q?: string; limit?: number; offset?: number } = {}): Promise<{ organizations: AdminOrganizationDTO[]; total: number }> {
@@ -1983,6 +2037,8 @@ export type MemoryWorkspaceDTO = {
   can_manage: boolean;
   can_create: boolean;
   billing_available: boolean;
+  plan_slug?: string;
+  current_period_end?: string;
   plan_name?: string;
   plan?: Pick<PlanDTO, "name" | "max_instances" | "allowed_memory_types" | "gardener_enabled" | "reflective_enabled" | "bi_temporal_enabled">;
 };

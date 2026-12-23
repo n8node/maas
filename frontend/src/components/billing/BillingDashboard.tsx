@@ -18,6 +18,9 @@ import {
   listTokenPackages,
   purchaseTokenPackage,
   subscribePlan,
+  isOrganizationMemoryWorkspace,
+  getLastMemoryWorkspace,
+  organizationsList,
   type BillingMeData,
   type MeUser,
   type PlanDTO,
@@ -88,6 +91,9 @@ function planBarClass(pct: number): string {
 export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: () => void }) {
   const token = getToken() ?? "";
   const pathname = usePathname();
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const workspace = getLastMemoryWorkspace();
+  const [canManageBilling, setCanManageBilling] = useState(!organizationWorkspace);
 
   const [tab, setTab] = useState<TabId>("overview");
   const [billing, setBilling] = useState<BillingMeData | null>(null);
@@ -113,10 +119,23 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
     if (!token) return;
     setErr(null);
     try {
+      if (organizationWorkspace) {
+        const orgPath = pathname.match(/^\/organizations\/([^/]+)/);
+        const [access] = await Promise.all([organizationsList(token)]);
+        const organization = access.organizations.find((item) => item.id === orgPath?.[1]);
+        const allowed = organization?.role === "owner" || organization?.role === "admin";
+        setCanManageBilling(allowed);
+        if (!allowed) {
+          setErr("Only organization owners and admins can view organization billing.");
+          return;
+        }
+        const instances = await listInstances(token).catch(() => []);
+        setInstanceCount(instances.length);
+      }
       const [b, p, pk] = await Promise.all([
         billingMeRequest(token),
         listPlans(),
-        listTokenPackages(),
+        organizationWorkspace ? Promise.resolve([]) : listTokenPackages(),
       ]);
       setBilling(b);
       setPlans(p.sort((a, b) => a.sort_order - b.sort_order));
@@ -124,7 +143,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
       try {
         const [inst, ag] = await Promise.all([
           listInstances(token).catch(() => []),
-          listAgents(token).catch(() => []),
+          organizationWorkspace ? Promise.resolve([]) : listAgents(token).catch(() => []),
         ]);
         setInstanceCount(Array.isArray(inst) ? inst.length : 0);
         setAgentCount(Array.isArray(ag) ? ag.length : 0);
@@ -137,7 +156,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, organizationWorkspace, pathname]);
 
   useEffect(() => {
     load();
@@ -189,11 +208,33 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
 
   const planLabel = plan ? `${plan.name} plan` : "No plan";
 
+  const recommendedPlan = useMemo(() => {
+    const paid = plans.filter((p) => p.price_monthly_usd > 0);
+    if (paid.length === 0) return null;
+    return paid.reduce((a, b) => (a.monthly_tokens > b.monthly_tokens ? a : b));
+  }, [plans]);
+
+  if (organizationWorkspace && !canManageBilling) {
+    return (
+      <div className="flex min-h-screen bg-bg3 pl-[220px]">
+        <DashboardSidebar userEmail={user.email} planLabel={workspace?.plan_name ?? "Organization"} isSuperadmin={user.role === "superadmin"} onLogout={onLogout} />
+        <main className="flex flex-1 items-center justify-center p-6">
+          <div className="max-w-md rounded-xl border border-border bg-bg p-6 text-center">
+            <h1 className="text-base font-medium text-ink">Organization billing</h1>
+            <p className="mt-2 text-sm text-muted">Only organization owners and admins can view or manage organization finances.</p>
+            <Link href={workspace ? `/organizations/${workspace.id}/overview` : "/organizations"} className="mt-4 inline-block text-sm text-accent underline">Back to workspace</Link>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   async function onSubscribe(slug: string) {
     if (!token) return;
     setActionErr(null);
     setSubscribeSlug(slug);
     try {
+      if (organizationWorkspace) throw new Error("Organization plans are assigned by a superadmin.");
       await subscribePlan(token, slug);
       await load();
       setTab("overview");
@@ -209,6 +250,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
     setCancelLoading(true);
     setActionErr(null);
     try {
+      if (organizationWorkspace) throw new Error("Organization subscriptions are managed by a superadmin.");
       await cancelSubscription(token, cancelAtEnd);
       await load();
       setCancelOpen(false);
@@ -224,6 +266,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
     setBuyBusy(true);
     setActionErr(null);
     try {
+      if (organizationWorkspace) throw new Error("Ask a superadmin to grant organization tokens.");
       await purchaseTokenPackage(token, buyPkg.id);
       await load();
       setBuyOpen(false);
@@ -242,12 +285,6 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
     if (base <= 0 || cur >= base) return null;
     return Math.round((1 - cur / base) * 100);
   };
-
-  const recommendedPlan = useMemo(() => {
-    const paid = plans.filter((p) => p.price_monthly_usd > 0);
-    if (paid.length === 0) return null;
-    return paid.reduce((a, b) => (a.monthly_tokens > b.monthly_tokens ? a : b));
-  }, [plans]);
 
   if (loading) {
     return (
@@ -302,7 +339,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
       <div className="ml-0 flex min-h-screen flex-1 flex-col">
         <header className="sticky top-0 z-10 flex h-[52px] items-center justify-between border-b border-border bg-bg px-7">
           <div className="flex items-center gap-0">
-            <span className="mr-4 text-[15px] font-medium text-ink">Billing</span>
+          <span className="mr-4 text-[15px] font-medium text-ink">{organizationWorkspace ? "Organization billing" : "Billing"}</span>
             <nav className="flex">
               {(
                 [
@@ -337,7 +374,8 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
           </button>
         </header>
 
-        <div className="max-w-[900px] p-7 text-[13px]">
+        <div className="w-full max-w-[1100px] p-4 text-[13px] sm:p-7">
+          {organizationWorkspace ? <div className="mb-5 rounded-lg border border-[#cbdde6] bg-[#eaf2f7] px-4 py-3 text-xs text-[#346b86]">This workspace has its own plan and token balance. Organization activity is charged to the organization; member personal balances and subscriptions are not used.</div> : null}
           {actionErr ? (
             <div className="mb-5 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-xs text-error">{actionErr}</div>
           ) : null}
@@ -484,26 +522,26 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                     </div>
                   </div>
                   <div className="flex flex-col items-stretch gap-2 md:items-end">
-                    <button
+                    {!organizationWorkspace ? <button
                       type="button"
                       onClick={() => setTab("plans")}
                       className="rounded-lg bg-ink px-4 py-[7px] text-xs font-medium text-bg hover:opacity-90"
                     >
                       Upgrade plan
-                    </button>
-                    <button
+                    </button> : <p className="max-w-[220px] text-right text-[11px] text-subtle">Organization plans and subscriptions are assigned by a superadmin.</p>}
+                      {!organizationWorkspace ? <button
                       type="button"
                       className="rounded-lg border border-border2 bg-transparent px-4 py-[7px] text-xs text-muted hover:bg-bg2"
                     >
                       Download invoice
-                    </button>
-                    <button
+                      </button> : <p className="text-right text-[11px] text-subtle">Managed by superadmin</p>}
+                      {!organizationWorkspace ? <button
                       type="button"
                       onClick={() => setCancelOpen(true)}
                       className="rounded-lg border border-error-border bg-transparent px-4 py-[7px] text-xs text-error hover:bg-bg2"
                     >
                       Cancel subscription
-                    </button>
+                      </button> : <p className="text-[11px] text-subtle">Managed by superadmin</p>}
                   </div>
                 </div>
               </section>
@@ -536,7 +574,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         <div className="mt-0.5 text-[11px] text-subtle">until {renewalLabel}</div>
                       </div>
                     </div>
-                    <button
+                    {!organizationWorkspace ? <button
                       type="button"
                       onClick={() => {
                         setBuyPkg(packages[0] ?? null);
@@ -545,7 +583,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                       className="shrink-0 rounded-lg bg-ink px-4 py-[7px] text-xs font-medium text-bg hover:opacity-90"
                     >
                       Buy tokens
-                    </button>
+                    </button> : <p className="text-[11px] text-subtle">Token grants are managed by a superadmin.</p>}
                   </div>
 
                   <div className="mb-2.5 flex h-2 gap-px overflow-hidden rounded bg-bg2">
@@ -647,7 +685,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                 Available plans
                 <span className="text-[11px] font-normal text-subtle">Billed monthly. Cancel anytime.</span>
               </h2>
-              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
                 {plans.map((p) => {
                   const current = plan?.slug === p.slug;
                   const rec = recommendedPlan?.slug === p.slug;
@@ -660,7 +698,9 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         rec && !current && "border-accent",
                       )}
                     >
-                      {current ? (
+                      {organizationWorkspace ? (
+                        <button type="button" disabled className="mt-3.5 w-full rounded-lg border border-border2 py-[7px] text-xs text-muted">Assigned by superadmin</button>
+                      ) : current ? (
                         <div className="absolute -top-px right-4 rounded-b-md bg-ink px-2 py-0.5 text-[9px] font-medium text-bg">
                           Current
                         </div>
@@ -724,7 +764,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                 })}
               </div>
               <p className="mt-3 text-[11px] text-subtle">
-                Enterprise? <span className="text-muted">Contact us</span> for custom pricing.
+                    {organizationWorkspace ? "The superadmin manages this organization subscription." : <>Enterprise? <span className="text-muted">Contact us</span> for custom pricing.</>}
               </p>
             </section>
           )}
@@ -811,7 +851,7 @@ export function BillingDashboard({ user, onLogout }: { user: MeUser; onLogout?: 
                         style={{ gridTemplateColumns: "100px 1fr 110px 80px" }}
                       >
                         <div className="font-medium capitalize text-ink">{row.memory_type.trim() ? row.memory_type : "—"}</div>
-                        <div className="break-all text-muted">{row.operation}</div>
+                        <div className="break-all text-muted">{row.operation}{organizationWorkspace && row.actor_email ? <span className="ml-2 text-[10px] text-subtle">by {row.actor_email}</span> : null}</div>
                         <div className="text-right tabular-nums text-ink">{formatTokens(row.tokens)}</div>
                         <div className="text-right tabular-nums text-muted">{row.events}</div>
                       </div>

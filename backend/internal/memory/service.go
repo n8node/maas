@@ -32,14 +32,13 @@ var (
 	ErrEmbeddingsDisabled             = errors.New("file ingestion requires embeddings and LLM API configuration on the server")
 	ErrGardenerNotAllowed             = errors.New("gardener is not enabled on your plan")
 	ErrObjectStorageUnavailable       = errors.New("object storage is not configured for this deployment")
-	ErrOrganizationBillingUnavailable = errors.New("organization billing is not available yet; no member's personal token balance was charged")
+	ErrOrganizationBillingUnavailable = billing.ErrOrganizationBillingUnavailable
 	ErrOrganizationPermissionDenied   = errors.New("organization owner or admin permission is required")
 )
 
 func ensureOrganizationBillingAvailable(ctx context.Context) error {
-	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		return ErrOrganizationBillingUnavailable
-	}
+	// Workspace billing is enforced by the shared billing service at the exact
+	// debit/storage operation. Do not block organization resources here.
 	return nil
 }
 
@@ -182,10 +181,10 @@ func (s *Service) workspacePlan(ctx context.Context, userID uuid.UUID) (*models.
 			       p.custom_models, p.priority_workers, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
 			       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
 			FROM organizations o
-			JOIN subscriptions s ON s.user_id = COALESCE(o.created_by, $2) AND s.status = 'active'
+			JOIN subscriptions s ON s.owner_type = 'organization' AND s.owner_id = o.id AND s.status = 'active'
 			JOIN plans p ON p.id = s.plan_id
 			WHERE o.id = $1 AND o.status = 'active'
-			LIMIT 1`, scope.OwnerID, scope.ServiceOwnerID).Scan(
+			LIMIT 1`, scope.OwnerID).Scan(
 			&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
 			&plan.APIRequestsPerDay, &plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
 			&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
@@ -193,7 +192,7 @@ func (s *Service) workspacePlan(ctx context.Context, userID uuid.UUID) (*models.
 			&plan.IsPublic, &plan.IsArchived, &plan.SortOrder, &plan.CreatedAt, &plan.UpdatedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, fmt.Errorf("no active plan for organization service owner")
+			return nil, billing.ErrOrganizationBillingUnavailable
 		}
 		if err != nil {
 			return nil, err
@@ -233,6 +232,14 @@ func (s *Service) canCreateInstance(ctx context.Context, userID uuid.UUID) error
 // it intentionally never returns or exposes the owner's token balance.
 func (s *Service) WorkspacePlan(ctx context.Context, userID uuid.UUID) (*models.Plan, error) {
 	return s.workspacePlan(ctx, userID)
+}
+
+func (s *Service) WorkspaceBillingSummary(ctx context.Context, userID uuid.UUID) (*billing.Summary, error) {
+	scope, ok := resource.ScopeFromContext(ctx)
+	if !ok || scope.OwnerType != resource.OwnerOrganization {
+		return s.bill.GetSummary(ctx, userID)
+	}
+	return s.bill.GetOwnerSummary(ctx, billing.Owner{Type: resource.OwnerOrganization, ID: scope.OwnerID, ActorID: scope.ActorID})
 }
 
 // AuthorizeOrganizationInstance validates the caller's role and ensures the

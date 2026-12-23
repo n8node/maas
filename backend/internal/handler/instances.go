@@ -73,13 +73,17 @@ func (h *Instances) List(w http.ResponseWriter, r *http.Request) {
 		"role":              scope.Role,
 		"can_manage":        canManage,
 		"can_create":        canManage,
-		"billing_available": scope.OwnerType != resource.OwnerOrganization,
+		"billing_available": scope.OwnerType != resource.OwnerOrganization || canManage,
 	}
 	if scope.OwnerType == resource.OwnerOrganization {
 		plan, planErr := h.svc.WorkspacePlan(r.Context(), scope.ServiceOwnerID)
-		if planErr != nil {
+		if planErr != nil && !errors.Is(planErr, billing.ErrOrganizationBillingUnavailable) {
 			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load organization plan entitlements")
 			return
+		}
+		if errors.Is(planErr, billing.ErrOrganizationBillingUnavailable) {
+			workspace["billing_available"] = canManage
+			workspace["can_create"] = false
 		}
 		if plan != nil {
 			workspace["plan"] = map[string]any{
@@ -90,6 +94,10 @@ func (h *Instances) List(w http.ResponseWriter, r *http.Request) {
 				"bi_temporal_enabled":  plan.BiTemporalEnabled,
 			}
 			workspace["plan_name"] = plan.Name
+			workspace["plan_slug"] = plan.Slug
+			if summary, summaryErr := h.svc.WorkspaceBillingSummary(r.Context(), scope.ServiceOwnerID); summaryErr == nil && summary.Subscription != nil {
+				workspace["current_period_end"] = summary.Subscription.CurrentPeriodEnd.UTC().Format(time.RFC3339Nano)
+			}
 			active := 0
 			for _, instance := range list {
 				if instance.Status == "active" {

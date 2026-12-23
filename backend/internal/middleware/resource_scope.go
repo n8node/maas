@@ -91,12 +91,6 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				}
 				if scope.OwnerType == resource.OwnerOrganization {
 					if !canOperateOnInstance(r.Method, r.URL.Path, scope.Role) {
-						writeJSONErr(w, http.StatusForbidden, "FORBIDDEN", "owner or admin permission is required for this operation")
-						return
-					}
-					if requiresOrganizationBilling(r.Method, r.URL.Path) {
-						writeJSONErr(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", "this memory operation requires organization billing, which is not available yet; no member's personal balance was charged")
-						return
 					}
 				}
 			}
@@ -118,6 +112,46 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				}
 			}
 			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+// BillingWorkspaceScope applies workspace ownership and finance permissions to
+// billing endpoints without rewriting the authenticated principal. Only
+// organization owners and admins may view or mutate organization finances.
+func BillingWorkspaceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rawID := strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader))
+			if rawID == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			principal, ok := auth.PrincipalFromContext(r.Context())
+			if !ok {
+				writeJSONErr(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+				return
+			}
+			orgID, err := uuid.Parse(rawID)
+			if err != nil {
+				writeJSONErr(w, http.StatusBadRequest, "INVALID_WORKSPACE", "invalid organization workspace")
+				return
+			}
+			var role string
+			err = pool.QueryRow(r.Context(), `
+				SELECT om.role FROM organization_members om
+				JOIN organizations o ON o.id = om.organization_id AND o.status = 'active'
+				WHERE om.organization_id = $1 AND om.user_id = $2`, orgID, principal.UserID).Scan(&role)
+			if err != nil {
+				writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+				return
+			}
+			if role != "owner" && role != "admin" {
+				writeJSONErr(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required to view or manage billing")
+				return
+			}
+			scope := resource.Scope{OwnerType: resource.OwnerOrganization, OwnerID: orgID, ActorID: principal.UserID, ServiceOwnerID: principal.UserID, Role: role}
+			next.ServeHTTP(w, r.WithContext(resource.WithScope(r.Context(), scope)))
 		})
 	}
 }

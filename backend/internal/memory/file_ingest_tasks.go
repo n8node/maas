@@ -17,6 +17,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/objectstore"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 const fileIngestWorkerTimeout = 20 * time.Minute
@@ -65,12 +66,18 @@ func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, inst
 	if _, err := s.Get(ctx, userID, instanceID); err != nil {
 		return uuid.Nil, err
 	}
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return uuid.Nil, err
+	}
 	sz, _, err := s.obj.HeadObject(ctx, objectKey)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	if sz <= 0 || sz > int64(objectstore.MaxIngestFileBytes) {
 		return uuid.Nil, fmt.Errorf("file too large or empty")
+	}
+	if err := s.bill.EnsureStorageAvailable(ctx, userID, sz, objectKey); err != nil {
+		return uuid.Nil, err
 	}
 
 	name := strings.TrimSpace(filename)
@@ -94,11 +101,20 @@ func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, inst
 	}
 
 	var id uuid.UUID
+	scope := resource.ScopeFromContext
+	ownerType := "user"
+	ownerID := userID
+	actorID := userID
+	if workspace, ok := scope(ctx); ok {
+		ownerType = string(workspace.OwnerType)
+		ownerID = workspace.OwnerID
+		actorID = workspace.ActorID
+	}
 	err = s.pool.QueryRow(ctx, `
-		INSERT INTO memory_file_ingest_tasks (user_id, instance_id, object_key, filename, mime_type, byte_size, scope_user_id, status, progress, stage)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', 0, 'queued')
+		INSERT INTO memory_file_ingest_tasks (user_id, owner_type, owner_id, actor_user_id, instance_id, object_key, filename, mime_type, byte_size, scope_user_id, status, progress, stage)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', 0, 'queued')
 		RETURNING id`,
-		userID, instanceID, objectKey, name, mt, sz, userScope).Scan(&id)
+		userID, ownerType, ownerID, actorID, instanceID, objectKey, name, mt, sz, userScope).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -386,9 +402,11 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	var userID, instanceID uuid.UUID
 	var objectKey, filename, mime string
 	var scope *string
+	var ownerType string
+	var ownerID, actorID uuid.UUID
 	err = s.pool.QueryRow(ctx, `
-		SELECT user_id, instance_id, object_key, filename, mime_type, scope_user_id
-		FROM memory_file_ingest_tasks WHERE id = $1`, taskID).Scan(&userID, &instanceID, &objectKey, &filename, &mime, &scope)
+		SELECT user_id, instance_id, object_key, filename, mime_type, scope_user_id, owner_type, owner_id, COALESCE(actor_user_id, user_id)
+		FROM memory_file_ingest_tasks WHERE id = $1`, taskID).Scan(&userID, &instanceID, &objectKey, &filename, &mime, &scope, &ownerType, &ownerID, &actorID)
 	if err != nil {
 		s.failIngestTask(ctx, taskID, "task metadata lost")
 		return
@@ -413,6 +431,8 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	}
 
 	key := objectKey
+	ownerScope := resource.Scope{OwnerType: resource.OwnerType(ownerType), OwnerID: ownerID, ActorID: actorID, ServiceOwnerID: userID, Role: "admin"}
+	ctx = resource.WithScope(ctx, ownerScope)
 	res, err := s.IngestFile(ctx, userID, instanceID, FileIngestInput{
 		Filename:          filename,
 		MimeType:          mime,

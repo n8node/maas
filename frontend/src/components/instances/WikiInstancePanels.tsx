@@ -166,7 +166,7 @@ export function WikiInstancePanels({
   const token = getToken() ?? "";
   const organizationWorkspace = isOrganizationMemoryWorkspace();
   const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
-  const billingAvailable = !organizationWorkspace && getLastMemoryWorkspace()?.billing_available !== false;
+  const billingAvailable = getLastMemoryWorkspace()?.billing_available !== false;
   const [tab, setTab] = useState<WikiTab>("playground");
   const [health, setHealth] = useState<WikiHealthDTO | null>(null);
   const [pendingProposalCount, setPendingProposalCount] = useState(0);

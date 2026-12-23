@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,9 +11,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/billing"
+	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 type Billing struct {
@@ -21,6 +25,13 @@ type Billing struct {
 
 func NewBilling(svc *billing.Service) *Billing {
 	return &Billing{svc: svc}
+}
+
+func billingOwnerFromRequest(ctx context.Context, userID uuid.UUID) (billing.Owner, bool) {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return billing.Owner{Type: resource.OwnerOrganization, ID: scope.OwnerID, ActorID: scope.ActorID}, true
+	}
+	return billing.Owner{Type: resource.OwnerUser, ID: userID, ActorID: userID}, false
 }
 
 func (h *Billing) ListPlans(w http.ResponseWriter, r *http.Request) {
@@ -73,15 +84,16 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
-	sum, err := h.svc.GetSummary(r.Context(), p.UserID)
+	owner, _ := billingOwnerFromRequest(r.Context(), p.UserID)
+	sum, err := h.svc.GetOwnerSummary(r.Context(), owner)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "billing summary failed")
 		return
 	}
-	pay, _ := h.svc.ListPaymentsUser(r.Context(), p.UserID, 20)
+	pay, _ := h.svc.ListPaymentsForOwner(r.Context(), owner, 20)
 	since := time.Now().UTC().AddDate(0, 0, -30)
-	usageRows, _ := h.svc.UsageBreakdownSince(r.Context(), p.UserID, since, 100)
-	recentRows, _ := h.svc.UsageRecentEvents(r.Context(), p.UserID, since, 25)
+	usageRows, _ := h.svc.UsageBreakdownSince(r.Context(), owner.ID, since, 100)
+	recentRows, _ := h.svc.UsageRecentEvents(r.Context(), owner.ID, since, 25)
 	usageList := make([]map[string]any, 0, len(usageRows))
 	for _, row := range usageRows {
 		usageList = append(usageList, map[string]any{
@@ -89,6 +101,8 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 			"operation":   row.Operation,
 			"tokens":      row.Tokens,
 			"events":      row.EventCount,
+			"actor_id":    row.ActorID,
+			"actor_email": row.ActorEmail,
 		})
 	}
 	recentList := make([]map[string]any, 0, len(recentRows))
@@ -172,7 +186,12 @@ func (h *Billing) Subscribe(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	if err := h.svc.Subscribe(r.Context(), p.UserID, billing.SubscribeInput{PlanSlug: body.PlanSlug}); err != nil {
+	owner, organization := billingOwnerFromRequest(r.Context(), p.UserID)
+	if organization {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization plans are assigned by a superadmin")
+		return
+	}
+	if err := h.svc.SubscribeOwner(r.Context(), owner, billing.SubscribeInput{PlanSlug: body.PlanSlug}); err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
@@ -198,7 +217,12 @@ func (h *Billing) Cancel(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	if err := h.svc.Cancel(r.Context(), p.UserID, billing.CancelInput{CancelAtPeriodEnd: body.CancelAtPeriodEnd}); err != nil {
+	owner, organization := billingOwnerFromRequest(r.Context(), p.UserID)
+	if organization {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization subscriptions are managed by a superadmin")
+		return
+	}
+	if err := h.svc.CancelOwner(r.Context(), owner, billing.CancelInput{CancelAtPeriodEnd: body.CancelAtPeriodEnd}); err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "cancel failed")
 		return
 	}
@@ -217,6 +241,10 @@ func (h *Billing) Consume(w http.ResponseWriter, r *http.Request) {
 	p, ok := auth.PrincipalFromContext(r.Context())
 	if !ok {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	if _, organization := billingOwnerFromRequest(r.Context(), p.UserID); organization {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "manual token consumption is not available")
 		return
 	}
 	var body consumeBody
@@ -252,6 +280,10 @@ func (h *Billing) PurchasePackage(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
+	if _, organization := billingOwnerFromRequest(r.Context(), p.UserID); organization {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization token grants are managed by a superadmin")
+		return
+	}
 	var body purchasePkgBody
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
@@ -271,11 +303,16 @@ func (h *Billing) PurchasePackage(w http.ResponseWriter, r *http.Request) {
 }
 
 type BillingAdmin struct {
-	svc *billing.Service
+	svc   *billing.Service
+	audit *repository.AdminAuditRepo
 }
 
-func NewBillingAdmin(svc *billing.Service) *BillingAdmin {
-	return &BillingAdmin{svc: svc}
+func NewBillingAdmin(svc *billing.Service, audit ...*repository.AdminAuditRepo) *BillingAdmin {
+	h := &BillingAdmin{svc: svc}
+	if len(audit) > 0 {
+		h.audit = audit[0]
+	}
+	return h
 }
 
 func (a *BillingAdmin) ListPlans(w http.ResponseWriter, r *http.Request) {
@@ -516,11 +553,12 @@ func (a *BillingAdmin) UpdatePackage(w http.ResponseWriter, r *http.Request) {
 }
 
 type manualPaymentBody struct {
-	UserID        string  `json:"user_id"`
-	PackageID     *string `json:"package_id"`
-	PlanID        *string `json:"plan_id"`
-	AmountKopecks int     `json:"amount_kopecks"`
-	Notes         string  `json:"notes"`
+	UserID         string  `json:"user_id"`
+	OrganizationID string  `json:"organization_id"`
+	PackageID      *string `json:"package_id"`
+	PlanID         *string `json:"plan_id"`
+	AmountKopecks  int     `json:"amount_kopecks"`
+	Notes          string  `json:"notes"`
 }
 
 func (a *BillingAdmin) RecordPayment(w http.ResponseWriter, r *http.Request) {
@@ -533,12 +571,32 @@ func (a *BillingAdmin) RecordPayment(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	uid, err := uuid.Parse(body.UserID)
-	if err != nil {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid user_id")
+	if body.OrganizationID != "" && body.UserID != "" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "specify either user_id or organization_id")
 		return
 	}
-	in := billing.ManualPaymentInput{UserID: uid, AmountKopecks: body.AmountKopecks, Notes: body.Notes}
+	if body.OrganizationID != "" && body.PackageID != nil && *body.PackageID != "" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "token packages cannot be granted to an organization")
+		return
+	}
+	var owner billing.Owner
+	if body.OrganizationID != "" {
+		organizationID, err := uuid.Parse(body.OrganizationID)
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization_id")
+			return
+		}
+		admin, _ := auth.PrincipalFromContext(r.Context())
+		owner = billing.Owner{Type: resource.OwnerOrganization, ID: organizationID, ActorID: admin.UserID}
+	} else {
+		userID, err := uuid.Parse(body.UserID)
+		if err != nil {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid user_id")
+			return
+		}
+		owner = billing.Owner{Type: resource.OwnerUser, ID: userID, ActorID: userID}
+	}
+	in := billing.ManualPaymentInput{UserID: owner.ID, Owner: owner, AmountKopecks: body.AmountKopecks, Notes: body.Notes}
 	if body.PackageID != nil && *body.PackageID != "" {
 		pid, err := uuid.Parse(*body.PackageID)
 		if err != nil {
@@ -580,4 +638,98 @@ func (a *BillingAdmin) ListPayments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"payments": pays}})
+}
+
+func (a *BillingAdmin) OrganizationBilling(w http.ResponseWriter, r *http.Request) {
+	organizationID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	admin, _ := auth.PrincipalFromContext(r.Context())
+	details, err := a.svc.AdminOrganizationBilling(r.Context(), organizationID, admin.UserID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "organization not found")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load organization billing")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": details})
+}
+
+func (a *BillingAdmin) OrganizationSetPlan(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	organizationID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	var body struct {
+		PlanSlug string `json:"plan_slug"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	if err := a.svc.OrganizationExists(r.Context(), organizationID); err != nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "organization not found")
+		return
+	}
+	admin, _ := auth.PrincipalFromContext(r.Context())
+	owner := billing.Owner{Type: resource.OwnerOrganization, ID: organizationID, ActorID: admin.UserID}
+	planSlug := strings.TrimSpace(body.PlanSlug)
+	if planSlug == "" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "plan_slug is required; organization subscriptions cannot be removed here")
+		return
+	}
+	if err := a.svc.SubscribeOwner(r.Context(), owner, billing.SubscribeInput{PlanSlug: planSlug}); err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if a.audit != nil {
+		adminID := admin.UserID
+		_ = a.audit.Log(r.Context(), &adminID, "organization.plan_change", nil, map[string]any{"organization_id": organizationID.String(), "plan_slug": planSlug})
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"ok": true}})
+}
+
+func (a *BillingAdmin) OrganizationGrantTokens(w http.ResponseWriter, r *http.Request) {
+	organizationID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid organization id")
+		return
+	}
+	var body struct {
+		Tokens int64  `json:"tokens"`
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
+		return
+	}
+	if strings.TrimSpace(body.Reason) == "" {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "reason is required")
+		return
+	}
+	admin, _ := auth.PrincipalFromContext(r.Context())
+	var paymentID uuid.UUID
+	paymentID, err = a.svc.AdminGrantTokensToOwner(r.Context(), billing.Owner{Type: resource.OwnerOrganization, ID: organizationID, ActorID: admin.UserID}, body.Tokens, "admin grant: "+strings.TrimSpace(body.Reason))
+	if errors.Is(err, billing.ErrTokensExhausted) {
+		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", err.Error())
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if a.audit != nil {
+		adminID := admin.UserID
+		_ = a.audit.Log(r.Context(), &adminID, "organization.grant_tokens", nil, map[string]any{"organization_id": organizationID.String(), "tokens": body.Tokens, "payment_id": paymentID.String(), "reason": strings.TrimSpace(body.Reason)})
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"ok": true}})
 }

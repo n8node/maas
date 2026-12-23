@@ -211,6 +211,36 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'member'), ($4, $3, 'owner')`, organizationA, userA.ID, userB.ID, organizationB); err != nil {
 		t.Fatalf("create synthetic organization memberships: %v", err)
 	}
+	orgAHeader := map[string]string{"X-Organization-ID": organizationA.String()}
+	orgBHeader := map[string]string{"X-Organization-ID": organizationB.String()}
+	// Organization A starts with no billing plan/balance; that state must not
+	// inherit the creator's personal subscription and only a superadmin can fund it.
+	orgBilling := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/admin/organizations/"+organizationA.String()+"/billing", adminToken, nil, nil)
+	assertStatus(t, orgBilling, http.StatusOK)
+	var orgBillingData struct {
+		Data struct {
+			Summary struct {
+				TokensRemaining int64           `json:"tokens_remaining"`
+				Plan            json.RawMessage `json:"plan"`
+			} `json:"summary"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(orgBilling.body, &orgBillingData); err != nil {
+		t.Fatalf("decode organization billing: %v", err)
+	}
+	if orgBillingData.Data.Summary.TokensRemaining != 0 || (len(orgBillingData.Data.Summary.Plan) > 0 && string(orgBillingData.Data.Summary.Plan) != "null") {
+		t.Fatalf("unfunded organization inherited a creator subscription/balance: %s", orgBilling.body)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/admin/organizations/"+organizationA.String()+"/billing", tokenA, nil, nil), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/billing/me", tokenB, orgAHeader, nil), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPut, "/api/v1/admin/organizations/"+organizationA.String()+"/plan", tokenB, nil, map[string]any{"plan_slug": "free"}), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/admin/organizations/"+organizationA.String()+"/grant-tokens", tokenB, nil, map[string]any{"tokens": 100, "reason": "unauthorized synthetic grant"}), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/organizations/"+organizationA.String()+"/plan", tokenA, nil, map[string]any{"plan_slug": "free"}), http.StatusNotFound)
+	if _, err := pool.Exec(ctx, `INSERT INTO plans (name, slug, monthly_tokens, max_instances, max_storage_mb, allowed_memory_types, is_public) VALUES ('Synthetic low-balance workspace', 'synthetic-workspace-low-balance', 1000, 100, 100, ARRAY['rag']::text[], false)`); err != nil {
+		t.Fatalf("create synthetic low-balance workspace plan: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPut, "/api/v1/admin/organizations/"+organizationA.String()+"/plan", adminToken, nil, map[string]any{"plan_slug": "synthetic-workspace-low-balance"}), http.StatusOK)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPut, "/api/v1/admin/organizations/"+organizationB.String()+"/plan", adminToken, nil, map[string]any{"plan_slug": "synthetic-workspace-low-balance"}), http.StatusOK)
 	var orgOwnerBalanceBefore, orgMemberBalanceBefore int64
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&orgOwnerBalanceBefore); err != nil {
 		t.Fatalf("read organization owner balance before creation: %v", err)
@@ -218,13 +248,21 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userB.ID).Scan(&orgMemberBalanceBefore); err != nil {
 		t.Fatalf("read organization member balance before creation: %v", err)
 	}
-	orgAHeader := map[string]string{"X-Organization-ID": organizationA.String()}
-	orgBHeader := map[string]string{"X-Organization-ID": organizationB.String()}
 	orgInstanceResponse := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances", tokenA, orgAHeader, map[string]any{
 		"name": "Organization A shared RAG", "memory_type": "rag",
 	})
 	assertStatus(t, orgInstanceResponse, http.StatusCreated)
 	orgInstanceA := decodeCreatedInstanceID(t, orgInstanceResponse)
+	quotaFileID := uuid.New()
+	quotaObjectKey := fmt.Sprintf("memory-uploads/%s/%s/synthetic/storage-quota.txt", userA.ID, orgInstanceA)
+	if _, err := pool.Exec(ctx, `INSERT INTO memory_stored_files (id, user_id, instance_id, object_key, filename, mime_type, byte_size) VALUES ($1, $2, $3, $4, 'storage-quota.txt', 'text/plain', 1048576)`, quotaFileID, userA.ID, orgInstanceA, quotaObjectKey); err != nil {
+		t.Fatalf("create synthetic organization quota file: %v", err)
+	}
+	quotaPresign := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/ingest-file/presign", tokenB, orgAHeader, map[string]any{"filename": "over-quota.txt", "content_type": "text/plain", "byte_size": 1})
+	assertStatus(t, quotaPresign, http.StatusBadRequest)
+	if _, err := pool.Exec(ctx, `DELETE FROM memory_stored_files WHERE id = $1`, quotaFileID); err != nil {
+		t.Fatalf("remove synthetic organization quota file: %v", err)
+	}
 	orgBInstanceResponse := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances", tokenB, orgBHeader, map[string]any{
 		"name": "Organization B private RAG", "memory_type": "rag",
 	})
@@ -236,6 +274,50 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	}
 	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userB.ID).Scan(&orgMemberBalanceAfter); err != nil || orgMemberBalanceAfter != orgMemberBalanceBefore {
 		t.Fatalf("organization creation debited creator personal tokens: before=%d after=%d err=%v", orgMemberBalanceBefore, orgMemberBalanceAfter, err)
+	}
+
+	// Explicitly assign the existing free plan and fund only the organization,
+	// then grant a separate balance and verify usage is actor-attributed and insufficient funds do not debit
+	// either personal bucket or partially consume the workspace balance.
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/admin/organizations/"+organizationA.String()+"/grant-tokens", adminToken, nil, map[string]any{"tokens": 100, "reason": "synthetic integration grant"}), http.StatusOK)
+	var ownerPersonalUsedBefore, memberPersonalUsedBefore int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE owner_type='user' AND owner_id=$1`, userA.ID).Scan(&ownerPersonalUsedBefore); err != nil {
+		t.Fatalf("read owner's personal usage before workspace ingest: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE owner_type='user' AND owner_id=$1`, userB.ID).Scan(&memberPersonalUsedBefore); err != nil {
+		t.Fatalf("read member's personal usage before workspace ingest: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/ingest", tokenB, orgAHeader, map[string]any{"text": "synthetic organization billing attribution"}), http.StatusOK)
+	var usageOwnerType string
+	var usageOwnerID, usageActorID uuid.UUID
+	var organizationUsedTokens, personalOwnerUsedAfter, personalMemberUsedAfter int64
+	if err := pool.QueryRow(ctx, `SELECT owner_type, owner_id, actor_user_id FROM usage_events WHERE memory_instance_id=$1 ORDER BY id DESC LIMIT 1`, orgInstanceA).Scan(&usageOwnerType, &usageOwnerID, &usageActorID); err != nil {
+		t.Fatalf("read organization usage attribution: %v", err)
+	}
+	if usageOwnerType != "organization" || usageOwnerID != organizationA || usageActorID != userB.ID {
+		t.Fatalf("organization usage attribution owner=%s/%s actor=%s, want organization %s actor %s", usageOwnerType, usageOwnerID, usageActorID, organizationA, userB.ID)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used),0)::bigint FROM token_balances WHERE owner_type='organization' AND owner_id=$1`, organizationA).Scan(&organizationUsedTokens); err != nil {
+		t.Fatalf("read organization token usage: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used),0)::bigint FROM token_balances WHERE owner_type='user' AND owner_id=$1`, userA.ID).Scan(&personalOwnerUsedAfter); err != nil {
+		t.Fatalf("read owner personal usage after workspace ingest: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used),0)::bigint FROM token_balances WHERE owner_type='user' AND owner_id=$1`, userB.ID).Scan(&personalMemberUsedAfter); err != nil {
+		t.Fatalf("read member personal usage after workspace ingest: %v", err)
+	}
+	if organizationUsedTokens <= 0 || personalOwnerUsedAfter != ownerPersonalUsedBefore || personalMemberUsedAfter != memberPersonalUsedBefore {
+		t.Fatalf("organization ingest debited wrong owner: org=%d owner personal %d->%d member personal %d->%d", organizationUsedTokens, ownerPersonalUsedBefore, personalOwnerUsedAfter, memberPersonalUsedBefore, personalMemberUsedAfter)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/ingest", tokenB, orgAHeader, map[string]any{"text": strings.Repeat("insufficient balance check ", 5000)}), http.StatusPaymentRequired)
+	var organizationUsedAfterFailure int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used),0)::bigint FROM token_balances WHERE owner_type='organization' AND owner_id=$1`, organizationA).Scan(&organizationUsedAfterFailure); err != nil || organizationUsedAfterFailure != organizationUsedTokens {
+		t.Fatalf("insufficient organization usage partially debited balance: before=%d after=%d err=%v", organizationUsedTokens, organizationUsedAfterFailure, err)
+	}
+	orgBillingAfter := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/admin/organizations/"+organizationA.String()+"/billing", adminToken, nil, nil)
+	assertStatus(t, orgBillingAfter, http.StatusOK)
+	if !strings.Contains(string(orgBillingAfter.body), userB.Email) {
+		t.Fatalf("organization finance view omitted actor attribution: %s", orgBillingAfter.body)
 	}
 
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances", tokenA, nil, nil), http.StatusOK)
@@ -257,15 +339,6 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances", tokenB, orgAHeader, map[string]any{"name": "Member cannot create", "memory_type": "rag"}), http.StatusForbidden)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPatch, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, map[string]any{"name": "Member cannot rename"}), http.StatusForbidden)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodDelete, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, nil), http.StatusForbidden)
-	var creatorBalanceBefore, creatorBalanceAfter int64
-	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&creatorBalanceBefore); err != nil {
-		t.Fatalf("read creator token balance before organization requests: %v", err)
-	}
-	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/ingest", tokenB, orgAHeader, map[string]any{"text": "must not charge member"}), http.StatusPaymentRequired)
-	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/query", tokenA, orgAHeader, map[string]any{"query": "must not charge owner"}), http.StatusPaymentRequired)
-	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&creatorBalanceAfter); err != nil || creatorBalanceAfter != creatorBalanceBefore {
-		t.Fatalf("organization operations debited owner personal tokens: before=%d after=%d err=%v", creatorBalanceBefore, creatorBalanceAfter, err)
-	}
 	var legacyOwner, registryServiceOwner, registryActor uuid.UUID
 	if err := pool.QueryRow(ctx, `SELECT mi.user_id, ro.service_owner_id, ro.created_by FROM memory_instances mi JOIN resource_ownership ro ON ro.resource_id = mi.id WHERE mi.id = $1`, orgInstanceA).Scan(&legacyOwner, &registryServiceOwner, &registryActor); err != nil {
 		t.Fatalf("read organization instance owner registry: %v", err)

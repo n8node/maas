@@ -12,17 +12,55 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 var (
-	ErrTokensExhausted = errors.New("tokens exhausted")
-	ErrPlanDeleteInUse = errors.New("plan has subscriptions; cannot delete")
-	ErrPlanNotFound    = errors.New("plan not found")
+	ErrTokensExhausted                = errors.New("tokens exhausted")
+	ErrStorageLimitReached            = errors.New("workspace storage limit reached")
+	ErrOrganizationBillingUnavailable = errors.New("organization has no active billing plan; no member's personal balance was charged")
+	ErrPlanDeleteInUse                = errors.New("plan has subscriptions; cannot delete")
+	ErrPlanNotFound                   = errors.New("plan not found")
 )
 
 type Service struct {
 	pool   *pgxpool.Pool
 	events EventPublisher
+}
+
+// Owner identifies the financial workspace. ActorID remains the authenticated
+// user and is never used as a substitute owner for an organization.
+type Owner struct {
+	Type    resource.OwnerType
+	ID      uuid.UUID
+	ActorID uuid.UUID
+}
+
+func ownerFor(ctx context.Context, userID uuid.UUID) Owner {
+	owner := Owner{Type: resource.OwnerUser, ID: userID, ActorID: userID}
+	if scope, ok := resource.ScopeFromContext(ctx); ok {
+		owner.ActorID = scope.ActorID
+		if scope.OwnerType == resource.OwnerOrganization {
+			owner.Type = resource.OwnerOrganization
+			owner.ID = scope.OwnerID
+		}
+	}
+	return owner
+}
+
+func normalizeOwner(owner Owner) (Owner, error) {
+	if owner.Type != resource.OwnerUser && owner.Type != resource.OwnerOrganization {
+		return Owner{}, fmt.Errorf("invalid billing owner")
+	}
+	if owner.ID == uuid.Nil {
+		return Owner{}, fmt.Errorf("billing owner id is required")
+	}
+	if owner.Type == resource.OwnerUser {
+		owner.ActorID = owner.ID
+	} else if owner.ActorID == uuid.Nil {
+		return Owner{}, fmt.Errorf("organization billing actor id is required")
+	}
+	return owner, nil
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -46,6 +84,11 @@ func (s *Service) SetEventPublisher(pub EventPublisher) {
 }
 
 func (s *Service) EnsureWelcomeSubscription(ctx context.Context, userID uuid.UUID) error {
+	if ownerFor(ctx, userID).Type == resource.OwnerOrganization {
+		// Organizations require an explicit admin-assigned subscription. Never
+		// create a welcome plan or inherit a creator's personal plan.
+		return nil
+	}
 	var exists bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT EXISTS(
@@ -76,15 +119,15 @@ func (s *Service) EnsureWelcomeSubscription(ctx context.Context, userID uuid.UUI
 	defer tx.Rollback(ctx)
 	var subID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO subscriptions (user_id, plan_id, status, current_period_start, current_period_end)
-		VALUES ($1, $2, 'active', $3, $4) RETURNING id`,
+		INSERT INTO subscriptions (user_id, owner_type, owner_id, plan_id, status, current_period_start, current_period_end)
+		VALUES ($1, 'user', $1, $2, 'active', $3, $4) RETURNING id`,
 		userID, planID, start, end).Scan(&subID)
 	if err != nil {
 		return fmt.Errorf("insert subscription: %w", err)
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO token_balances (user_id, bucket_type, subscription_id, tokens_total, tokens_used, expires_at)
-		VALUES ($1, 'plan', $2, $3, 0, $4)`,
+		INSERT INTO token_balances (user_id, owner_type, owner_id, bucket_type, subscription_id, tokens_total, tokens_used, expires_at)
+		VALUES ($1, 'user', $1, 'plan', $2, $3, 0, $4)`,
 		userID, subID, monthly, end)
 	if err != nil {
 		return fmt.Errorf("insert plan bucket: %w", err)
@@ -95,6 +138,10 @@ func (s *Service) EnsureWelcomeSubscription(ctx context.Context, userID uuid.UUI
 // reconcileActivePlanBucket ensures the active subscription has exactly one plan bucket whose
 // tokens_total matches plans.monthly_tokens (recovery after admin DB edits or missed inserts).
 func (s *Service) reconcileActivePlanBucket(ctx context.Context, userID uuid.UUID) error {
+	return s.reconcileActivePlanBucketForOwner(ctx, ownerFor(ctx, userID))
+}
+
+func (s *Service) reconcileActivePlanBucketForOwner(ctx context.Context, owner Owner) error {
 	var subID uuid.UUID
 	var planMonthly int64
 	var periodEnd time.Time
@@ -102,8 +149,8 @@ func (s *Service) reconcileActivePlanBucket(ctx context.Context, userID uuid.UUI
 		SELECT s.id, p.monthly_tokens, s.current_period_end
 		FROM subscriptions s
 		JOIN plans p ON p.id = s.plan_id
-		WHERE s.user_id = $1 AND s.status = 'active'
-		LIMIT 1`, userID).Scan(&subID, &planMonthly, &periodEnd)
+		WHERE s.owner_type = $1 AND s.owner_id = $2 AND s.status = 'active'
+		LIMIT 1`, string(owner.Type), owner.ID).Scan(&subID, &planMonthly, &periodEnd)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -115,14 +162,14 @@ func (s *Service) reconcileActivePlanBucket(ctx context.Context, userID uuid.UUI
 	var tokTotal, tokUsed int64
 	err = s.pool.QueryRow(ctx, `
 		SELECT id, tokens_total, tokens_used FROM token_balances
-		WHERE user_id = $1 AND subscription_id = $2 AND bucket_type = 'plan'
+		WHERE owner_type = $1 AND owner_id = $2 AND subscription_id = $3 AND bucket_type = 'plan'
 		ORDER BY created_at ASC
-		LIMIT 1`, userID, subID).Scan(&bucketID, &tokTotal, &tokUsed)
+		LIMIT 1`, string(owner.Type), owner.ID, subID).Scan(&bucketID, &tokTotal, &tokUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		_, err = s.pool.Exec(ctx, `
-			INSERT INTO token_balances (user_id, bucket_type, subscription_id, tokens_total, tokens_used, expires_at)
-			VALUES ($1, 'plan', $2, $3, 0, $4)`,
-			userID, subID, planMonthly, periodEnd)
+			INSERT INTO token_balances (user_id, owner_type, owner_id, bucket_type, subscription_id, tokens_total, tokens_used, expires_at)
+			VALUES ($1, $2, $3, 'plan', $4, $5, 0, $6)`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, subID, planMonthly, periodEnd)
 		return err
 	}
 	if err != nil {
@@ -144,13 +191,14 @@ func (s *Service) reconcileActivePlanBucket(ctx context.Context, userID uuid.UUI
 
 // GardenerEnabledForUser reports whether the user's active subscription plan has gardener enabled.
 func (s *Service) GardenerEnabledForUser(ctx context.Context, userID uuid.UUID) (bool, error) {
+	owner := ownerFor(ctx, userID)
 	var enabled bool
 	err := s.pool.QueryRow(ctx, `
 		SELECT COALESCE(p.gardener_enabled, false)
 		FROM subscriptions s
 		JOIN plans p ON p.id = s.plan_id
-		WHERE s.user_id = $1 AND s.status = 'active'
-		LIMIT 1`, userID).Scan(&enabled)
+		WHERE s.owner_type = $1 AND s.owner_id = $2 AND s.status = 'active'
+		LIMIT 1`, string(owner.Type), owner.ID).Scan(&enabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -165,6 +213,7 @@ type UsageLedger struct {
 	Operation  string     // stable code, e.g. ingest, query, synthesis
 	InstanceID *uuid.UUID // nullable for non-instance drains
 	MemoryType string     // rag, wiki, episodic, ...
+	ActorID    *uuid.UUID // authenticated user who initiated organization usage
 }
 
 // UsageSplitLine attributes part of a single debit to an operation (for dashboards / breakdown).
@@ -185,6 +234,10 @@ func (s *Service) ConsumeTokensWithUsage(ctx context.Context, userID uuid.UUID, 
 
 // ConsumeTokensWithSplitUsage debits sum(lines.Tokens) once and inserts one usage_events row per line with that line's token attribution.
 func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType string, lines []UsageSplitLine) error {
+	owner, err := normalizeOwner(ownerFor(ctx, userID))
+	if err != nil {
+		return err
+	}
 	mt := strings.TrimSpace(memoryType)
 	var amount int64
 	for _, l := range lines {
@@ -200,14 +253,18 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 	if amount <= 0 {
 		return fmt.Errorf("usage split total must be positive")
 	}
-	beforeRemaining, beforeTotal, _ := s.spendableTotals(ctx, userID)
+	beforeRemaining, beforeTotal, _ := s.spendableTotalsForOwner(ctx, owner)
 
 	// Demo instances: log zero-token usage rows, do not debit.
 	if instanceID != nil {
 		var demo bool
+		serviceOwnerID := userID
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+			serviceOwnerID = scope.ServiceOwnerID
+		}
 		err := s.pool.QueryRow(ctx, `
 			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
-			*instanceID, userID).Scan(&demo)
+			*instanceID, serviceOwnerID).Scan(&demo)
 		if err == nil && demo {
 			for _, l := range lines {
 				if l.Tokens <= 0 {
@@ -215,9 +272,9 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 				}
 				op := strings.TrimSpace(l.Operation)
 				_, err := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
-					VALUES ($1, $2, 0, $3, $4)`,
-					userID, op, instanceID, mt)
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, instanceID, mt)
 				if err != nil {
 					return err
 				}
@@ -226,7 +283,7 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		}
 	}
 
-	if err := s.reconcileActivePlanBucket(ctx, userID); err != nil {
+	if err := s.reconcileActivePlanBucketForOwner(ctx, owner); err != nil {
 		return err
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -243,7 +300,7 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 			SELECT tb.id, tb.tokens_total, tb.tokens_used
 			FROM token_balances tb
 			LEFT JOIN subscriptions s ON s.id = tb.subscription_id
-			WHERE tb.user_id = $1
+			WHERE tb.owner_type = $1 AND tb.owner_id = $2
 			  AND tb.tokens_used < tb.tokens_total
 			  AND (tb.expires_at IS NULL OR tb.expires_at > now())
 			  AND (
@@ -253,16 +310,18 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 			ORDER BY CASE tb.bucket_type WHEN 'plan' THEN 0 ELSE 1 END, tb.created_at ASC
 			LIMIT 1
 			FOR UPDATE OF tb
-		`, userID).Scan(&id, &total, &used)
+		`, string(owner.Type), owner.ID).Scan(&id, &total, &used)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				s.publishEvent(ctx, EventPublishInput{
-					UserID: userID,
-					Event:  "tokens.exhausted",
-					Payload: map[string]any{
-						"amount": amount,
-					},
-				})
+				if owner.Type == resource.OwnerUser {
+					s.publishEvent(ctx, EventPublishInput{
+						UserID: owner.ID,
+						Event:  "tokens.exhausted",
+						Payload: map[string]any{
+							"amount": amount,
+						},
+					})
+				}
 				return ErrTokensExhausted
 			}
 			return err
@@ -287,9 +346,9 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		}
 		op := strings.TrimSpace(l.Operation)
 		_, err := tx.Exec(ctx, `
-			INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
-			VALUES ($1, $2, $3, $4, $5)`,
-			userID, op, l.Tokens, instanceID, mt)
+			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, l.Tokens, instanceID, mt)
 		if err != nil {
 			return err
 		}
@@ -299,15 +358,17 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		return err
 	}
 
-	afterRemaining, afterTotal, _ := s.spendableTotals(ctx, userID)
+	afterRemaining, afterTotal, _ := s.spendableTotalsForOwner(ctx, owner)
 	if beforeRemaining > 0 && afterRemaining <= 0 {
-		s.publishEvent(ctx, EventPublishInput{
-			UserID: userID,
-			Event:  "tokens.exhausted",
-			Payload: map[string]any{
-				"amount": amount,
-			},
-		})
+		if owner.Type == resource.OwnerUser {
+			s.publishEvent(ctx, EventPublishInput{
+				UserID: owner.ID,
+				Event:  "tokens.exhausted",
+				Payload: map[string]any{
+					"amount": amount,
+				},
+			})
+		}
 		return nil
 	}
 	total := beforeTotal
@@ -318,22 +379,31 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		beforeRatio := float64(beforeRemaining) / float64(total)
 		afterRatio := float64(afterRemaining) / float64(total)
 		if beforeRatio > 0.2 && afterRatio <= 0.2 {
-			s.publishEvent(ctx, EventPublishInput{
-				UserID: userID,
-				Event:  "tokens.threshold_reached",
-				Payload: map[string]any{
-					"threshold": 0.8,
-					"used":      total - afterRemaining,
-					"total":     total,
-				},
-			})
+			if owner.Type == resource.OwnerUser {
+				s.publishEvent(ctx, EventPublishInput{
+					UserID: owner.ID,
+					Event:  "tokens.threshold_reached",
+					Payload: map[string]any{
+						"threshold": 0.8,
+						"used":      total - afterRemaining,
+						"total":     total,
+					},
+				})
+			}
 		}
 	}
 	return nil
 }
 
 func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *UsageLedger) error {
-	beforeRemaining, beforeTotal, _ := s.spendableTotals(ctx, userID)
+	owner, err := normalizeOwner(ownerFor(ctx, userID))
+	if err != nil {
+		return err
+	}
+	if ledger != nil && ledger.ActorID == nil {
+		ledger.ActorID = &owner.ActorID
+	}
+	beforeRemaining, beforeTotal, _ := s.spendableTotalsForOwner(ctx, owner)
 	if amount < 0 {
 		return fmt.Errorf("amount must not be negative")
 	}
@@ -346,36 +416,44 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		mt := strings.TrimSpace(ledger.MemoryType)
 		if ledger.InstanceID != nil {
 			var demo bool
+			serviceOwnerID := userID
+			if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+				serviceOwnerID = scope.ServiceOwnerID
+			}
 			err := s.pool.QueryRow(ctx, `
 			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
-				*ledger.InstanceID, userID).Scan(&demo)
+				*ledger.InstanceID, serviceOwnerID).Scan(&demo)
 			if err == nil && demo {
 				_, err := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
-					VALUES ($1, $2, 0, $3, $4)`,
-					userID, op, ledger.InstanceID, mt)
+				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
+				VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt)
 				return err
 			}
 		}
 		_, err := s.pool.Exec(ctx, `
-			INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
-			VALUES ($1, $2, 0, $3, $4)`,
-			userID, op, ledger.InstanceID, mt)
+			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
+			VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt)
 		return err
 	}
 	if ledger != nil && ledger.InstanceID != nil {
 		var demo bool
+		serviceOwnerID := userID
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+			serviceOwnerID = scope.ServiceOwnerID
+		}
 		err := s.pool.QueryRow(ctx, `
 			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
-			*ledger.InstanceID, userID).Scan(&demo)
+			*ledger.InstanceID, serviceOwnerID).Scan(&demo)
 		if err == nil && demo {
 			op := strings.TrimSpace(ledger.Operation)
 			if op != "" {
 				mt := strings.TrimSpace(ledger.MemoryType)
 				_, insErr := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
-					VALUES ($1, $2, 0, $3, $4)`,
-					userID, op, ledger.InstanceID, mt)
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt)
 				if insErr != nil {
 					return insErr
 				}
@@ -383,7 +461,7 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			return nil
 		}
 	}
-	if err := s.reconcileActivePlanBucket(ctx, userID); err != nil {
+	if err := s.reconcileActivePlanBucketForOwner(ctx, owner); err != nil {
 		return err
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -400,7 +478,7 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			SELECT tb.id, tb.tokens_total, tb.tokens_used
 			FROM token_balances tb
 			LEFT JOIN subscriptions s ON s.id = tb.subscription_id
-			WHERE tb.user_id = $1
+			WHERE tb.owner_type = $1 AND tb.owner_id = $2
 			  AND tb.tokens_used < tb.tokens_total
 			  AND (tb.expires_at IS NULL OR tb.expires_at > now())
 			  AND (
@@ -410,16 +488,18 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			ORDER BY CASE tb.bucket_type WHEN 'plan' THEN 0 ELSE 1 END, tb.created_at ASC
 			LIMIT 1
 			FOR UPDATE OF tb
-		`, userID).Scan(&id, &total, &used)
+		`, string(owner.Type), owner.ID).Scan(&id, &total, &used)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				s.publishEvent(ctx, EventPublishInput{
-					UserID: userID,
-					Event:  "tokens.exhausted",
-					Payload: map[string]any{
-						"amount": amount,
-					},
-				})
+				if owner.Type == resource.OwnerUser {
+					s.publishEvent(ctx, EventPublishInput{
+						UserID: owner.ID,
+						Event:  "tokens.exhausted",
+						Payload: map[string]any{
+							"amount": amount,
+						},
+					})
+				}
 				return ErrTokensExhausted
 			}
 			return err
@@ -442,9 +522,9 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		if op != "" {
 			mt := strings.TrimSpace(ledger.MemoryType)
 			_, err := tx.Exec(ctx, `
-				INSERT INTO usage_events (user_id, operation, tokens, memory_instance_id, memory_type)
-				VALUES ($1, $2, $3, $4, $5)`,
-				userID, op, amount, ledger.InstanceID, mt)
+				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, amount, ledger.InstanceID, mt)
 			if err != nil {
 				return err
 			}
@@ -453,15 +533,17 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	afterRemaining, afterTotal, _ := s.spendableTotals(ctx, userID)
+	afterRemaining, afterTotal, _ := s.spendableTotalsForOwner(ctx, owner)
 	if beforeRemaining > 0 && afterRemaining <= 0 {
-		s.publishEvent(ctx, EventPublishInput{
-			UserID: userID,
-			Event:  "tokens.exhausted",
-			Payload: map[string]any{
-				"amount": amount,
-			},
-		})
+		if owner.Type == resource.OwnerUser {
+			s.publishEvent(ctx, EventPublishInput{
+				UserID: owner.ID,
+				Event:  "tokens.exhausted",
+				Payload: map[string]any{
+					"amount": amount,
+				},
+			})
+		}
 		return nil
 	}
 	total := beforeTotal
@@ -472,35 +554,49 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		beforeRatio := float64(beforeRemaining) / float64(total)
 		afterRatio := float64(afterRemaining) / float64(total)
 		if beforeRatio > 0.2 && afterRatio <= 0.2 {
-			s.publishEvent(ctx, EventPublishInput{
-				UserID: userID,
-				Event:  "tokens.threshold_reached",
-				Payload: map[string]any{
-					"threshold": 0.8,
-					"used":      total - afterRemaining,
-					"total":     total,
-				},
-			})
+			if owner.Type == resource.OwnerUser {
+				s.publishEvent(ctx, EventPublishInput{
+					UserID: owner.ID,
+					Event:  "tokens.threshold_reached",
+					Payload: map[string]any{
+						"threshold": 0.8,
+						"used":      total - afterRemaining,
+						"total":     total,
+					},
+				})
+			}
 		}
 	}
 	return nil
 }
 
 func (s *Service) spendableTotals(ctx context.Context, userID uuid.UUID) (remaining int64, total int64, err error) {
+	return s.spendableTotalsForOwner(ctx, ownerFor(ctx, userID))
+}
+
+func (s *Service) spendableTotalsForOwner(ctx context.Context, owner Owner) (remaining int64, total int64, err error) {
 	err = s.pool.QueryRow(ctx, `
 SELECT COALESCE(SUM(tb.tokens_total - tb.tokens_used), 0)::bigint,
        COALESCE(SUM(tb.tokens_total), 0)::bigint
 FROM token_balances tb
 LEFT JOIN subscriptions sub ON sub.id = tb.subscription_id
-WHERE tb.user_id = $1
+WHERE tb.owner_type = $1 AND tb.owner_id = $2
   AND tb.tokens_used < tb.tokens_total
   AND (tb.expires_at IS NULL OR tb.expires_at > now())
   AND (
     tb.bucket_type = 'purchase'
     OR (tb.bucket_type = 'plan' AND sub.status = 'active')
   )
-`, userID).Scan(&remaining, &total)
+	`, string(owner.Type), owner.ID).Scan(&remaining, &total)
 	return remaining, total, err
+}
+
+func ownerLegacyUserID(owner Owner) *uuid.UUID {
+	if owner.Type == resource.OwnerUser {
+		id := owner.ID
+		return &id
+	}
+	return nil
 }
 
 func (s *Service) publishEvent(ctx context.Context, in EventPublishInput) {
@@ -511,27 +607,34 @@ func (s *Service) publishEvent(ctx context.Context, in EventPublishInput) {
 }
 
 type UsageBreakdownRow struct {
-	MemoryType string `json:"memory_type"`
-	Operation  string `json:"operation"`
-	Tokens     int64  `json:"tokens"`
-	EventCount int64  `json:"events"`
+	MemoryType string     `json:"memory_type"`
+	Operation  string     `json:"operation"`
+	Tokens     int64      `json:"tokens"`
+	EventCount int64      `json:"events"`
+	ActorID    *uuid.UUID `json:"actor_id,omitempty"`
+	ActorEmail string     `json:"actor_email,omitempty"`
 }
 
 // UsageBreakdownSince aggregates billed usage_events by memory type and operation for the authenticated user.
 func (s *Service) UsageBreakdownSince(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]UsageBreakdownRow, error) {
+	owner, err := normalizeOwner(ownerFor(ctx, userID))
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT COALESCE(trim(memory_type), '') AS mt,
-		       operation,
-		       SUM(tokens)::bigint,
-		       COUNT(*)::bigint
-		FROM usage_events
-		WHERE user_id = $1 AND created_at >= $2
-		GROUP BY 1, 2
-		ORDER BY SUM(tokens) DESC NULLS LAST
-		LIMIT $3`, userID, since.UTC(), limit)
+		SELECT COALESCE(trim(ue.memory_type), '') AS mt,
+		       ue.operation,
+		       SUM(ue.tokens)::bigint,
+		       COUNT(*)::bigint,
+		       ue.actor_user_id, COALESCE(actor.email, '')
+		FROM usage_events ue LEFT JOIN users actor ON actor.id = ue.actor_user_id
+		WHERE ue.owner_type = $1 AND ue.owner_id = $2 AND ue.created_at >= $3
+		GROUP BY 1, 2, 5, 6
+		ORDER BY SUM(ue.tokens) DESC NULLS LAST
+		LIMIT $4`, string(owner.Type), owner.ID, since.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -539,7 +642,7 @@ func (s *Service) UsageBreakdownSince(ctx context.Context, userID uuid.UUID, sin
 	var out []UsageBreakdownRow
 	for rows.Next() {
 		var r UsageBreakdownRow
-		if err := rows.Scan(&r.MemoryType, &r.Operation, &r.Tokens, &r.EventCount); err != nil {
+		if err := rows.Scan(&r.MemoryType, &r.Operation, &r.Tokens, &r.EventCount, &r.ActorID, &r.ActorEmail); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -555,10 +658,16 @@ type UsageRecentEvent struct {
 	CreatedAt  time.Time
 	InstanceID *uuid.UUID
 	Instance   string
+	ActorID    *uuid.UUID
+	ActorEmail string
 }
 
 // UsageRecentEvents returns latest billed usage_events for dashboard activity feeds.
 func (s *Service) UsageRecentEvents(ctx context.Context, userID uuid.UUID, since time.Time, limit int) ([]UsageRecentEvent, error) {
+	owner, err := normalizeOwner(ownerFor(ctx, userID))
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 20
 	}
@@ -569,13 +678,14 @@ func (s *Service) UsageRecentEvents(ctx context.Context, userID uuid.UUID, since
 		       ue.tokens::bigint,
 		       ue.created_at,
 		       ue.memory_instance_id,
-		       COALESCE(mi.name, '')
+		       COALESCE(mi.name, ''), ue.actor_user_id, COALESCE(actor.email, '')
 		FROM usage_events ue
 		LEFT JOIN memory_instances mi
-		  ON mi.id = ue.memory_instance_id AND mi.user_id = ue.user_id
-		WHERE ue.user_id = $1 AND ue.created_at >= $2
+		  ON mi.id = ue.memory_instance_id
+		LEFT JOIN users actor ON actor.id = ue.actor_user_id
+		WHERE ue.owner_type = $1 AND ue.owner_id = $2 AND ue.created_at >= $3
 		ORDER BY ue.created_at DESC
-		LIMIT $3`, userID, since.UTC(), limit)
+		LIMIT $4`, string(owner.Type), owner.ID, since.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -584,7 +694,7 @@ func (s *Service) UsageRecentEvents(ctx context.Context, userID uuid.UUID, since
 	for rows.Next() {
 		var row UsageRecentEvent
 		var iid *uuid.UUID
-		if err := rows.Scan(&row.ID, &row.Operation, &row.MemoryType, &row.Tokens, &row.CreatedAt, &iid, &row.Instance); err != nil {
+		if err := rows.Scan(&row.ID, &row.Operation, &row.MemoryType, &row.Tokens, &row.CreatedAt, &iid, &row.Instance, &row.ActorID, &row.ActorEmail); err != nil {
 			return nil, err
 		}
 		row.InstanceID = iid
@@ -594,11 +704,11 @@ func (s *Service) UsageRecentEvents(ctx context.Context, userID uuid.UUID, since
 }
 
 type Summary struct {
-	Subscription     *models.Subscription
-	Plan             *models.Plan
-	Buckets          []BucketSummary
-	TokensLeft       int64
-	StorageUsedBytes int64
+	Subscription     *models.Subscription `json:"subscription,omitempty"`
+	Plan             *models.Plan         `json:"plan,omitempty"`
+	Buckets          []BucketSummary      `json:"buckets"`
+	TokensLeft       int64                `json:"tokens_remaining"`
+	StorageUsedBytes int64                `json:"storage_used_bytes"`
 }
 
 type BucketSummary struct {
@@ -611,15 +721,26 @@ type BucketSummary struct {
 }
 
 func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, error) {
-	_ = s.EnsureWelcomeSubscription(ctx, userID)
-	if err := s.reconcileActivePlanBucket(ctx, userID); err != nil {
+	return s.GetOwnerSummary(ctx, ownerFor(ctx, userID))
+}
+
+func (s *Service) GetOwnerSummary(ctx context.Context, owner Owner) (*Summary, error) {
+	var err error
+	owner, err = normalizeOwner(owner)
+	if err != nil {
+		return nil, err
+	}
+	if owner.Type == resource.OwnerUser {
+		_ = s.EnsureWelcomeSubscription(ctx, owner.ID)
+	}
+	if err := s.reconcileActivePlanBucketForOwner(ctx, owner); err != nil {
 		return nil, err
 	}
 
 	var sub models.Subscription
 	var plan models.Plan
-	err := s.pool.QueryRow(ctx, `
-		SELECT s.id, s.user_id, s.plan_id, s.status, s.current_period_start, s.current_period_end,
+	err = s.pool.QueryRow(ctx, `
+		SELECT s.id, COALESCE(s.user_id, $3), s.plan_id, s.status, s.current_period_start, s.current_period_end,
 		       s.cancel_at_period_end, s.created_at, s.updated_at,
 		       p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
 		       p.api_requests_per_day, p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
@@ -628,8 +749,8 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
 		FROM subscriptions s
 		JOIN plans p ON p.id = s.plan_id
-		WHERE s.user_id = $1 AND s.status = 'active'
-		LIMIT 1`, userID).Scan(
+		WHERE s.owner_type = $1 AND s.owner_id = $2 AND s.status = 'active'
+		LIMIT 1`, string(owner.Type), owner.ID, owner.ActorID).Scan(
 		&sub.ID, &sub.UserID, &sub.PlanID, &sub.Status, &sub.CurrentPeriodStart, &sub.CurrentPeriodEnd,
 		&sub.CancelAtPeriodEnd, &sub.CreatedAt, &sub.UpdatedAt,
 		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
@@ -640,16 +761,34 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return &Summary{Buckets: nil, TokensLeft: 0}, nil
+			summary := &Summary{Buckets: []BucketSummary{}}
+			if err := s.loadOwnerBalance(ctx, owner, summary); err != nil {
+				return nil, err
+			}
+			if err := s.loadOwnerStorage(ctx, owner, summary); err != nil {
+				return nil, err
+			}
+			return summary, nil
 		}
 		return nil, err
 	}
 
+	summary := &Summary{Subscription: &sub, Plan: &plan}
+	if err := s.loadOwnerStorage(ctx, owner, summary); err != nil {
+		return nil, err
+	}
+	if err := s.loadOwnerBalance(ctx, owner, summary); err != nil {
+		return nil, err
+	}
+	return summary, nil
+}
+
+func (s *Service) loadOwnerBalance(ctx context.Context, owner Owner, summary *Summary) error {
 	rows, err := s.pool.Query(ctx, `
 		SELECT tb.id, tb.bucket_type, tb.tokens_total, tb.tokens_used, tb.expires_at
 		FROM token_balances tb
 		LEFT JOIN subscriptions s ON s.id = tb.subscription_id
-		WHERE tb.user_id = $1
+		WHERE tb.owner_type = $1 AND tb.owner_id = $2
 		  AND tb.tokens_used < tb.tokens_total
 		  AND (tb.expires_at IS NULL OR tb.expires_at > now())
 		  AND (
@@ -657,9 +796,9 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 		    OR (tb.bucket_type = 'plan' AND s.status = 'active')
 		  )
 		ORDER BY CASE tb.bucket_type WHEN 'plan' THEN 0 ELSE 1 END, tb.created_at ASC
-	`, userID)
+	`, string(owner.Type), owner.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	var buckets []BucketSummary
@@ -667,29 +806,185 @@ func (s *Service) GetSummary(ctx context.Context, userID uuid.UUID) (*Summary, e
 	for rows.Next() {
 		var b BucketSummary
 		if err := rows.Scan(&b.ID, &b.BucketType, &b.TokensTotal, &b.TokensUsed, &b.ExpiresAt); err != nil {
-			return nil, err
+			return err
 		}
 		b.TokensRemaining = b.TokensTotal - b.TokensUsed
 		totalLeft += b.TokensRemaining
 		buckets = append(buckets, b)
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	summary.Buckets = buckets
+	summary.TokensLeft = totalLeft
+	return nil
+}
+
+func (s *Service) loadOwnerStorage(ctx context.Context, owner Owner, summary *Summary) error {
+	return s.pool.QueryRow(ctx, `
+		SELECT COALESCE(SUM(f.byte_size), 0)::bigint
+		FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id
+		WHERE ro.owner_type = $1 AND ($1 <> 'user' OR ro.owner_user_id = $2)
+		  AND ($1 <> 'organization' OR ro.owner_organization_id = $2)`, string(owner.Type), owner.ID).Scan(&summary.StorageUsedBytes)
+}
+
+func (s *Service) OrganizationExists(ctx context.Context, organizationID uuid.UUID) error {
+	var exists bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM organizations WHERE id = $1)`, organizationID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+func (s *Service) OrganizationIsActive(ctx context.Context, organizationID uuid.UUID) error {
+	var active bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM organizations WHERE id = $1 AND status = 'active')`, organizationID).Scan(&active); err != nil {
+		return err
+	}
+	if !active {
+		return pgx.ErrNoRows
+	}
+	return nil
+}
+
+type OrganizationBillingDetails struct {
+	OrganizationID   uuid.UUID
+	OrganizationName string
+	Status           string
+	OwnerID          *uuid.UUID
+	OwnerEmail       string
+	MemberCount      int
+	ActiveInstances  int
+	StorageFiles     int64
+	Summary          *Summary
+	Payments         []paymentRow
+	Usage            []UsageRecentEvent
+}
+
+func (s *Service) AdminOrganizationBilling(ctx context.Context, organizationID uuid.UUID, actorID uuid.UUID) (*OrganizationBillingDetails, error) {
+	details := &OrganizationBillingDetails{}
+	err := s.pool.QueryRow(ctx, `
+		SELECT o.id, o.name, o.status, o.created_by, COALESCE(u.email, ''),
+		       (SELECT COUNT(*)::int FROM organization_members om WHERE om.organization_id = o.id),
+		       (SELECT COUNT(*)::int FROM resource_ownership ro JOIN memory_instances mi ON mi.id = ro.resource_id WHERE ro.resource_type = 'memory_instance' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id AND mi.status = 'active'),
+		       (SELECT COUNT(*)::bigint FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id WHERE ro.owner_type = 'organization' AND ro.owner_organization_id = o.id)
+		FROM organizations o LEFT JOIN users u ON u.id = o.created_by WHERE o.id = $1`, organizationID).
+		Scan(&details.OrganizationID, &details.OrganizationName, &details.Status, &details.OwnerID, &details.OwnerEmail, &details.MemberCount, &details.ActiveInstances, &details.StorageFiles)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, pgx.ErrNoRows
+	}
+	if err != nil {
 		return nil, err
 	}
-	var storageUsedBytes int64
-	if err := s.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(byte_size), 0)::bigint
-		FROM memory_stored_files
-		WHERE user_id = $1`, userID).Scan(&storageUsedBytes); err != nil {
+	owner := Owner{Type: resource.OwnerOrganization, ID: organizationID, ActorID: actorID}
+	details.Summary, err = s.GetOwnerSummary(ctx, owner)
+	if err != nil {
 		return nil, err
 	}
-	return &Summary{
-		Subscription:     &sub,
-		Plan:             &plan,
-		Buckets:          buckets,
-		TokensLeft:       totalLeft,
-		StorageUsedBytes: storageUsedBytes,
-	}, nil
+	var subID uuid.NullUUID
+	err = s.pool.QueryRow(ctx, `SELECT id FROM subscriptions WHERE owner_type='organization' AND owner_id=$1 AND status='active' LIMIT 1`, organizationID).Scan(&subID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	details.Payments, err = s.ListPaymentsForOwner(ctx, owner, 100)
+	if err != nil {
+		return nil, err
+	}
+	workspaceCtx := resource.WithScope(ctx, resource.Scope{OwnerType: resource.OwnerOrganization, OwnerID: organizationID, ActorID: actorID, Role: "admin"})
+	details.Usage, err = s.UsageRecentEvents(workspaceCtx, organizationID, time.Now().UTC().AddDate(0, -1, 0), 100)
+	return details, err
+}
+
+// EnsureStorageAvailable enforces the active workspace plan's storage cap.
+// No organization plan means no organization-funded storage operation.
+func (s *Service) EnsureStorageAvailable(ctx context.Context, userID uuid.UUID, additionalBytes int64, objectKeys ...string) error {
+	objectKey := ""
+	if len(objectKeys) > 0 {
+		objectKey = strings.TrimSpace(objectKeys[0])
+	}
+	return s.withStorageCapacity(ctx, userID, objectKey, additionalBytes, nil)
+}
+
+// WithStorageCapacity serializes a workspace storage check and its database
+// write on the workspace owner row, so parallel uploads cannot exceed the plan.
+func (s *Service) WithStorageCapacity(ctx context.Context, userID uuid.UUID, objectKey string, additionalBytes int64, persist func(pgx.Tx) error) error {
+	return s.withStorageCapacity(ctx, userID, objectKey, additionalBytes, persist)
+}
+
+func (s *Service) withStorageCapacity(ctx context.Context, userID uuid.UUID, objectKey string, additionalBytes int64, persist func(pgx.Tx) error) error {
+	owner := ownerFor(ctx, userID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if owner.Type == resource.OwnerOrganization {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM organizations WHERE id=$1 AND status='active' FOR UPDATE`, owner.ID).Scan(&locked); err != nil {
+			return ErrOrganizationBillingUnavailable
+		}
+	} else {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, owner.ID).Scan(&locked); err != nil {
+			return err
+		}
+	}
+	var maxStorageMB int64
+	err = tx.QueryRow(ctx, `
+		SELECT p.max_storage_mb FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
+		WHERE sub.owner_type = $1 AND sub.owner_id = $2 AND sub.status = 'active'
+		ORDER BY sub.created_at DESC LIMIT 1`, string(owner.Type), owner.ID).Scan(&maxStorageMB)
+	if errors.Is(err, pgx.ErrNoRows) {
+		if owner.Type == resource.OwnerOrganization {
+			return ErrOrganizationBillingUnavailable
+		}
+		maxStorageMB = 0
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	var usedBytes int64
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(SUM(CASE WHEN f.instance_id IS NULL THEN 0 ELSE f.byte_size END), 0)::bigint
+		FROM memory_stored_files f
+		LEFT JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id
+		WHERE ($1 = 'user' AND f.user_id = $2 AND (f.instance_id IS NULL OR (ro.owner_type = 'user' AND ro.owner_user_id = $2)))
+		   OR ($1 = 'organization' AND ro.owner_type = 'organization' AND ro.owner_organization_id = $2)`, string(owner.Type), owner.ID).Scan(&usedBytes)
+	if err != nil {
+		return err
+	}
+	if objectKey != "" {
+		var alreadyCountedBytes int64
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(SUM(f.byte_size), 0)::bigint
+			FROM memory_stored_files f
+			LEFT JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id
+			WHERE f.object_key = $3 AND f.instance_id IS NOT NULL AND (
+			  ($1 = 'user' AND f.user_id = $2 AND ro.owner_type = 'user' AND ro.owner_user_id = $2)
+			  OR ($1 = 'organization' AND ro.owner_type = 'organization' AND ro.owner_organization_id = $2))`,
+			string(owner.Type), owner.ID, objectKey).Scan(&alreadyCountedBytes); err != nil {
+			return err
+		}
+		// Replacing an already-accounted object only consumes the increase in
+		// size. Existing library objects without an owned instance are charged
+		// in full when they are first persisted to this workspace.
+		additionalBytes -= alreadyCountedBytes
+		if additionalBytes < 0 {
+			additionalBytes = 0
+		}
+	}
+	if maxStorageMB > 0 && (usedBytes > maxStorageMB*1024*1024 || additionalBytes > maxStorageMB*1024*1024-usedBytes) {
+		return ErrStorageLimitReached
+	}
+	if persist != nil {
+		if err := persist(tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 type SubscribeInput struct {
@@ -697,13 +992,22 @@ type SubscribeInput struct {
 }
 
 func (s *Service) Subscribe(ctx context.Context, userID uuid.UUID, in SubscribeInput) error {
+	return s.SubscribeOwner(ctx, ownerFor(ctx, userID), in)
+}
+
+func (s *Service) SubscribeOwner(ctx context.Context, owner Owner, in SubscribeInput) error {
+	var err error
+	owner, err = normalizeOwner(owner)
+	if err != nil {
+		return err
+	}
 	slug := in.PlanSlug
 	if slug == "" {
 		return fmt.Errorf("plan_slug required")
 	}
 	var planID uuid.UUID
 	var monthly int64
-	err := s.pool.QueryRow(ctx, `
+	err = s.pool.QueryRow(ctx, `
 		SELECT id, monthly_tokens FROM plans WHERE slug = $1 AND is_archived = false`, slug,
 	).Scan(&planID, &monthly)
 	if err != nil {
@@ -721,14 +1025,14 @@ func (s *Service) Subscribe(ctx context.Context, userID uuid.UUID, in SubscribeI
 	_, err = tx.Exec(ctx, `
 		DELETE FROM token_balances
 		WHERE bucket_type = 'plan'
-		  AND subscription_id IN (SELECT id FROM subscriptions WHERE user_id = $1 AND status = 'active')`,
-		userID)
+		  AND subscription_id IN (SELECT id FROM subscriptions WHERE owner_type = $1 AND owner_id = $2 AND status = 'active')`,
+		string(owner.Type), owner.ID)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `
 		UPDATE subscriptions SET status = 'canceled', updated_at = now()
-		WHERE user_id = $1 AND status = 'active'`, userID)
+		WHERE owner_type = $1 AND owner_id = $2 AND status = 'active'`, string(owner.Type), owner.ID)
 	if err != nil {
 		return err
 	}
@@ -736,16 +1040,16 @@ func (s *Service) Subscribe(ctx context.Context, userID uuid.UUID, in SubscribeI
 	end := start.AddDate(0, 1, 0)
 	var subID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO subscriptions (user_id, plan_id, status, current_period_start, current_period_end)
-		VALUES ($1, $2, 'active', $3, $4) RETURNING id`,
-		userID, planID, start, end).Scan(&subID)
+		INSERT INTO subscriptions (user_id, owner_type, owner_id, plan_id, status, current_period_start, current_period_end)
+		VALUES ($1, $2, $3, $4, 'active', $5, $6) RETURNING id`,
+		ownerLegacyUserID(owner), string(owner.Type), owner.ID, planID, start, end).Scan(&subID)
 	if err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO token_balances (user_id, bucket_type, subscription_id, tokens_total, tokens_used, expires_at)
-		VALUES ($1, 'plan', $2, $3, 0, $4)`,
-		userID, subID, monthly, end)
+		INSERT INTO token_balances (user_id, owner_type, owner_id, bucket_type, subscription_id, tokens_total, tokens_used, expires_at)
+		VALUES ($1, $2, $3, 'plan', $4, $5, 0, $6)`,
+		ownerLegacyUserID(owner), string(owner.Type), owner.ID, subID, monthly, end)
 	if err != nil {
 		return err
 	}
@@ -757,10 +1061,14 @@ type CancelInput struct {
 }
 
 func (s *Service) Cancel(ctx context.Context, userID uuid.UUID, in CancelInput) error {
+	return s.CancelOwner(ctx, ownerFor(ctx, userID), in)
+}
+
+func (s *Service) CancelOwner(ctx context.Context, owner Owner, in CancelInput) error {
 	if in.CancelAtPeriodEnd {
 		_, err := s.pool.Exec(ctx, `
 			UPDATE subscriptions SET cancel_at_period_end = true, updated_at = now()
-			WHERE user_id = $1 AND status = 'active'`, userID)
+			WHERE owner_type = $1 AND owner_id = $2 AND status = 'active'`, string(owner.Type), owner.ID)
 		return err
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -771,8 +1079,8 @@ func (s *Service) Cancel(ctx context.Context, userID uuid.UUID, in CancelInput) 
 	var sid uuid.UUID
 	err = tx.QueryRow(ctx, `
 		UPDATE subscriptions SET status = 'canceled', updated_at = now()
-		WHERE user_id = $1 AND status = 'active'
-		RETURNING id`, userID).Scan(&sid)
+		WHERE owner_type = $1 AND owner_id = $2 AND status = 'active'
+		RETURNING id`, string(owner.Type), owner.ID).Scan(&sid)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tx.Commit(ctx)
@@ -970,6 +1278,7 @@ func (s *Service) AdminUpdatePackage(ctx context.Context, id uuid.UUID, in Packa
 
 type ManualPaymentInput struct {
 	UserID        uuid.UUID
+	Owner         Owner
 	PackageID     *uuid.UUID
 	PlanID        *uuid.UUID
 	AmountKopecks int
@@ -977,21 +1286,44 @@ type ManualPaymentInput struct {
 }
 
 func (s *Service) RecordManualPayment(ctx context.Context, in ManualPaymentInput) (uuid.UUID, error) {
+	owner := in.Owner
+	if owner.Type == "" {
+		owner = Owner{Type: resource.OwnerUser, ID: in.UserID, ActorID: in.UserID}
+	}
+	var err error
+	owner, err = normalizeOwner(owner)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if owner.Type == resource.OwnerOrganization && in.PackageID != nil {
+		return uuid.Nil, fmt.Errorf("token packages cannot be granted to an organization")
+	}
+	if owner.Type == resource.OwnerUser {
+		in.UserID = owner.ID
+	} else if err := s.OrganizationIsActive(ctx, owner.ID); err != nil {
+		return uuid.Nil, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	defer tx.Rollback(ctx)
+	if owner.Type == resource.OwnerOrganization {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM organizations WHERE id=$1 AND status='active' FOR UPDATE`, owner.ID).Scan(&locked); err != nil {
+			return uuid.Nil, err
+		}
+	}
 	payType := "manual"
 	if in.PackageID != nil {
 		payType = "token_package"
 	}
 	var payID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO payments (user_id, type, amount_kopecks, currency, status, plan_id, package_id, notes, completed_at)
-		VALUES ($1, $2, $3, 'USD', 'completed', $4, $5, $6, now())
+			INSERT INTO payments (user_id, owner_type, owner_id, created_by_user_id, type, amount_kopecks, currency, status, plan_id, package_id, notes, completed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'USD', 'completed', $7, $8, $9, now())
 		RETURNING id`,
-		in.UserID, payType, in.AmountKopecks, in.PlanID, in.PackageID, nullIfEmpty(in.Notes),
+		ownerLegacyUserID(owner), string(owner.Type), owner.ID, nullIfZero(owner.ActorID), payType, in.AmountKopecks, in.PlanID, in.PackageID, nullIfEmpty(in.Notes),
 	).Scan(&payID)
 	if err != nil {
 		return uuid.Nil, err
@@ -1003,14 +1335,21 @@ func (s *Service) RecordManualPayment(ctx context.Context, in ManualPaymentInput
 			return uuid.Nil, fmt.Errorf("package: %w", err)
 		}
 		_, err = tx.Exec(ctx, `
-			INSERT INTO token_balances (user_id, bucket_type, subscription_id, payment_id, tokens_total, tokens_used, expires_at)
-			VALUES ($1, 'purchase', NULL, $2, $3, 0, NULL)`,
-			in.UserID, payID, tok)
+			INSERT INTO token_balances (user_id, owner_type, owner_id, bucket_type, subscription_id, payment_id, tokens_total, tokens_used, expires_at)
+			VALUES ($1, $2, $3, 'purchase', NULL, $4, $5, 0, NULL)`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, payID, tok)
 		if err != nil {
 			return uuid.Nil, err
 		}
 	}
 	return payID, tx.Commit(ctx)
+}
+
+func nullIfZero(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
 }
 
 func nullIfEmpty(s string) *string {
@@ -1024,9 +1363,22 @@ func nullIfEmpty(s string) *string {
 // increments their purchase-token bucket via RecordManualPayment. price_rub on the catalog
 // row is interpreted as whole USD units; stored payment amount_kopecks carries USD cents.
 func (s *Service) PurchaseTokenPackage(ctx context.Context, userID, packageID uuid.UUID) (uuid.UUID, error) {
+	owner := ownerFor(ctx, userID)
+	return s.PurchaseTokenPackageForOwner(ctx, owner, packageID)
+}
+
+func (s *Service) PurchaseTokenPackageForOwner(ctx context.Context, owner Owner, packageID uuid.UUID) (uuid.UUID, error) {
+	var err error
+	owner, err = normalizeOwner(owner)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if owner.Type == resource.OwnerOrganization {
+		return uuid.Nil, fmt.Errorf("organization token packages are not enabled; use an admin grant")
+	}
 	var priceUSD int
 	var active bool
-	err := s.pool.QueryRow(ctx, `SELECT price_rub, is_active FROM token_packages WHERE id = $1`, packageID).Scan(&priceUSD, &active)
+	err = s.pool.QueryRow(ctx, `SELECT price_rub, is_active FROM token_packages WHERE id = $1`, packageID).Scan(&priceUSD, &active)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("package: %w", err)
 	}
@@ -1038,7 +1390,8 @@ func (s *Service) PurchaseTokenPackage(ctx context.Context, userID, packageID uu
 	}
 	pid := packageID
 	return s.RecordManualPayment(ctx, ManualPaymentInput{
-		UserID:        userID,
+		UserID:        owner.ID,
+		Owner:         owner,
 		PackageID:     &pid,
 		AmountKopecks: priceUSD * 100,
 		Notes:         "Token package (dashboard purchase)",
@@ -1048,12 +1401,21 @@ func (s *Service) PurchaseTokenPackage(ctx context.Context, userID, packageID uu
 // MarshalMetadata helper for payments list - skip for MVP
 
 func (s *Service) ListPaymentsUser(ctx context.Context, userID uuid.UUID, limit int) ([]paymentRow, error) {
+	return s.ListPaymentsForOwner(ctx, ownerFor(ctx, userID), limit)
+}
+
+func (s *Service) ListPaymentsForOwner(ctx context.Context, owner Owner, limit int) ([]paymentRow, error) {
+	var err error
+	owner, err = normalizeOwner(owner)
+	if err != nil {
+		return nil, err
+	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, type, amount_kopecks, currency, status, created_at, completed_at, notes
-		FROM payments WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, userID, limit)
+		FROM payments WHERE owner_type = $1 AND owner_id = $2 ORDER BY created_at DESC LIMIT $3`, string(owner.Type), owner.ID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1082,7 +1444,10 @@ type paymentRow struct {
 
 type paymentAdminRow struct {
 	ID            uuid.UUID  `json:"id"`
-	UserID        uuid.UUID  `json:"user_id"`
+	UserID        *uuid.UUID `json:"user_id,omitempty"`
+	OwnerType     string     `json:"owner_type"`
+	OwnerID       uuid.UUID  `json:"owner_id"`
+	Organization  string     `json:"organization_name,omitempty"`
 	Type          string     `json:"type"`
 	AmountKopecks int        `json:"amount_kopecks"`
 	Currency      string     `json:"currency"`
@@ -1097,8 +1462,10 @@ func (s *Service) ListPaymentsAdmin(ctx context.Context, limit int) ([]paymentAd
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, user_id, type, amount_kopecks, currency, status, created_at, completed_at, notes
-		FROM payments ORDER BY created_at DESC LIMIT $1`, limit)
+		SELECT pay.id, pay.user_id, pay.owner_type, pay.owner_id, COALESCE(o.name, ''), pay.type,
+		       pay.amount_kopecks, pay.currency, pay.status, pay.created_at, pay.completed_at, pay.notes
+		FROM payments pay LEFT JOIN organizations o ON pay.owner_type = 'organization' AND o.id = pay.owner_id
+		ORDER BY pay.created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1106,7 +1473,7 @@ func (s *Service) ListPaymentsAdmin(ctx context.Context, limit int) ([]paymentAd
 	var out []paymentAdminRow
 	for rows.Next() {
 		var r paymentAdminRow
-		if err := rows.Scan(&r.ID, &r.UserID, &r.Type, &r.AmountKopecks, &r.Currency, &r.Status, &r.CreatedAt, &r.CompletedAt, &r.Notes); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &r.OwnerType, &r.OwnerID, &r.Organization, &r.Type, &r.AmountKopecks, &r.Currency, &r.Status, &r.CreatedAt, &r.CompletedAt, &r.Notes); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -1116,6 +1483,15 @@ func (s *Service) ListPaymentsAdmin(ctx context.Context, limit int) ([]paymentAd
 
 // AdminGrantTokens adds a purchase bucket funded by a completed manual payment (no package catalog row).
 func (s *Service) AdminGrantTokens(ctx context.Context, userID uuid.UUID, tokens int64, notes string) (uuid.UUID, error) {
+	return s.AdminGrantTokensToOwner(ctx, Owner{Type: resource.OwnerUser, ID: userID, ActorID: userID}, tokens, notes)
+}
+
+func (s *Service) AdminGrantTokensToOwner(ctx context.Context, owner Owner, tokens int64, notes string) (uuid.UUID, error) {
+	var err error
+	owner, err = normalizeOwner(owner)
+	if err != nil {
+		return uuid.Nil, err
+	}
 	if tokens <= 0 {
 		return uuid.Nil, fmt.Errorf("tokens must be positive")
 	}
@@ -1124,20 +1500,31 @@ func (s *Service) AdminGrantTokens(ctx context.Context, userID uuid.UUID, tokens
 		return uuid.Nil, err
 	}
 	defer tx.Rollback(ctx)
+	if owner.Type == resource.OwnerOrganization {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM organizations WHERE id=$1 AND status='active' FOR UPDATE`, owner.ID).Scan(&locked); err != nil {
+			return uuid.Nil, err
+		}
+	} else {
+		var locked uuid.UUID
+		if err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id=$1 FOR UPDATE`, owner.ID).Scan(&locked); err != nil {
+			return uuid.Nil, err
+		}
+	}
 	var payID uuid.UUID
 	err = tx.QueryRow(ctx, `
-		INSERT INTO payments (user_id, type, amount_kopecks, currency, status, notes, completed_at)
-		VALUES ($1, 'manual', 0, 'USD', 'completed', $2, now())
+		INSERT INTO payments (user_id, owner_type, owner_id, created_by_user_id, type, amount_kopecks, currency, status, notes, completed_at)
+		VALUES ($1, $2, $3, $4, 'manual', 0, 'USD', 'completed', $5, now())
 		RETURNING id`,
-		userID, nullIfEmpty(notes),
+		ownerLegacyUserID(owner), string(owner.Type), owner.ID, nullIfZero(owner.ActorID), nullIfEmpty(notes),
 	).Scan(&payID)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO token_balances (user_id, bucket_type, subscription_id, payment_id, tokens_total, tokens_used, expires_at)
-		VALUES ($1, 'purchase', NULL, $2, $3, 0, NULL)`,
-		userID, payID, tokens,
+		INSERT INTO token_balances (user_id, owner_type, owner_id, bucket_type, subscription_id, payment_id, tokens_total, tokens_used, expires_at)
+		VALUES ($1, $2, $3, 'purchase', NULL, $4, $5, 0, NULL)`,
+		ownerLegacyUserID(owner), string(owner.Type), owner.ID, payID, tokens,
 	)
 	if err != nil {
 		return uuid.Nil, err

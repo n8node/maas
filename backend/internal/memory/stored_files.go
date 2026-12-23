@@ -471,8 +471,7 @@ func (s *Service) LibraryUploadComplete(ctx context.Context, userID uuid.UUID, o
 		      mime_type = EXCLUDED.mime_type,
 		      byte_size = EXCLUDED.byte_size,
 		      user_id = EXCLUDED.user_id
-		RETURNING id`,
-		userID, strings.TrimSpace(objectKey), name, useMime, sz).Scan(&fileID)
+		RETURNING id`, userID, strings.TrimSpace(objectKey), name, useMime, sz).Scan(&fileID)
 	if err != nil {
 		return uuid.Nil, err
 	}

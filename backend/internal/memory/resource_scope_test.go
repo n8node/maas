@@ -9,15 +9,15 @@ import (
 	"github.com/n8node/maas/backend/internal/resource"
 )
 
-func TestOrganizationBillingIsUnavailableWithoutPersonalDebit(t *testing.T) {
+func TestOrganizationBillingGuardAllowsSharedService(t *testing.T) {
 	actorID := uuid.New()
 	ctx := resource.WithScope(context.Background(), resource.Scope{
 		OwnerType: resource.OwnerOrganization,
 		OwnerID:   uuid.New(),
 		ActorID:   actorID,
 	})
-	if err := ensureOrganizationBillingAvailable(ctx); err != ErrOrganizationBillingUnavailable {
-		t.Fatalf("organization billing guard error = %v, want %v", err, ErrOrganizationBillingUnavailable)
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		t.Fatalf("organization billing guard error = %v, want nil", err)
 	}
 	if err := ensureOrganizationBillingAvailable(context.Background()); err != nil {
 		t.Fatalf("personal billing guard error = %v, want nil", err)

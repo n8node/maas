@@ -40,7 +40,7 @@ type FileIngestInput struct {
 	IngestTaskID      *uuid.UUID
 }
 
-func (s *Service) upsertStoredFileOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string) (uuid.UUID, error) {
+func (s *Service) upsertStoredFileOriginal(ctx context.Context, tx pgx.Tx, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string) (uuid.UUID, error) {
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return uuid.Nil, ErrObjectStorageUnavailable
 	}
@@ -58,7 +58,7 @@ func (s *Service) upsertStoredFileOriginal(ctx context.Context, userID, instance
 	}
 
 	var fileID uuid.UUID
-	err := s.pool.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		INSERT INTO memory_stored_files (user_id, instance_id, object_key, filename, mime_type, byte_size)
 		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (object_key) DO UPDATE
@@ -74,6 +74,27 @@ func (s *Service) upsertStoredFileOriginal(ctx context.Context, userID, instance
 	return fileID, nil
 }
 
+func (s *Service) linkStoredFileToInstanceTx(ctx context.Context, tx pgx.Tx, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO memory_file_attachments (user_id, file_id, instance_id, rag_source_id, wiki_source_id)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (file_id, instance_id) DO UPDATE
+		  SET rag_source_id = EXCLUDED.rag_source_id,
+		      wiki_source_id = EXCLUDED.wiki_source_id`,
+		userID, fileID, instanceID, ragID, wikiID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE memory_stored_files
+		SET instance_id = COALESCE(instance_id, $2),
+		    rag_source_id = COALESCE(rag_source_id, $3),
+		    wiki_source_id = COALESCE(wiki_source_id, $4)
+		WHERE id = $1`,
+		fileID, instanceID, ragID, wikiID)
+	return err
+}
+
 func (s *Service) linkStoredFileToInstance(ctx context.Context, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO memory_file_attachments (user_id, file_id, instance_id, rag_source_id, wiki_source_id)
@@ -84,29 +105,31 @@ func (s *Service) linkStoredFileToInstance(ctx context.Context, userID, fileID, 
 		userID, fileID, instanceID, ragID, wikiID)
 	if err != nil {
 		slog.Error("memory: memory_file_attachments upsert failed", "err", err)
+		return
 	}
 	_, _ = s.pool.Exec(ctx, `
 		UPDATE memory_stored_files
 		SET instance_id = COALESCE(instance_id, $2),
 		    rag_source_id = COALESCE(rag_source_id, $3),
 		    wiki_source_id = COALESCE(wiki_source_id, $4)
-		WHERE id = $1`,
-		fileID, instanceID, ragID, wikiID)
+		WHERE id = $1`, fileID, instanceID, ragID, wikiID)
 }
 
-func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) {
-	fileID, err := s.upsertStoredFileOriginal(ctx, userID, instanceID, filename, mime, body, existingKey)
-	if err != nil {
-		slog.Error("memory: memory_stored_files upsert failed", "err", err)
-		return
+func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) error {
+	key := ""
+	if existingKey != nil {
+		key = strings.TrimSpace(*existingKey)
 	}
-	s.linkStoredFileToInstance(ctx, userID, fileID, instanceID, ragID, wikiID)
+	return s.bill.WithStorageCapacity(ctx, userID, key, int64(len(body)), func(tx pgx.Tx) error {
+		fileID, err := s.upsertStoredFileOriginal(ctx, tx, userID, instanceID, filename, mime, body, existingKey)
+		if err != nil {
+			return err
+		}
+		return s.linkStoredFileToInstanceTx(ctx, tx, userID, fileID, instanceID, ragID, wikiID)
+	})
 }
 
 func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, in FileIngestInput) (*FileIngestResult, error) {
-	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
-		return nil, err
-	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err
@@ -121,6 +144,13 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 	const maxFile = 32 << 20
 	if len(in.Body) > maxFile {
 		return nil, fmt.Errorf("file too large (max 32 MB)")
+	}
+	objectKey := ""
+	if in.ExistingObjectKey != nil {
+		objectKey = strings.TrimSpace(*in.ExistingObjectKey)
+	}
+	if err := s.bill.EnsureStorageAvailable(ctx, userID, int64(len(in.Body)), objectKey); err != nil {
+		return nil, err
 	}
 
 	extractRes, err := s.extractTextFromFile(ctx, userID, &instanceID, inst.MemoryType, name, in.Body)
@@ -160,7 +190,9 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			WikiExtractionNote: res.WikiExtractionNote,
 		}
 		wsid := res.SourceID
-		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, &wsid)
+		if err := s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, &wsid); err != nil {
+			slog.Error("memory: memory_stored_files upsert failed", "err", err)
+		}
 		return out, nil
 	case "rag":
 		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "chunk", 0.08)
@@ -184,7 +216,9 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			SyncAction:     ragRes.Action,
 		}
 		if ragRes.Action != RAGIngestActionSkipped {
-			s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, &ragRes.SourceID, nil)
+			if err := s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, &ragRes.SourceID, nil); err != nil {
+				slog.Error("memory: memory_stored_files upsert failed", "err", err)
+			}
 		}
 		return fr, nil
 	case "graph":
@@ -205,7 +239,9 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			TokensConsumed: res.TokensConsumed + extractTokens,
 			ExtractTokens:  extractTokens,
 		}
-		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		if err := s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil); err != nil {
+			slog.Error("memory: memory_stored_files upsert failed", "err", err)
+		}
 		return out, nil
 	case "episodic":
 		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
@@ -221,7 +257,9 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			TokensConsumed: res.TokensConsumed + extractTokens,
 			ExtractTokens:  extractTokens,
 		}
-		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		if err := s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil); err != nil {
+			slog.Error("memory: memory_stored_files upsert failed", "err", err)
+		}
 		return out, nil
 	case "reflective":
 		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
@@ -244,7 +282,9 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			TokensConsumed: res.TokensConsumed + extractTokens,
 			ExtractTokens:  extractTokens,
 		}
-		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		if err := s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil); err != nil {
+			slog.Error("memory: memory_stored_files upsert failed", "err", err)
+		}
 		return out, nil
 	case "working":
 		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
@@ -266,7 +306,9 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 			TokensConsumed: estimateTokens(text) + extractTokens,
 			ExtractTokens:  extractTokens,
 		}
-		s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil)
+		if err := s.recordMemoryOriginal(ctx, userID, instanceID, name, mimeType, in.Body, in.ExistingObjectKey, nil, nil); err != nil {
+			slog.Error("memory: memory_stored_files upsert failed", "err", err)
+		}
 		return out, nil
 	default:
 		return nil, fmt.Errorf("file ingest is not available for this memory type")
@@ -544,9 +586,6 @@ func (s *Service) DeleteChunk(ctx context.Context, userID, instanceID, chunkID u
 
 // IngestFilePresign issues a temporary PUT URL for browser-direct uploads when object storage is enabled.
 func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
-	if err = ensureOrganizationBillingAvailable(ctx); err != nil {
-		return "", "", nil, err
-	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return "", "", nil, ErrObjectStorageUnavailable
 	}
@@ -555,6 +594,9 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 	}
 	if declaredSize < 1 || declaredSize > int64(objectstore.MaxIngestFileBytes) {
 		return "", "", nil, fmt.Errorf("invalid file size")
+	}
+	if err = s.bill.EnsureStorageAvailable(ctx, userID, declaredSize); err != nil {
+		return "", "", nil, err
 	}
 	name := filepath.Base(strings.TrimSpace(filename))
 	if name == "" || name == "." {
@@ -574,9 +616,6 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 
 // IngestFileComplete finishes a presigned upload: loads the object from storage and runs the same ingest path as multipart uploads.
 func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (*FileIngestResult, error) {
-	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
-		return nil, err
-	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return nil, ErrObjectStorageUnavailable
 	}
@@ -592,6 +631,9 @@ func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uui
 	}
 	if sz <= 0 || sz > int64(objectstore.MaxIngestFileBytes) {
 		return nil, fmt.Errorf("file too large or empty")
+	}
+	if err := s.bill.EnsureStorageAvailable(ctx, userID, sz, objectKey); err != nil {
+		return nil, err
 	}
 	body, err := s.obj.GetObject(ctx, objectKey)
 	if err != nil {
