@@ -241,11 +241,14 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, des
 		return uuid.Nil, err
 	}
 	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	var ownerUserID, ownerOrganizationID any = userID, nil
+	if ownerType == resource.OwnerOrganization {
+		ownerUserID, ownerOrganizationID = nil, ownerID
+	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, owner_organization_id, service_owner_id, created_by)
-		VALUES ('agent', $1, $2, CASE WHEN $2 = 'user' THEN $3 ELSE NULL END,
-		        CASE WHEN $2 = 'organization' THEN $4 ELSE NULL END, $5, COALESCE($6, $3))`,
-		id, ownerType, ownerID, ownerID, userID, organizationActor(ctx)); err != nil {
+		VALUES ('agent', $1::uuid, $2::text, $3::uuid, $4::uuid, $5::uuid, COALESCE($6::uuid, $5::uuid))`,
+		id, ownerType, ownerUserID, ownerOrganizationID, userID, organizationActor(ctx)); err != nil {
 		return uuid.Nil, err
 	}
 	if ownerType == resource.OwnerOrganization {
