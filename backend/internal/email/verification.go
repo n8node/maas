@@ -80,7 +80,7 @@ func (s *VerificationService) Request(ctx context.Context, userID uuid.UUID) err
 	if _, err := tx.Exec(ctx, `INSERT INTO user_email_verification_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '24 hours')`, userID, tokenHash(token)); err != nil {
 		return fmt.Errorf("store email verification token: %w", err)
 	}
-	link := s.appURL + "/verify-email#token=" + url.QueryEscape(token)
+	link := verificationLink(s.appURL, token)
 	text := "Mnemoniqa\n\nConfirm your email address to secure your account and accept organization invitations.\n\nVerify email: " + link + "\n\nThis one-time link expires in 24 hours. If you did not request this, you can ignore this email."
 	htmlBody := verificationHTML(address, link)
 	if err := s.sender.Send(ctx, Message{To: address, Subject: "Verify your Mnemoniqa email address", TextBody: text, HTMLBody: htmlBody}); err != nil {
@@ -134,6 +134,14 @@ func randomToken() (string, error) {
 func tokenHash(token string) string {
 	digest := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(digest[:])
+}
+
+func verificationLink(appURL, token string) string {
+	baseURL := strings.TrimRight(strings.TrimSpace(appURL), "/")
+	if !strings.HasSuffix(baseURL, "/dashboard") {
+		baseURL += "/dashboard"
+	}
+	return baseURL + "/verify-email#token=" + url.QueryEscape(token)
 }
 
 func verificationHTML(address, link string) string {

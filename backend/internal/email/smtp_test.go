@@ -47,6 +47,22 @@ func TestDynamicSenderWithoutConfigurationReturnsError(t *testing.T) {
 	}
 }
 
+func TestVerificationLinkUsesDashboardBasePath(t *testing.T) {
+	token := strings.Repeat("a", 64)
+	tests := []struct {
+		appURL string
+		want   string
+	}{
+		{appURL: "https://mnemoniqa.com", want: "https://mnemoniqa.com/dashboard/verify-email#token=" + token},
+		{appURL: "https://mnemoniqa.com/dashboard/", want: "https://mnemoniqa.com/dashboard/verify-email#token=" + token},
+	}
+	for _, test := range tests {
+		if got := verificationLink(test.appURL, token); got != test.want {
+			t.Errorf("verificationLink(%q) = %q, want %q", test.appURL, got, test.want)
+		}
+	}
+}
+
 func TestExplainSMTPDialTimeoutIdentifiesNetworkStage(t *testing.T) {
 	err := explainSMTPDialError("smtp.yandex.ru", 465, timeoutError{})
 	for _, want := range []string{"timed out", "before TLS or authentication", "outbound firewall", "465 with TLS"} {

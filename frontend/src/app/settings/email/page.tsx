@@ -8,6 +8,8 @@ import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { meRequest, REGISTRATION_VERIFICATION_NOTICE_KEY, requestEmailVerification, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
+const VERIFICATION_SUCCESS_KEY = "mnemoniqa_email_verification_success";
+
 export default function EmailSettingsPage() {
   const router = useRouter();
   const token = getToken() ?? "";
@@ -26,6 +28,11 @@ export default function EmailSettingsPage() {
 
   useEffect(() => {
     try {
+      const verificationSuccess = sessionStorage.getItem(VERIFICATION_SUCCESS_KEY);
+      if (verificationSuccess) {
+        setNotice(verificationSuccess);
+        sessionStorage.removeItem(VERIFICATION_SUCCESS_KEY);
+      }
       const registrationNotice = sessionStorage.getItem(REGISTRATION_VERIFICATION_NOTICE_KEY);
       if (registrationNotice) {
         setNotice(registrationNotice);
