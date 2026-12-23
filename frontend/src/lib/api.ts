@@ -227,7 +227,7 @@ export type OrganizationBillingAdminDTO = {
   member_count: number;
   active_instances: number;
   storage_files: number;
-  summary: BillingMeData;
+  summary: Pick<BillingMeData, "tokens_remaining" | "storage_used_bytes" | "buckets" | "plan" | "subscription">;
   payments: PaymentDTO[];
   usage: UsageRecentActivityRowDTO[];
 };

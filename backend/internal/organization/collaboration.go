@@ -193,24 +193,46 @@ func (s *Service) InvitationExpiryDays(ctx context.Context, userID, organization
 }
 
 type AdminDetails struct {
-	Organization              Organization `json:"organization"`
-	OwnerEmail                string       `json:"owner_email"`
-	OwnerID                   *uuid.UUID   `json:"owner_id"`
-	MemberCount               int          `json:"member_count"`
-	PendingInvitationCount    int          `json:"pending_invitation_count"`
-	PlanName                  *string      `json:"plan_name"`
-	OrganizationsEnabled      bool         `json:"organizations_enabled"`
-	MaxOrganizations          int          `json:"max_organizations"`
-	MaxMembersPerOrganization int          `json:"max_members_per_organization"`
-	InvitationExpiryDays      int          `json:"invitation_expiry_days"`
-	Members                   []Member     `json:"members"`
-	Invitations               []Invitation `json:"invitations"`
+	Organization              Organization        `json:"organization"`
+	OwnerEmail                string              `json:"owner_email"`
+	OwnerID                   *uuid.UUID          `json:"owner_id"`
+	MemberCount               int                 `json:"member_count"`
+	PendingInvitationCount    int                 `json:"pending_invitation_count"`
+	ResourceCounts            AdminResourceCounts `json:"resource_counts"`
+	PlanName                  *string             `json:"plan_name"`
+	OrganizationsEnabled      bool                `json:"organizations_enabled"`
+	MaxOrganizations          int                 `json:"max_organizations"`
+	MaxMembersPerOrganization int                 `json:"max_members_per_organization"`
+	InvitationExpiryDays      int                 `json:"invitation_expiry_days"`
+	Members                   []Member            `json:"members"`
+	Invitations               []Invitation        `json:"invitations"`
+}
+
+type AdminResourceCounts struct {
+	Instances int `json:"instances"`
+	Agents    int `json:"agents"`
+	Files     int `json:"files"`
 }
 
 func (s *Service) AdminDetails(ctx context.Context, organizationID uuid.UUID) (*AdminDetails, error) {
 	var d AdminDetails
-	err := s.pool.QueryRow(ctx, `SELECT o.id,o.name,o.status,o.created_at,o.invitation_expiry_days,COALESCE(owner.email,''),owner.id,(SELECT count(*)::int FROM organization_members WHERE organization_id=o.id),(SELECT count(*)::int FROM organization_invitations WHERE organization_id=o.id AND status='pending' AND expires_at>now()),p.name,COALESCE(p.organizations_enabled,false),COALESCE(p.max_organizations,0),COALESCE(p.max_members_per_organization,0) FROM organizations o LEFT JOIN users owner ON owner.id=o.created_by LEFT JOIN subscriptions sub ON sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active' LEFT JOIN plans p ON p.id=sub.plan_id WHERE o.id=$1`, organizationID).
-		Scan(&d.Organization.ID, &d.Organization.Name, &d.Organization.Status, &d.Organization.CreatedAt, &d.InvitationExpiryDays, &d.OwnerEmail, &d.OwnerID, &d.MemberCount, &d.PendingInvitationCount, &d.PlanName, &d.OrganizationsEnabled, &d.MaxOrganizations, &d.MaxMembersPerOrganization)
+	err := s.pool.QueryRow(ctx, `
+		SELECT o.id, o.name, o.status, o.created_at, o.invitation_expiry_days,
+		       COALESCE(owner.email, ''), owner.id,
+		       (SELECT count(*)::int FROM organization_members WHERE organization_id=o.id),
+		       (SELECT count(*)::int FROM organization_invitations WHERE organization_id=o.id AND status='pending' AND expires_at>now()),
+		       (SELECT count(*)::int FROM resource_ownership WHERE resource_type='memory_instance' AND owner_type='organization' AND owner_organization_id=o.id),
+		       0::int,
+		       (SELECT count(*)::int FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='memory_instance' AND ro.resource_id=f.instance_id WHERE ro.owner_type='organization' AND ro.owner_organization_id=o.id),
+		       p.name, COALESCE(p.organizations_enabled,false), COALESCE(p.max_organizations,0), COALESCE(p.max_members_per_organization,0)
+		FROM organizations o
+		LEFT JOIN users owner ON owner.id=o.created_by
+		LEFT JOIN subscriptions sub ON sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active'
+		LEFT JOIN plans p ON p.id=sub.plan_id
+		WHERE o.id=$1`, organizationID).
+		Scan(&d.Organization.ID, &d.Organization.Name, &d.Organization.Status, &d.Organization.CreatedAt, &d.InvitationExpiryDays,
+			&d.OwnerEmail, &d.OwnerID, &d.MemberCount, &d.PendingInvitationCount, &d.ResourceCounts.Instances, &d.ResourceCounts.Agents, &d.ResourceCounts.Files,
+			&d.PlanName, &d.OrganizationsEnabled, &d.MaxOrganizations, &d.MaxMembersPerOrganization)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

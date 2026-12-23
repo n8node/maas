@@ -1,9 +1,29 @@
 package organization
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
+
+func TestAdminResourceCountsJSONIsPresentAndSafe(t *testing.T) {
+	details := AdminDetails{ResourceCounts: AdminResourceCounts{Instances: 2, Agents: 0, Files: 3}}
+	encoded, err := json.Marshal(details)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal(encoded, &response); err != nil {
+		t.Fatal(err)
+	}
+	counts, ok := response["resource_counts"].(map[string]any)
+	if !ok {
+		t.Fatalf("resource_counts missing or invalid in AdminDetails JSON: %s", encoded)
+	}
+	if counts["instances"] != float64(2) || counts["agents"] != float64(0) || counts["files"] != float64(3) {
+		t.Fatalf("resource_counts = %#v, want instances=2 agents=0 files=3", counts)
+	}
+}
 
 func TestValidOrganizationName(t *testing.T) {
 	if !validOrganizationName("Компания") || !validOrganizationName(strings.Repeat("a", 120)) {

@@ -656,7 +656,59 @@ func (a *BillingAdmin) OrganizationBilling(w http.ResponseWriter, r *http.Reques
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load organization billing")
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"data": details})
+	WriteJSON(w, http.StatusOK, map[string]any{"data": organizationBillingJSON(details)})
+}
+
+func organizationBillingJSON(details *billing.OrganizationBillingDetails) map[string]any {
+	summary := map[string]any{
+		"tokens_remaining":   details.Summary.TokensLeft,
+		"storage_used_bytes": details.Summary.StorageUsedBytes,
+		"buckets":            details.Summary.Buckets,
+	}
+	if details.Summary.Plan != nil {
+		summary["plan"] = billing.PlanToJSON(*details.Summary.Plan)
+	}
+	if sub := details.Summary.Subscription; sub != nil {
+		summary["subscription"] = map[string]any{
+			"id":                   sub.ID.String(),
+			"status":               sub.Status,
+			"current_period_start": sub.CurrentPeriodStart.UTC().Format(time.RFC3339Nano),
+			"current_period_end":   sub.CurrentPeriodEnd.UTC().Format(time.RFC3339Nano),
+			"cancel_at_period_end": sub.CancelAtPeriodEnd,
+		}
+	}
+	usage := make([]map[string]any, 0, len(details.Usage))
+	for _, event := range details.Usage {
+		row := map[string]any{
+			"id":            event.ID,
+			"operation":     event.Operation,
+			"memory_type":   event.MemoryType,
+			"tokens":        event.Tokens,
+			"created_at":    event.CreatedAt.UTC().Format(time.RFC3339Nano),
+			"instance_name": event.Instance,
+			"actor_email":   event.ActorEmail,
+		}
+		if event.InstanceID != nil {
+			row["instance_id"] = event.InstanceID.String()
+		}
+		if event.ActorID != nil {
+			row["actor_id"] = event.ActorID.String()
+		}
+		usage = append(usage, row)
+	}
+	return map[string]any{
+		"organization_id":   details.OrganizationID.String(),
+		"organization_name": details.OrganizationName,
+		"status":            details.Status,
+		"owner_id":          details.OwnerID,
+		"owner_email":       details.OwnerEmail,
+		"member_count":      details.MemberCount,
+		"active_instances":  details.ActiveInstances,
+		"storage_files":     details.StorageFiles,
+		"summary":           summary,
+		"payments":          details.Payments,
+		"usage":             usage,
+	}
 }
 
 func (a *BillingAdmin) OrganizationSetPlan(w http.ResponseWriter, r *http.Request) {
