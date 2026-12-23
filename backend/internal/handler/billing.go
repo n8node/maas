@@ -660,10 +660,14 @@ func (a *BillingAdmin) OrganizationBilling(w http.ResponseWriter, r *http.Reques
 }
 
 func organizationBillingJSON(details *billing.OrganizationBillingDetails) map[string]any {
+	buckets := details.Summary.Buckets
+	if buckets == nil {
+		buckets = []billing.BucketSummary{}
+	}
 	summary := map[string]any{
 		"tokens_remaining":   details.Summary.TokensLeft,
 		"storage_used_bytes": details.Summary.StorageUsedBytes,
-		"buckets":            details.Summary.Buckets,
+		"buckets":            buckets,
 	}
 	if details.Summary.Plan != nil {
 		summary["plan"] = billing.PlanToJSON(*details.Summary.Plan)
@@ -696,6 +700,24 @@ func organizationBillingJSON(details *billing.OrganizationBillingDetails) map[st
 		}
 		usage = append(usage, row)
 	}
+	payments := make([]map[string]any, 0, len(details.Payments))
+	for _, payment := range details.Payments {
+		row := map[string]any{
+			"id":             payment.ID.String(),
+			"type":           payment.Type,
+			"amount_kopecks": payment.AmountKopecks,
+			"currency":       payment.Currency,
+			"status":         payment.Status,
+			"created_at":     payment.CreatedAt,
+		}
+		if payment.CompletedAt != nil {
+			row["completed_at"] = payment.CompletedAt
+		}
+		if payment.Notes != nil {
+			row["notes"] = payment.Notes
+		}
+		payments = append(payments, row)
+	}
 	return map[string]any{
 		"organization_id":   details.OrganizationID.String(),
 		"organization_name": details.OrganizationName,
@@ -706,7 +728,7 @@ func organizationBillingJSON(details *billing.OrganizationBillingDetails) map[st
 		"active_instances":  details.ActiveInstances,
 		"storage_files":     details.StorageFiles,
 		"summary":           summary,
-		"payments":          details.Payments,
+		"payments":          payments,
 		"usage":             usage,
 	}
 }

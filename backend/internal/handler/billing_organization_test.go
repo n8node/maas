@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -42,5 +43,21 @@ func TestOrganizationBillingJSONMatchesAdminBillingDTO(t *testing.T) {
 	subscriptionJSON, ok := summary["subscription"].(map[string]any)
 	if !ok || subscriptionJSON["status"] != "active" {
 		t.Fatalf("summary.subscription = %#v, want active subscription", summary["subscription"])
+	}
+	for _, field := range []string{"payments", "usage"} {
+		value, exists := response[field]
+		if !exists {
+			t.Fatalf("%s is missing from organization billing response", field)
+		}
+		if value == nil {
+			t.Fatalf("%s should be an empty array, not null", field)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("marshal %s: %v", field, err)
+		}
+		if string(encoded) != "[]" {
+			t.Fatalf("%s = %s, want [] for empty organization", field, encoded)
+		}
 	}
 }

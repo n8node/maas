@@ -228,8 +228,8 @@ export type OrganizationBillingAdminDTO = {
   active_instances: number;
   storage_files: number;
   summary: Pick<BillingMeData, "tokens_remaining" | "storage_used_bytes" | "buckets" | "plan" | "subscription">;
-  payments: PaymentDTO[];
-  usage: UsageRecentActivityRowDTO[];
+  payments?: PaymentDTO[] | null;
+  usage?: UsageRecentActivityRowDTO[] | null;
 };
 
 export async function billingMeRequest(token: string): Promise<BillingMeData> {
