@@ -28,6 +28,9 @@ func (h *Wiki) requireOwnedInstance(w http.ResponseWriter, r *http.Request, user
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "wiki instance not found")
 		return false
 	} else if err != nil {
+		if writeOrganizationPermissionError(w, err) {
+			return false
+		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return false
 	}
@@ -291,6 +294,13 @@ func (h *Wiki) Triage(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrGardenerNotAllowed) {
 		WriteError(w, http.StatusForbidden, "GARDENER_DISABLED", "gardener is not enabled on your plan")
 		return
@@ -356,6 +366,9 @@ func (h *Wiki) PatchConcept(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -387,6 +400,13 @@ func (h *Wiki) ApproveProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.svc.ApproveWikiProposal(r.Context(), p.UserID, iid, pid)
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
 		return
@@ -430,6 +450,9 @@ func (h *Wiki) RejectProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.svc.RejectWikiProposal(r.Context(), p.UserID, iid, pid)
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
 		return
@@ -469,6 +492,9 @@ func (h *Wiki) DismissProposal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = h.svc.DismissWikiProposal(r.Context(), p.UserID, iid, pid)
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proposal not found")
 		return

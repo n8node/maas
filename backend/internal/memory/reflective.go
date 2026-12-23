@@ -383,6 +383,9 @@ func (s *Service) ingestReflective(
 	inst *models.MemoryInstance,
 	in IngestInput,
 ) (*IngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return nil, ErrEmptyContent
@@ -959,6 +962,9 @@ func (s *Service) queryReflective(
 	_ *models.MemoryInstance,
 	in QueryInput,
 ) (*QueryResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	q := strings.TrimSpace(in.Query)
 	if q == "" {
 		return nil, ErrEmptyQuery

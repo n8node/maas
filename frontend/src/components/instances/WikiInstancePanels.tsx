@@ -7,6 +7,8 @@ import clsx from "clsx";
 import {
   approveWikiProposal,
   billingMeRequest,
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
   deleteInstanceSource,
   getWikiActionLog,
   getWikiConcepts,
@@ -16,6 +18,7 @@ import {
   getWikiSources,
   ingestInstance,
   ingestInstanceFile,
+  instanceWorkspacePath,
   patchInstance,
   postWikiGardenerTriage,
   queryInstance,
@@ -161,10 +164,13 @@ export function WikiInstancePanels({
   onDeleteInstance: () => void | Promise<void>;
 }) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
+  const billingAvailable = !organizationWorkspace && getLastMemoryWorkspace()?.billing_available !== false;
   const [tab, setTab] = useState<WikiTab>("playground");
   const [health, setHealth] = useState<WikiHealthDTO | null>(null);
-  const [tokensMonth, setTokensMonth] = useState<number | null>(null);
   const [pendingProposalCount, setPendingProposalCount] = useState(0);
+  const [tokensMonth, setTokensMonth] = useState<number | null>(null);
 
   const [ingestText, setIngestText] = useState("");
   const [sourceTitle, setSourceTitle] = useState("");
@@ -227,20 +233,24 @@ export function WikiInstancePanels({
   }, [token, instanceId]);
 
   const loadBilling = useCallback(async () => {
-    if (!token) return;
+    if (!token || !billingAvailable) {
+      setTokensMonth(null);
+      if (organizationWorkspace) setGardenerPlanOk(getLastMemoryWorkspace()?.plan?.gardener_enabled === true);
+      return;
+    }
+    if (organizationWorkspace) {
+      setGardenerPlanOk(getLastMemoryWorkspace()?.plan?.gardener_enabled === true);
+      return;
+    }
     try {
       const b = await billingMeRequest(token);
       setGardenerPlanOk(b.plan?.gardener_enabled === true);
-      let used = 0;
-      for (const bucket of b.buckets) {
-        used += bucket.tokens_used ?? 0;
-      }
-      setTokensMonth(used);
+      setTokensMonth(b.buckets.reduce((total, bucket) => total + (bucket.tokens_used ?? 0), 0));
     } catch {
-      setTokensMonth(null);
       setGardenerPlanOk(null);
+      setTokensMonth(null);
     }
-  }, [token]);
+  }, [token, organizationWorkspace, billingAvailable]);
 
   const loadWikiDocuments = useCallback(async () => {
     if (!token) return;
@@ -350,7 +360,7 @@ export function WikiInstancePanels({
   }, []);
 
   async function onToggleAutoExtract() {
-    if (!token) return;
+    if (!token || !canManage) return;
     setSettingsBusy(true);
     try {
       await patchInstance(token, instanceId, {
@@ -363,7 +373,7 @@ export function WikiInstancePanels({
   }
 
   async function onPauseToggle() {
-    if (!token) return;
+    if (!token || !canManage) return;
     setSettingsBusy(true);
     try {
       await patchInstance(token, instanceId, {
@@ -549,7 +559,7 @@ export function WikiInstancePanels({
       {/* Breadcrumb + actions */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
-          <Link href="/instances" className="hover:text-ink">
+          <Link href={instanceWorkspacePath()} className="hover:text-ink">
             Instances
           </Link>
           <span className="text-border">›</span>
@@ -563,13 +573,13 @@ export function WikiInstancePanels({
             />
             {inst.status === "active" ? "Active" : inst.status}
           </span>
-          <button
+          {canManage ? <button
             type="button"
             onClick={() => setTab("settings")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
             Settings
-          </button>
+          </button> : null}
           <button
             type="button"
             onClick={() => setTab("playground")}
@@ -766,10 +776,10 @@ export function WikiInstancePanels({
                 </div>
                 <button
                   type="submit"
-                  disabled={ingestBusy || fileIngestBusy}
+                  disabled={organizationWorkspace || ingestBusy || fileIngestBusy}
                   className="w-full rounded-lg bg-ink px-4 py-2.5 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
-                  {ingestBusy ? "Ingesting…" : "Ingest async"}
+                  {organizationWorkspace ? "Ingestion unavailable in organization workspaces" : ingestBusy ? "Ingesting…" : "Ingest async"}
                 </button>
                 {ingestMsg ? (
                   <p
@@ -789,7 +799,7 @@ export function WikiInstancePanels({
                     className="sr-only"
                     accept={INGEST_ACCEPT}
                     onChange={onPickWikiFile}
-                    disabled={fileIngestBusy || ingestBusy}
+                    disabled={organizationWorkspace || fileIngestBusy || ingestBusy}
                   />
                   <span className="rounded-lg border border-border bg-bg px-3 py-2 text-[12px] font-medium text-ink hover:bg-bg2">
                     {fileIngestBusy ? "Uploading…" : "Choose file"}
@@ -894,12 +904,14 @@ export function WikiInstancePanels({
                   <input
                     value={queryUserScope}
                     onChange={(e) => setQueryUserScope(e.target.value)}
+                    disabled={organizationWorkspace}
                     className="min-w-[140px] flex-1 rounded-md border border-border bg-bg3 px-3 py-2 text-[12px]"
                     placeholder="user_id (optional)"
                   />
                   <select
                     value={topK}
                     onChange={(e) => setTopK(Number(e.target.value))}
+                    disabled={organizationWorkspace}
                     className="rounded-md border border-border bg-bg px-2 py-2 text-[12px]"
                   >
                     {[3, 5, 8, 12].map((k) => (
@@ -911,11 +923,11 @@ export function WikiInstancePanels({
                 </div>
                 <button
                   type="submit"
-                  disabled={queryBusy}
+                  disabled={organizationWorkspace || queryBusy}
                   className="w-full rounded-lg px-4 py-2.5 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                   style={{ backgroundColor: wikiAccent }}
                 >
-                  {queryBusy ? "Searching…" : "Run query"}
+                  {organizationWorkspace ? "Query unavailable in organization workspaces" : queryBusy ? "Searching…" : "Run query"}
                 </button>
                 {queryMsg ? <p className="text-[12px] text-error">{queryMsg}</p> : null}
                 {queryBody ? (
@@ -982,6 +994,7 @@ export function WikiInstancePanels({
                     ) : null}
                   </div>
                 ) : null}
+                {organizationWorkspace ? <p className="text-[11px] text-[#633806]">Organization billing is not available yet. Ingest and query are disabled to protect personal token balances.</p> : null}
               </form>
             </section>
           </div>
@@ -998,6 +1011,7 @@ export function WikiInstancePanels({
               </div>
               <button
                 type="button"
+                disabled={organizationWorkspace || !canManage}
                 onClick={() => setTab("playground")}
                 className="inline-flex items-center justify-center rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-bg hover:opacity-90"
               >
@@ -1048,7 +1062,7 @@ export function WikiInstancePanels({
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <button
                             type="button"
-                            disabled={deletingWikiSourceId === s.id}
+                            disabled={!canManage || deletingWikiSourceId === s.id}
                             onClick={() => void onDeleteWikiSource(s.id, s.title)}
                             className="rounded-md border border-[#f09595] bg-[#fcebeb] px-2.5 py-1 text-[11px] font-medium text-[#a32d2d] hover:opacity-90 disabled:opacity-50"
                           >
@@ -1283,7 +1297,12 @@ export function WikiInstancePanels({
                 cleanup suggestions — everything stays pending until you approve.
               </p>
             </div>
-            {gardenerPlanOk === false ? (
+              {organizationWorkspace ? (
+                <div className="mb-4 rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-4 py-3 text-[#633806]">
+                  <p className="text-[13px] font-medium">Review mutations are unavailable in organization workspaces</p>
+                  <p className="mt-1 text-[12px]">Triage, approving proposals, and per-item review actions can incur metered work. They stay disabled until organization billing is supported.</p>
+                </div>
+              ) : gardenerPlanOk === false ? (
               <div
                 className="mb-4 rounded-lg border border-[#b5d4f4] px-4 py-3"
                 style={{ background: "#e6f1fb" }}
@@ -1294,10 +1313,10 @@ export function WikiInstancePanels({
                   list below.
                 </p>
                 <Link
-                  href="/billing"
+                  href={organizationWorkspace ? instanceWorkspacePath() : "/billing"}
                   className="mt-2 inline-block text-[12px] font-medium text-[#185fa5] underline hover:opacity-90"
                 >
-                  View plans &amp; billing
+                  {organizationWorkspace ? "Back to organization instances" : "View plans &amp; billing"}
                 </Link>
               </div>
             ) : null}
@@ -1354,7 +1373,7 @@ export function WikiInstancePanels({
               <button
                 type="button"
                 title={gardenerPlanOk === false ? "Upgrade your plan to run triage" : undefined}
-                disabled={triageBusy || gardenerPlanOk === false}
+                disabled={organizationWorkspace || !canManage || triageBusy || gardenerPlanOk === false}
                 onClick={() => void onTriage()}
                 className="shrink-0 rounded-lg px-4 py-2 text-[12px] font-medium text-[#633806] hover:opacity-90 disabled:opacity-50"
                 style={{ background: "#e8c9a0", border: "1px solid #ba7517" }}
@@ -1363,7 +1382,7 @@ export function WikiInstancePanels({
               </button>
             </div>
 
-            {repairConcepts.length > 0 ? (
+                {repairConcepts.length > 0 ? (
               <div className="mb-6 rounded-[12px] border border-border bg-bg px-4 py-4 sm:px-5">
                 <h2 className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Repair queue</h2>
                 <p className="mt-1 text-[12px] text-muted">
@@ -1410,7 +1429,7 @@ export function WikiInstancePanels({
             </div>
 
             <ul className="space-y-4">
-              {proposals.map((p) => {
+                    {proposals.map((p) => {
                 const tag = proposalTagStyle(p.proposal_type);
                 const pay = p.payload as Record<string, unknown>;
                 const titleText =
@@ -1439,7 +1458,7 @@ export function WikiInstancePanels({
                         ? pay.reason
                         : "Review — approve to apply or reject to dismiss."}
                     </p>
-                    {p.status === "pending" ? (
+                  {p.status === "pending" && canManage ? (
                     <div className="mt-4 flex flex-wrap gap-2">
                       <button
                         type="button"
@@ -1530,7 +1549,7 @@ export function WikiInstancePanels({
                   <dd>
                     <button
                       type="button"
-                      disabled={settingsBusy}
+                      disabled={!canManage || settingsBusy}
                       onClick={() => void onToggleAutoExtract()}
                       className={clsx(
                         "relative h-[22px] w-10 rounded-full transition-colors",
@@ -1555,30 +1574,30 @@ export function WikiInstancePanels({
                 that if you only want a searchable archive without concept churn. Extraction uses the server&apos;s
                 configured models and your plan limits.
               </p>
-              <p className="mt-4 text-[11px] text-subtle">
+              {billingAvailable ? <p className="mt-4 text-[11px] text-subtle">
                 Tokens (month, all instances): {tokensMonth != null ? formatTokens(tokensMonth) : "—"}
-              </p>
+              </p> : <p className="mt-4 text-[11px] text-subtle">Organization billing is not available yet.</p>}
             </section>
 
             <section className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5">
               <h2 className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Danger zone</h2>
               <p className="mt-2 text-[12px] text-muted">Pausing stops ingest/query. Deleting is permanent.</p>
               <div className="mt-5 flex flex-wrap gap-2">
-                <button
+                {canManage ? <button
                   type="button"
                   disabled={settingsBusy}
                   onClick={() => void onPauseToggle()}
                   className="rounded-lg border border-border2 px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                 >
                   {inst.status === "active" ? "Pause instance" : "Resume instance"}
-                </button>
-                <button
+                </button> : null}
+                {canManage ? <button
                   type="button"
                   onClick={() => void onDeleteInstance()}
                   className="rounded-lg border border-[#f09595] bg-[#fcebeb] px-4 py-2 text-[12px] font-medium text-[#a32d2d] hover:opacity-90"
                 >
                   Delete instance
-                </button>
+                </button> : null}
               </div>
             </section>
           </div>

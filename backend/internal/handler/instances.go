@@ -18,6 +18,7 @@ import (
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/memory"
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 type Instances struct {
@@ -26,6 +27,14 @@ type Instances struct {
 
 func NewInstances(svc *memory.Service) *Instances {
 	return &Instances{svc: svc}
+}
+
+func writeOrganizationPermissionError(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+		return false
+	}
+	WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+	return true
 }
 
 // List godoc
@@ -56,7 +65,43 @@ func (h *Instances) List(w http.ResponseWriter, r *http.Request) {
 	for _, m := range list {
 		out = append(out, memory.InstanceToJSON(m))
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"instances": out}})
+	scope, _ := resource.ScopeFromContext(r.Context())
+	canManage := scope.OwnerType != resource.OwnerOrganization || scope.Role == "owner" || scope.Role == "admin"
+	workspace := map[string]any{
+		"type":              string(scope.OwnerType),
+		"id":                scope.OwnerID.String(),
+		"role":              scope.Role,
+		"can_manage":        canManage,
+		"can_create":        canManage,
+		"billing_available": scope.OwnerType != resource.OwnerOrganization,
+	}
+	if scope.OwnerType == resource.OwnerOrganization {
+		plan, planErr := h.svc.WorkspacePlan(r.Context(), scope.ServiceOwnerID)
+		if planErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load organization plan entitlements")
+			return
+		}
+		if plan != nil {
+			workspace["plan"] = map[string]any{
+				"name": plan.Name, "max_instances": plan.MaxInstances,
+				"allowed_memory_types": plan.AllowedMemoryTypes,
+				"gardener_enabled":     plan.GardenerEnabled,
+				"reflective_enabled":   plan.ReflectiveEnabled,
+				"bi_temporal_enabled":  plan.BiTemporalEnabled,
+			}
+			workspace["plan_name"] = plan.Name
+			active := 0
+			for _, instance := range list {
+				if instance.Status == "active" {
+					active++
+				}
+			}
+			if plan.MaxInstances < 100000 && active >= plan.MaxInstances {
+				workspace["can_create"] = false
+			}
+		}
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"instances": out, "workspace": workspace}})
 }
 
 type createBody struct {
@@ -101,6 +146,9 @@ func (h *Instances) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, memory.ErrInvalidType) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if err != nil {
@@ -194,6 +242,9 @@ func (h *Instances) Patch(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
@@ -249,6 +300,9 @@ func (h *Instances) Delete(w http.ResponseWriter, r *http.Request) {
 	err = h.svc.Delete(r.Context(), p.UserID, id)
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if err != nil {
@@ -345,6 +399,9 @@ func (h *Instances) Ingest(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
 		return
@@ -438,6 +495,9 @@ func (h *Instances) Query(w http.ResponseWriter, r *http.Request) {
 	})
 	if errors.Is(err, billing.ErrTokensExhausted) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if errors.Is(err, memory.ErrNotFound) {
@@ -815,6 +875,10 @@ func (h *Instances) IngestFile(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
 		return
 	}
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
 		return
@@ -857,6 +921,10 @@ func (h *Instances) IngestFilePresign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, rawURL, hdr, err := h.svc.IngestFilePresign(r.Context(), p.UserID, id, body.Filename, body.ContentType, body.ByteSize)
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
 	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
 		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")
 		return
@@ -907,6 +975,10 @@ func (h *Instances) IngestFileComplete(w http.ResponseWriter, r *http.Request) {
 	async := strings.TrimSpace(r.URL.Query().Get("async")) == "1" || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("async")), "true")
 	if async {
 		taskID, err := h.svc.EnqueueFileIngestAfterUpload(r.Context(), p.UserID, id, strings.TrimSpace(body.ObjectKey), strings.TrimSpace(body.Filename), strings.TrimSpace(body.MimeType), body.UserID)
+		if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+			WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+			return
+		}
 		if errors.Is(err, memory.ErrObjectStorageUnavailable) {
 			WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")
 			return
@@ -926,6 +998,10 @@ func (h *Instances) IngestFileComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.svc.IngestFileComplete(r.Context(), p.UserID, id, strings.TrimSpace(body.ObjectKey), strings.TrimSpace(body.Filename), strings.TrimSpace(body.MimeType), body.UserID)
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
 	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
 		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; use multipart ingest or ask the operator to configure object storage")
 		return
@@ -936,6 +1012,13 @@ func (h *Instances) IngestFileComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, billing.ErrTokensExhausted) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
+		return
+	}
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if errors.Is(err, memory.ErrNotFound) {
@@ -1010,6 +1093,9 @@ func (h *Instances) DeleteSource(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
 			return
 		}
+		if writeOrganizationPermissionError(w, err) {
+			return
+		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
@@ -1028,6 +1114,9 @@ func (h *Instances) DeleteSource(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, memory.ErrInvalidType) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if err != nil {
@@ -1122,6 +1211,13 @@ func (h *Instances) SyncSources(w http.ResponseWriter, r *http.Request) {
 	}
 	if errors.Is(err, billing.ErrTokensExhausted) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
+		return
+	}
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if err != nil {
@@ -1271,6 +1367,9 @@ func (h *Instances) DeleteChunk(w http.ResponseWriter, r *http.Request) {
 	err = h.svc.DeleteChunk(r.Context(), p.UserID, iid, cid)
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "chunk not found")
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if err != nil {
@@ -1463,6 +1562,10 @@ func (h *Instances) GraphTraverse(w http.ResponseWriter, r *http.Request) {
 		in.StartEntityID = &eid
 	}
 	res, err := h.svc.GraphTraverse(r.Context(), p.UserID, id, in)
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
 	if errors.Is(err, billing.ErrTokensExhausted) {
 		WriteError(w, http.StatusPaymentRequired, "TOKENS_EXHAUSTED", "insufficient tokens")
 		return

@@ -10,6 +10,7 @@ import (
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 // resolveBYOK decrypts stored credentials when mode=byok.
@@ -77,6 +78,9 @@ func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openroute
 
 // billPlatformTokens debits plan tokens unless the user uses BYOK (then records usage with zero debit).
 func (s *Service) billPlatformTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *billing.UsageLedger) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return ErrOrganizationBillingUnavailable
+	}
 	if s.userUsesBYOK(ctx, userID) {
 		return s.bill.ConsumeTokensWithUsage(ctx, userID, 0, ledger)
 	}
@@ -86,6 +90,9 @@ func (s *Service) billPlatformTokens(ctx context.Context, userID uuid.UUID, amou
 // billPlatformTokensSplit debits sum(lines) once and records separate usage_events per line (platform mode).
 // Under BYOK, records a single zero-debit usage row (first line only) for compatibility.
 func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType string, lines []billing.UsageSplitLine) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return ErrOrganizationBillingUnavailable
+	}
 	var filtered []billing.UsageSplitLine
 	for _, l := range lines {
 		op := strings.TrimSpace(l.Operation)

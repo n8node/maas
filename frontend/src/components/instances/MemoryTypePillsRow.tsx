@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import clsx from "clsx";
+import { instanceWorkspacePath } from "@/lib/api";
+import { isOrganizationMemoryWorkspace } from "@/lib/api";
 
 /** Cross-links between instance detail pages + create flows. */
 export const MEMORY_INSTANCE_PILL_SPECS = [
@@ -46,6 +48,9 @@ export function MemoryTypePillsRow({ activeId, hoverStyle = "default" }: Props) 
   return (
     <div className="flex flex-wrap gap-2">
       {MEMORY_INSTANCE_PILL_SPECS.map((p) => {
+        if (p.id === "agent" && isOrganizationMemoryWorkspace()) {
+          return <span key={p.id} title="Agents are not available in organization workspaces" className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-full border border-border bg-bg2 px-3 py-1.5 text-[12px] text-muted opacity-60">{p.label}</span>;
+        }
         if (p.id === activeId) {
           const isAgentTab = p.id === "agent";
           return (
@@ -84,7 +89,7 @@ export function MemoryTypePillsRow({ activeId, hoverStyle = "default" }: Props) 
           );
         }
         return (
-          <Link key={p.id} href={p.href} className={linkClass}>
+          <Link key={p.id} href={p.id === "agent" ? p.href : instanceWorkspacePath(p.href.replace("/instances", ""))} className={linkClass}>
             <span
               className={clsx(
                 "h-1.5 w-1.5 rounded-full",

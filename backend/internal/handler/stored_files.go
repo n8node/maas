@@ -12,6 +12,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/memory"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 // StoredFiles handles user-scoped file library (memory_stored_files + S3 originals).
@@ -267,7 +268,26 @@ func (h *StoredFiles) Attach(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid instance_id")
 		return
 	}
+	if scope, ok := resource.ScopeFromContext(r.Context()); ok && scope.OwnerType == resource.OwnerOrganization {
+		if err := h.svc.AuthorizeOrganizationInstance(r.Context(), p.UserID, instID, true); err != nil {
+			if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+				writeOrganizationPermissionError(w, err)
+			} else if errors.Is(err, memory.ErrNotFound) {
+				WriteError(w, http.StatusNotFound, "NOT_FOUND", "instance not found")
+			} else {
+				WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
+			}
+			return
+		}
+	}
 	res, reused, err := h.svc.AttachStoredFileToInstance(r.Context(), p.UserID, fileID, instID, body.UserID)
+	if errors.Is(err, memory.ErrOrganizationBillingUnavailable) {
+		WriteError(w, http.StatusPaymentRequired, "ORGANIZATION_BILLING_UNAVAILABLE", err.Error())
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "file or instance not found")
 		return

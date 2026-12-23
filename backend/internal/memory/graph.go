@@ -189,6 +189,9 @@ func (s *Service) graphLLMExtract(ctx context.Context, userID uuid.UUID, plainTe
 }
 
 func (s *Service) ingestGraph(ctx context.Context, userID, instanceID uuid.UUID, inst *models.MemoryInstance, in IngestInput) (*IngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	if inst.MemoryType != "graph" {
 		return nil, ErrInvalidType
 	}
@@ -392,6 +395,9 @@ func (s *Service) ingestGraph(ctx context.Context, userID, instanceID uuid.UUID,
 
 // queryGraph runs keyword search over entities + relation context and optional synthesis.
 func (s *Service) queryGraph(ctx context.Context, userID, instanceID uuid.UUID, in QueryInput) (*QueryResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err
@@ -736,6 +742,9 @@ type GraphTraverseResult struct {
 }
 
 func (s *Service) GraphTraverse(ctx context.Context, userID, instanceID uuid.UUID, in GraphTraverseInput) (*GraphTraverseResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err

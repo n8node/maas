@@ -12,11 +12,14 @@ import {
   getRagTopics,
   ingestInstance,
   ingestInstanceFile,
+  instanceWorkspacePath,
   listStoredFilesRequest,
   listSources,
   patchInstance,
   queryInstance,
   type MemoryInstanceDTO,
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
   type QueryResultDTO,
   type RAGStatsDTO,
   type RAGTopicClusterDTO,
@@ -106,6 +109,10 @@ export function RagInstancePanels({
   onDeleteInstance: () => void | Promise<void>;
 }) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
+  const billingAvailable = !organizationWorkspace && getLastMemoryWorkspace()?.billing_available !== false;
+  const organizationMeteredUnavailable = organizationWorkspace;
   const [tab, setTab] = useState<RagTab>("playground");
   const [stats, setStats] = useState<RAGStatsDTO | null>(null);
   const [tokensMonth, setTokensMonth] = useState<number | null>(null);
@@ -146,7 +153,10 @@ export function RagInstancePanels({
   }, [token, instanceId]);
 
   const loadBilling = useCallback(async () => {
-    if (!token) return;
+    if (!token || !billingAvailable) {
+      setTokensMonth(null);
+      return;
+    }
     try {
       const b = await billingMeRequest(token);
       let used = 0;
@@ -157,7 +167,7 @@ export function RagInstancePanels({
     } catch {
       setTokensMonth(null);
     }
-  }, [token]);
+  }, [token, billingAvailable]);
 
   const loadDocuments = useCallback(async () => {
     if (!token) return;
@@ -172,7 +182,10 @@ export function RagInstancePanels({
   }, [token, instanceId]);
 
   const loadLibraryFiles = useCallback(async () => {
-    if (!token) return;
+    if (!token || organizationWorkspace) {
+      setLibraryFiles([]);
+      return;
+    }
     setLibraryLoading(true);
     try {
       const res = await listStoredFilesRequest(token, { page: 1, per_page: 200, sort: "newest" });
@@ -182,7 +195,7 @@ export function RagInstancePanels({
     } finally {
       setLibraryLoading(false);
     }
-  }, [token]);
+  }, [token, organizationWorkspace]);
 
   const loadTopics = useCallback(async () => {
     if (!token) return;
@@ -227,10 +240,10 @@ export function RagInstancePanels({
   useEffect(() => {
     if (tab === "documents") {
       void loadDocuments();
-      void loadLibraryFiles();
+      if (!organizationWorkspace) void loadLibraryFiles();
     }
     if (tab === "topics") void loadTopics();
-  }, [tab, loadDocuments, loadLibraryFiles, loadTopics]);
+  }, [tab, loadDocuments, loadLibraryFiles, loadTopics, organizationWorkspace]);
 
   useEffect(() => {
     if (tab === "playground" && (ingestMsg || fileMsg)) {
@@ -379,7 +392,7 @@ export function RagInstancePanels({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
-          <Link href="/instances" className="hover:text-ink">
+          <Link href={instanceWorkspacePath()} className="hover:text-ink">
             Instances
           </Link>
           <span className="text-border">›</span>
@@ -395,6 +408,7 @@ export function RagInstancePanels({
           </span>
           <button
             type="button"
+            disabled={!canManage}
             onClick={() => setTab("settings")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
@@ -402,6 +416,7 @@ export function RagInstancePanels({
           </button>
           <button
             type="button"
+            disabled={organizationMeteredUnavailable}
             onClick={() => setTab("playground")}
             className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
           >
@@ -498,7 +513,7 @@ export function RagInstancePanels({
                   </div>
                   <button
                     type="submit"
-                    disabled={ingestBusy}
+                    disabled={organizationMeteredUnavailable || ingestBusy}
                     className="w-full rounded-lg bg-ink px-4 py-2.5 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                   >
                     {ingestBusy ? "Ingesting…" : "Ingest"}
@@ -576,7 +591,7 @@ export function RagInstancePanels({
                   </select>
                   <button
                     type="submit"
-                    disabled={queryBusy}
+                    disabled={organizationMeteredUnavailable || queryBusy}
                     className="flex-1 rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50 sm:flex-none"
                   >
                     {queryBusy ? "Searching…" : "Search"}
@@ -626,7 +641,8 @@ export function RagInstancePanels({
                     ) : null}
                   </div>
                 ) : null}
-              </form>
+                </form>
+                {organizationMeteredUnavailable ? <p className="mt-3 text-[12px] text-[#854f0b]">Organization billing is unavailable; ingestion and queries are disabled and will not charge personal tokens.</p> : null}
             </section>
           </div>
         ) : null}
@@ -644,49 +660,55 @@ export function RagInstancePanels({
                   className="sr-only"
                   accept={INGEST_ACCEPT}
                   onChange={onPickFile}
-                  disabled={fileBusy}
+                  disabled={organizationMeteredUnavailable || fileBusy}
                 />
                 {fileBusy ? "Uploading…" : "Upload file"}
               </label>
             </div>
-            <div className="mb-4 rounded-[12px] border border-border bg-bg2/50 px-3 py-3">
-              <div className="mb-2 text-[11px] font-medium text-ink">Attach existing uploaded files</div>
-              {libraryLoading ? (
-                <p className="text-[12px] text-muted">Loading file library...</p>
-              ) : libraryFiles.length === 0 ? (
-                <p className="text-[12px] text-muted">No uploaded files available. Use Dashboard → Files to upload to disk.</p>
-              ) : (
-                <>
-                  <div className="max-h-[160px] space-y-1 overflow-auto pr-1">
-                    {libraryFiles.map((f) => (
-                      <label key={f.id} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-bg2">
-                        <input
-                          type="checkbox"
-                          checked={selectedLibraryIds.includes(f.id)}
-                          onChange={() =>
-                            setSelectedLibraryIds((prev) =>
-                              prev.includes(f.id) ? prev.filter((id) => id !== f.id) : [...prev, f.id],
-                            )
-                          }
-                        />
-                        <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{f.filename}</span>
-                        <span className="text-[11px] text-subtle">{f.attached_count ?? 0} attached</span>
-                      </label>
-                    ))}
-                  </div>
-                  <div className="mt-2 flex justify-end">
-                    <button
-                      type="button"
-                      className="rounded-md border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
-                      disabled={attachBusy || selectedLibraryIds.length === 0}
-                      onClick={() => void onAttachSelectedLibraryFiles()}
-                    >
-                      {attachBusy ? "Attaching..." : "Attach selected"}
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
+            {organizationMeteredUnavailable ? (
+              <p className="mb-4 rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">
+                Personal files cannot be attached to organization instances. Organization file billing is unavailable.
+              </p>
+            ) : (
+              <div className="mb-4 rounded-[12px] border border-border bg-bg2/50 px-3 py-3">
+                <div className="mb-2 text-[11px] font-medium text-ink">Attach existing uploaded files</div>
+                {libraryLoading ? (
+                  <p className="text-[12px] text-muted">Loading file library...</p>
+                ) : libraryFiles.length === 0 ? (
+                  <p className="text-[12px] text-muted">No uploaded files available. Use Dashboard → Files to upload to disk.</p>
+                ) : (
+                  <>
+                    <div className="max-h-[160px] space-y-1 overflow-auto pr-1">
+                      {libraryFiles.map((f) => (
+                        <label key={f.id} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-bg2">
+                          <input
+                            type="checkbox"
+                            checked={selectedLibraryIds.includes(f.id)}
+                            onChange={() =>
+                              setSelectedLibraryIds((prev) =>
+                                prev.includes(f.id) ? prev.filter((id) => id !== f.id) : [...prev, f.id],
+                              )
+                            }
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{f.filename}</span>
+                          <span className="text-[11px] text-subtle">{f.attached_count ?? 0} attached</span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        className="rounded-md border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
+                        disabled={attachBusy || selectedLibraryIds.length === 0}
+                        onClick={() => void onAttachSelectedLibraryFiles()}
+                      >
+                        {attachBusy ? "Attaching..." : "Attach selected"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
             {fileMsg ? (
               <p className={clsx("mb-4 text-[12px]", fileMsg.includes("chunk") ? "text-[#3b6d11]" : "text-error")}>{fileMsg}</p>
             ) : null}
@@ -735,19 +757,19 @@ export function RagInstancePanels({
                         <td className="whitespace-nowrap px-4 py-3 text-right">
                           <div className="flex flex-wrap items-center justify-end gap-2">
                             <Link
-                              href={`/instances/${instanceId}/files/${s.id}`}
+                              href={instanceWorkspacePath(`/${instanceId}/files/${s.id}`)}
                               className="rounded-md border border-border2 bg-bg px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-bg2"
                             >
                               Vectors
                             </Link>
-                            <button
+                  {canManage ? <button
                               type="button"
                               disabled={deletingSourceId === s.id}
                               onClick={() => void onDeleteSource(s.id, s.filename)}
                               className="rounded-md border border-[#f09595] bg-[#fcebeb] px-2.5 py-1 text-[11px] font-medium text-[#a32d2d] hover:opacity-90 disabled:opacity-50"
                             >
                               {deletingSourceId === s.id ? "…" : "Delete"}
-                            </button>
+                            </button> : null}
                           </div>
                         </td>
                       </tr>
@@ -827,30 +849,30 @@ export function RagInstancePanels({
                   <dd className="font-mono text-[11px] text-ink">{inst.id}</dd>
                 </div>
               </dl>
-              <p className="mt-4 text-[11px] text-subtle">
+              {billingAvailable ? <p className="mt-4 text-[11px] text-subtle">
                 Tokens (month, all instances): {tokensMonth != null ? formatTokens(tokensMonth) : "—"}
-              </p>
+              </p> : <p className="mt-4 text-[11px] text-subtle">Organization billing is not available yet.</p>}
             </section>
 
             <section className="min-w-0 rounded-[12px] border border-border bg-bg p-4 sm:p-5">
               <h2 className="text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Danger zone</h2>
               <p className="mt-2 text-[12px] text-muted">Pausing stops ingest/query. Deleting is permanent.</p>
               <div className="mt-5 flex flex-wrap gap-2">
-                <button
+                {canManage ? <button
                   type="button"
                   disabled={settingsBusy}
                   onClick={() => void onPauseToggle()}
                   className="rounded-lg border border-border2 px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                 >
                   {inst.status === "active" ? "Pause instance" : "Resume instance"}
-                </button>
-                <button
+                </button> : null}
+                {canManage ? <button
                   type="button"
                   onClick={() => void onDeleteInstance()}
                   className="rounded-lg border border-[#f09595] bg-[#fcebeb] px-4 py-2 text-[12px] font-medium text-[#a32d2d] hover:opacity-90"
                 >
                   Delete instance
-                </button>
+                </button> : null}
               </div>
             </section>
           </div>

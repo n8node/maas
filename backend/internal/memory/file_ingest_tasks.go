@@ -53,6 +53,9 @@ type FileIngestTaskListFilter struct {
 // EnqueueFileIngestAfterUpload validates the uploaded object, creates a queued task, and starts background processing.
 // If the same user already has a queued/processing task for this object_key, returns that task id (idempotent).
 func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (uuid.UUID, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return uuid.Nil, err
+	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return uuid.Nil, ErrObjectStorageUnavailable
 	}

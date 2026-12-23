@@ -5,9 +5,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
 import {
+  getLastMemoryWorkspace,
   getGraphStats,
+  isOrganizationMemoryWorkspace,
   getPlatformGraphExtractSystemPrompt,
   ingestInstance,
+  instanceWorkspacePath,
   listStoredFilesRequest,
   listGraphEntities,
   listGraphRelations,
@@ -36,15 +39,16 @@ const gBg = "#faece7";
 const SECTION_LABEL = "mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle";
 const CARD = "rounded-[12px] border border-border bg-bg";
 
-function SettingsRowToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+function SettingsRowToggle({ on, onToggle, disabled = false }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
+      disabled={disabled}
       onClick={onToggle}
       className={clsx(
-        "relative mt-0.5 h-[18px] w-8 shrink-0 rounded-full transition-colors",
+        "relative mt-0.5 h-[18px] w-8 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         on ? "bg-[#993c1d]" : "bg-border2",
       )}
     >
@@ -145,6 +149,8 @@ export function GraphInstancePanels({
   onDeleteInstance: () => void | Promise<void>;
 }) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
   const [tab, setTab] = useState<GraphTab>("playground");
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [platformExtractPrompt, setPlatformExtractPrompt] = useState("");
@@ -190,6 +196,11 @@ export function GraphInstancePanels({
 
   const loadDocuments = useCallback(async () => {
     if (!token || !instanceId) return;
+    if (organizationWorkspace) {
+      setDocuments([]);
+      setDocumentsErr(null);
+      return;
+    }
     setDocumentsLoading(true);
     setDocumentsErr(null);
     try {
@@ -206,7 +217,7 @@ export function GraphInstancePanels({
     } finally {
       setDocumentsLoading(false);
     }
-  }, [token, instanceId]);
+  }, [token, instanceId, organizationWorkspace]);
 
   const loadGraphData = useCallback(async () => {
     if (!token || !instanceId) return;
@@ -452,7 +463,7 @@ export function GraphInstancePanels({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
-          <Link href="/instances" className="hover:text-ink">
+          <Link href={instanceWorkspacePath()} className="hover:text-ink">
             Instances
           </Link>
           <span className="text-border2">›</span>
@@ -482,6 +493,7 @@ export function GraphInstancePanels({
           </button>
           <button
             type="button"
+            disabled={!canManage}
             onClick={() => setTab("settings")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
@@ -612,7 +624,7 @@ export function GraphInstancePanels({
                 </label>
                 <button
                   type="button"
-                  disabled={traverseBusy}
+                  disabled={organizationWorkspace || traverseBusy}
                   onClick={() => void runTraverse()}
                   className="h-[34px] rounded-lg bg-ink px-4 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
@@ -631,6 +643,7 @@ export function GraphInstancePanels({
 
             <div className="flex flex-col gap-5">
               <div className={clsx(CARD, "p-4 sm:p-5")}>
+                {organizationWorkspace ? <p className="rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">Organization billing is unavailable; Graph ingestion and queries are disabled and will not charge personal tokens.</p> : null}
                 <h2 className={SECTION_LABEL}>Traverse result</h2>
                 <pre className="max-h-[200px] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-ink">
                   {traverseText || "Run traverse after ingest."}
@@ -647,7 +660,7 @@ export function GraphInstancePanels({
                 />
                 <button
                   type="button"
-                  disabled={queryBusy || !queryText.trim()}
+                  disabled={organizationWorkspace || queryBusy || !queryText.trim()}
                   onClick={() => void runQuery()}
                   className="mt-2 rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
@@ -667,7 +680,7 @@ export function GraphInstancePanels({
                 <div className="mt-3">
                   <button
                     type="button"
-                    disabled={ingestBusy || !ingestText.trim()}
+                    disabled={organizationWorkspace || ingestBusy || !ingestText.trim()}
                     onClick={() => void runIngestExtract()}
                     className="rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                   >
@@ -691,12 +704,12 @@ export function GraphInstancePanels({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <Link
+                {!organizationWorkspace ? <Link
                   href="/files"
                   className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
                 >
                   Open Files hub
-                </Link>
+                </Link> : null}
                 <button
                   type="button"
                   onClick={() => void loadDocuments()}
@@ -953,21 +966,21 @@ export function GraphInstancePanels({
                   <h2 className={SECTION_LABEL}>Danger zone</h2>
                   <p className="text-[13px] leading-relaxed text-muted">Pausing stops billing-heavy use. Deleting is permanent.</p>
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <button
+                    {canManage ? <button
                       type="button"
                       disabled={settingsBusy}
                       onClick={() => void onPauseToggle()}
                       className="rounded-lg border border-border2 bg-bg px-4 py-2 text-[13px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                     >
                       {inst.status === "active" ? "Pause instance" : "Resume instance"}
-                    </button>
-                    <button
+                    </button> : null}
+                    {canManage ? <button
                       type="button"
                       onClick={() => void onDangerDelete()}
                       className="rounded-lg border border-error-border bg-bg px-4 py-2 text-[13px] font-medium text-error hover:bg-error-bg"
                     >
                       Delete instance
-                    </button>
+                    </button> : null}
                   </div>
                 </div>
               </div>
@@ -1005,6 +1018,7 @@ export function GraphInstancePanels({
                     </div>
                     <SettingsRowToggle
                       on={graphPromptUseCustom}
+                      disabled={!canManage}
                       onToggle={() => {
                         setGraphPromptSaveErr(null);
                         setGraphPromptUseCustom((x) => !x);
@@ -1031,7 +1045,7 @@ export function GraphInstancePanels({
                 <div className="mt-4">
                   <button
                     type="button"
-                    disabled={settingsBusy}
+                    disabled={!canManage || settingsBusy}
                     onClick={() => void saveGraphExtractPrompt()}
                     className="rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                   >

@@ -35,6 +35,9 @@ import {
   ingestInstanceFile,
   listStoredFilesRequest,
   listInstances,
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
+  instanceWorkspacePath,
   putWorkingKey,
   type BillingMeData,
   type MeUser,
@@ -501,6 +504,11 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
   const [billing, setBilling] = useState<BillingMeData | null>(null);
   const [instanceTotal, setInstanceTotal] = useState(0);
+  const [organizationWorkspace, setOrganizationWorkspace] = useState(isOrganizationMemoryWorkspace);
+  const [organizationPlanTypes, setOrganizationPlanTypes] = useState<MemoryKind[] | null>(null);
+  const [organizationPlanMaxInstances, setOrganizationPlanMaxInstances] = useState<number | null>(null);
+  const [organizationCanManage, setOrganizationCanManage] = useState(true);
+  const [organizationCanCreate, setOrganizationCanCreate] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -554,13 +562,31 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
   useEffect(() => {
     if (!token) return;
-    billingMeRequest(token).then(setBilling).catch(() => setBilling(null));
-    listInstances(token).then((l) => setInstanceTotal(l.length)).catch(() => setInstanceTotal(0));
-    setExistingFilesLoading(true);
-    listStoredFilesRequest(token, { page: 1, per_page: 200, sort: "newest" })
-      .then((res) => setExistingFiles(res.files))
-      .catch(() => setExistingFiles([]))
-      .finally(() => setExistingFilesLoading(false));
+    void listInstances(token).then((list) => {
+      setInstanceTotal(list.length);
+      const isOrganization = isOrganizationMemoryWorkspace() || getLastMemoryWorkspace()?.type === "organization";
+      setOrganizationWorkspace(isOrganization);
+      if (isOrganization) {
+        setBilling(null);
+        const workspace = getLastMemoryWorkspace();
+        setOrganizationCanManage(workspace?.can_manage === true);
+        setOrganizationCanCreate(workspace?.can_create === true);
+        setOrganizationPlanTypes(workspace?.plan?.allowed_memory_types?.map((value) => value.toLowerCase() as MemoryKind) ?? null);
+        setOrganizationPlanMaxInstances(workspace?.plan?.max_instances ?? null);
+        setExistingFiles([]);
+        return;
+      }
+      setOrganizationPlanTypes(null);
+      setOrganizationPlanMaxInstances(null);
+      setOrganizationCanManage(true);
+      setOrganizationCanCreate(true);
+      void billingMeRequest(token).then(setBilling).catch(() => setBilling(null));
+      setExistingFilesLoading(true);
+      void listStoredFilesRequest(token, { page: 1, per_page: 200, sort: "newest" })
+        .then((res) => setExistingFiles(res.files))
+        .catch(() => setExistingFiles([]))
+        .finally(() => setExistingFilesLoading(false));
+    }).catch(() => setInstanceTotal(0));
   }, [token]);
 
   useEffect(() => {
@@ -672,11 +698,11 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
   const configPayload = useMemo(() => {
     const c = buildConfig() as Record<string, unknown>;
-    if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && seedText.trim()) {
+    if (!organizationWorkspace && !isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && seedText.trim()) {
       c.seed_draft_text = seedText.trim();
     }
     return c;
-  }, [buildConfig, isEpisodicWizard, isWorkingWizard, isGraphWizard, isReflectiveWizard, seedText]);
+  }, [buildConfig, isEpisodicWizard, isWorkingWizard, isGraphWizard, isReflectiveWizard, organizationWorkspace, seedText]);
 
   function addWizFilesFromList(fileList: FileList | File[]) {
     const list = Array.from(fileList);
@@ -695,7 +721,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   function canContinue(): boolean {
     if (!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 1) {
       const visible = filterMemoryTypePickerSpecs(typeFilter).some((s) => s.id === memoryType);
-      return step1HasExplicitPick && visible;
+      return step1HasExplicitPick && visible && planAllowsMemoryType(memoryType);
     }
     if (isReflectiveWizard && step === 1) return name.trim().length > 0;
     if (isReflectiveWizard && step === 2) return reflectiveForm.reactions.size > 0;
@@ -729,7 +755,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   }
 
   async function onCreate() {
-    if (!token || !name.trim()) return;
+    if (!token || !name.trim() || !canCreateInWorkspace || !planAllowsMemoryType(memoryType)) return;
     setSaving(true);
     setErr(null);
     try {
@@ -739,7 +765,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
         config: configPayload,
       });
       const failures: string[] = [];
-      const st = seedText.trim();
+      const st = organizationWorkspace ? "" : seedText.trim();
       if (st) {
         try {
           if (memoryType === "wiki") {
@@ -762,14 +788,14 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
           failures.push(`Seed text: ${e instanceof Error ? e.message : "failed"}`);
         }
       }
-      for (const file of wizFiles) {
+      for (const file of organizationWorkspace ? [] : wizFiles) {
         try {
           await ingestInstanceFile(token, id, file);
         } catch (e) {
           failures.push(`${file.name}: ${e instanceof Error ? e.message : "upload failed"}`);
         }
       }
-      for (const fileId of existingFileIds) {
+      for (const fileId of organizationWorkspace ? [] : existingFileIds) {
         try {
           await attachStoredFileRequest(token, fileId, { instance_id: id });
         } catch (e) {
@@ -782,7 +808,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
         );
       }
       markOnboardingInstanceCreated();
-      router.push(`/instances/${id}`);
+      router.push(instanceWorkspacePath(`/${id}`));
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not create instance");
     } finally {
@@ -809,21 +835,35 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
   }
 
   function planAllowsMemoryType(id: MemoryKind): boolean {
+    if (organizationWorkspace) {
+      const plan = getLastMemoryWorkspace()?.plan;
+      const allowed = organizationPlanTypes ?? plan?.allowed_memory_types;
+      if (id === "reflective" && plan?.reflective_enabled === false) return false;
+      if (!allowed) return false;
+      if (allowed.length === 0) return true;
+      return allowed.some((memoryType) => memoryType.toLowerCase() === id);
+    }
     const allowed = billing?.plan?.allowed_memory_types;
     if (!billing?.plan || !allowed || allowed.length === 0) return true;
     return allowed.includes(id);
   }
 
+  const displayPlanMaxInstances = organizationPlanMaxInstances != null && organizationPlanMaxInstances >= 100000
+    ? "∞"
+    : organizationPlanMaxInstances ?? "—";
   const planLine =
-    billing?.plan != null
+    organizationWorkspace
+      ? `${getLastMemoryWorkspace()?.plan_name ?? "Organization plan"} (${instanceTotal}/${displayPlanMaxInstances} instances) · billing unavailable`
+      : billing?.plan != null
       ? `${billing.plan.name} (${instanceTotal}/${billing.plan.max_instances} instances)`
       : instanceTotal > 0
         ? `${instanceTotal} instance(s)`
         : "—";
+  const canCreateInWorkspace = !organizationWorkspace || organizationCanCreate;
 
   const headerTitle = (
     <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-normal text-muted">
-      <Link href="/instances" className="hover:text-ink">
+      <Link href={instanceWorkspacePath()} className="hover:text-ink">
         Instances
       </Link>
       <span className="text-border2">›</span>
@@ -858,13 +898,13 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
             type="button"
             className="text-[12px] font-medium text-muted hover:text-ink"
             onClick={() => {
-              if (window.confirm("Discard this draft and return to the instance list?")) router.push("/instances");
+              if (window.confirm("Discard this draft and return to the instance list?")) router.push(instanceWorkspacePath());
             }}
           >
             ✕ Discard
           </button>
         ) : (
-          <Link href="/instances" className="text-[12px] font-medium text-accent hover:underline">
+          <Link href={instanceWorkspacePath()} className="text-[12px] font-medium text-accent hover:underline">
             ← Back to list
           </Link>
         )
@@ -941,12 +981,17 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
 
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="flex-1 overflow-y-auto px-7 py-7">
+            {organizationWorkspace && !organizationCanManage ? (
+              <div role="alert" className="mb-5 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-[13px] text-error">
+                Only organization owners and admins can create memory instances.
+              </div>
+            ) : null}
             {!isEpisodicWizard && !isWorkingWizard && !isGraphWizard && !isReflectiveWizard && step === 1 ? (
               <MemoryTypePickerStep
                 memoryType={memoryType}
                 step1HasExplicitPick={step1HasExplicitPick}
                 typeFilter={typeFilter}
-                onTypeFilterChange={setTypeFilter}
+                  onTypeFilterChange={setTypeFilter}
                 compareOpen={compareOpen}
                 onCompareOpenChange={setCompareOpen}
                 onSelectType={onPickerSelectType}
@@ -2101,6 +2146,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                   Optional seed text and files. Files you add here are ingested automatically right after the instance is
                   created.
                 </p>
+                {organizationWorkspace ? <p className="mt-2 rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">Organization billing is unavailable. Seed ingestion and file attachments are disabled; add content after billing support is enabled.</p> : null}
 
                 <section className="mt-6">
                   <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
@@ -2115,19 +2161,20 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     onDrop={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      if (e.dataTransfer.files?.length) {
+                      if (!organizationWorkspace && e.dataTransfer.files?.length) {
                         addWizFilesFromList(e.dataTransfer.files);
                       }
                     }}
-                    className="block w-full cursor-pointer rounded-[12px] border-2 border-dashed border-border2 bg-bg px-4 py-4 text-left transition-colors hover:border-[#888] hover:bg-bg2"
+                    className={clsx("block w-full rounded-[12px] border-2 border-dashed border-border2 bg-bg px-4 py-4 text-left transition-colors", organizationWorkspace ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-[#888] hover:bg-bg2")}
                   >
                     <input
                       id="wiz-seed-files"
                       type="file"
                       multiple
                       className="sr-only"
+                      disabled={organizationWorkspace}
                       onChange={(e) => {
-                        if (e.target.files?.length) {
+                        if (!organizationWorkspace && e.target.files?.length) {
                           addWizFilesFromList(e.target.files);
                         }
                         e.target.value = "";
@@ -2150,7 +2197,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       &quot;Upload document&quot; after you create the instance.
                     </p>
                   </label>
-                  {wizFiles.length > 0 ? (
+                  {!organizationWorkspace && wizFiles.length > 0 ? (
                     <ul className="mt-3 space-y-1.5">
                       {wizFiles.map((f, i) => (
                         <li
@@ -2176,7 +2223,9 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                   <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
                     Attach existing uploaded files (optional)
                   </h2>
-                  {existingFilesLoading ? (
+                  {organizationWorkspace ? (
+                    <p className="text-[12px] text-subtle">Personal uploaded files cannot be attached to organization instances. Organization file billing is not available yet.</p>
+                  ) : existingFilesLoading ? (
                     <p className="text-[12px] text-subtle">Loading uploaded files...</p>
                   ) : existingFiles.length === 0 ? (
                     <p className="text-[12px] text-subtle">No uploaded files yet in `Dashboard → Files`.</p>
@@ -2206,6 +2255,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                   </h2>
                   <textarea
                     className="min-h-[80px] w-full resize-none rounded-lg border border-border2 bg-bg px-2.5 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-[#888]"
+                    disabled={organizationWorkspace}
                     placeholder="Paste initial text or markdown to seed the memory…"
                     value={seedText}
                     onChange={(e) => setSeedText(e.target.value)}
@@ -2229,7 +2279,9 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       ["Session_id scoping", sessionScoping ? "Enabled" : "Disabled"],
                       [
                         "Files at create",
-                        `${wizFiles.length ? `${wizFiles.length} new upload(s)` : "0 new"}${existingFileIds.length ? ` + ${existingFileIds.length} attached from library` : ""}`,
+                        organizationWorkspace
+                          ? "Disabled until organization billing is available"
+                          : `${wizFiles.length ? `${wizFiles.length} new upload(s)` : "0 new"}${existingFileIds.length ? ` + ${existingFileIds.length} attached from library` : ""}`,
                       ],
                       ["Plan", planLine],
                     ] as const
@@ -2332,7 +2384,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                       onDrop={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        if (e.dataTransfer.files?.length) {
+                        if (!organizationWorkspace && e.dataTransfer.files?.length) {
                           addWizFilesFromList(e.dataTransfer.files);
                         }
                       }}
@@ -2343,8 +2395,9 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                         type="file"
                         multiple
                         className="sr-only"
+                        disabled={organizationWorkspace}
                         onChange={(e) => {
-                          if (e.target.files?.length) {
+                          if (!organizationWorkspace && e.target.files?.length) {
                             addWizFilesFromList(e.target.files);
                           }
                           e.target.value = "";
@@ -2366,7 +2419,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                         Types follow the Playground (e.g. .docx, .txt, .md). RAG needs embeddings configured on the server.
                       </p>
                     </label>
-                    {wizFiles.length > 0 ? (
+                    {!organizationWorkspace && wizFiles.length > 0 ? (
                       <ul className="mt-3 space-y-1.5">
                         {wizFiles.map((f, i) => (
                           <li
@@ -2392,7 +2445,9 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     <h2 className="mb-3 border-b border-border pb-2 text-[12px] font-medium uppercase tracking-[0.05em] text-muted">
                       Attach existing uploaded files (optional)
                     </h2>
-                    {existingFilesLoading ? (
+                    {organizationWorkspace ? (
+                      <p className="text-[12px] text-subtle">Personal uploaded files cannot be attached to organization instances. Organization file billing is not available yet.</p>
+                    ) : existingFilesLoading ? (
                       <p className="text-[12px] text-subtle">Loading uploaded files...</p>
                     ) : existingFiles.length === 0 ? (
                       <p className="text-[12px] text-subtle">No uploaded files yet in `Dashboard → Files`.</p>
@@ -2422,13 +2477,14 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                     </h2>
                     <textarea
                       className="min-h-[80px] w-full resize-none rounded-lg border border-border2 bg-bg px-2.5 py-2 text-[12px] leading-relaxed text-ink outline-none focus:border-[#888]"
+                      disabled={organizationWorkspace}
                       placeholder="Paste initial text or markdown to ingest after Create…"
                       value={seedText}
                       onChange={(e) => setSeedText(e.target.value)}
                     />
                   </div>
 
-                  {(wizFiles.length > 0 || seedText.trim() || existingFileIds.length > 0) && (
+                  {!organizationWorkspace && (wizFiles.length > 0 || seedText.trim() || existingFileIds.length > 0) && (
                     <div className="mt-4 rounded-lg bg-[#e6f1fb] px-3.5 py-2.5 text-[12px] leading-snug text-accent">
                       After <strong className="font-medium">Create instance</strong>, seed text and queued uploads run
                       automatically, and selected library files are attached. If something fails, use the instance Playground
@@ -2499,7 +2555,7 @@ export function InstancesNew({ user, onLogout }: { user: MeUser; onLogout?: () =
                 <button
                   type="button"
                   onClick={() => void onCreate()}
-                  disabled={saving || !name.trim()}
+                  disabled={saving || !name.trim() || !canCreateInWorkspace || !planAllowsMemoryType(memoryType)}
                   className={clsx(
                     "rounded-lg px-[18px] py-2 text-[13px] font-medium hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50",
                     isEpisodicWizard

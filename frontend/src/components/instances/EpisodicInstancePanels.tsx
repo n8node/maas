@@ -6,8 +6,11 @@ import type { FormEvent, ReactNode } from "react";
 import clsx from "clsx";
 
 import {
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
   getEpisodicStats,
   ingestInstance,
+  instanceWorkspacePath,
   listEpisodicEpisodes,
   patchInstance,
   queryInstance,
@@ -135,6 +138,8 @@ export function EpisodicInstancePanels({
   onDeleteInstance: () => void | Promise<void>;
 }) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
   const [tab, setTab] = useState<EpisodicTab>("playground");
   const [stats, setStats] = useState<EpisodicStatsDTO | null>(null);
   const [episodes, setEpisodes] = useState<EpisodicEpisodeDTO[]>([]);
@@ -447,7 +452,7 @@ export function EpisodicInstancePanels({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
-          <Link href="/instances" className="hover:text-ink">
+          <Link href={instanceWorkspacePath()} className="hover:text-ink">
             Instances
           </Link>
           <span className="text-border">·</span>
@@ -460,6 +465,7 @@ export function EpisodicInstancePanels({
           </span>
           <button
             type="button"
+            disabled={organizationWorkspace}
             onClick={() => {
               setTab("decay");
               setDecayRunHint(null);
@@ -470,6 +476,7 @@ export function EpisodicInstancePanels({
           </button>
           <button
             type="button"
+            disabled={!canManage}
             onClick={() => setTab("settings")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
@@ -477,6 +484,7 @@ export function EpisodicInstancePanels({
           </button>
           <button
             type="button"
+            disabled={organizationWorkspace}
             onClick={() => setTab("playground")}
             className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
           >
@@ -564,7 +572,7 @@ export function EpisodicInstancePanels({
                     />
                     <button
                       type="submit"
-                      disabled={ingestBusy}
+                      disabled={organizationWorkspace || ingestBusy}
                       className="shrink-0 rounded-lg bg-ink px-5 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50 sm:self-stretch"
                     >
                       {ingestBusy ? "Recording…" : "Record"}
@@ -574,6 +582,7 @@ export function EpisodicInstancePanels({
                     <p className={clsx("text-[12px]", ingestMsg.includes("Recorded") ? "text-success-text" : "text-error")}>{ingestMsg}</p>
                   ) : null}
                 </form>
+                {organizationWorkspace ? <p className="mt-3 text-[12px] text-[#854f0b]">Organization billing is unavailable; episodic ingestion and queries are disabled and will not charge personal tokens.</p> : null}
               </section>
 
               <section className="rounded-[12px] border border-border bg-bg p-4 sm:p-5">
@@ -657,7 +666,7 @@ export function EpisodicInstancePanels({
                 </details>
                 <button
                   type="submit"
-                  disabled={queryBusy}
+                  disabled={organizationWorkspace || queryBusy}
                   className="w-full rounded-lg bg-ink px-4 py-2.5 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
                   {queryBusy ? "Searching…" : "Search"}
@@ -798,7 +807,7 @@ export function EpisodicInstancePanels({
                 </div>
                 <button
                   type="button"
-                  disabled={pitBusy}
+                  disabled={organizationWorkspace || pitBusy}
                   onClick={() => void onPointInTimeQuery()}
                   className="rounded-lg bg-ink px-5 py-2 text-[13px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
@@ -872,7 +881,7 @@ export function EpisodicInstancePanels({
                 <button
                   type="button"
                   onClick={() => void onSaveDecay()}
-                  disabled={settingsBusy}
+                  disabled={organizationWorkspace || !canManage || settingsBusy}
                   className="mt-4 rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                 >
                   {settingsBusy ? "Saving…" : "Save configuration"}
@@ -988,7 +997,7 @@ export function EpisodicInstancePanels({
                 <button
                   type="button"
                   onClick={() => void onSaveEpisodeCapture()}
-                  disabled={settingsBusy}
+                  disabled={organizationWorkspace || !canManage || settingsBusy}
                   className="mt-3 rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                 >
                   {settingsBusy ? "Saving…" : "Save episode capture settings"}
@@ -998,19 +1007,19 @@ export function EpisodicInstancePanels({
                 <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-subtle">Danger zone</div>
                 <p className="text-[12px] text-muted">Pausing stops all operations. Deleting is permanent.</p>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <button
+                  {canManage ? <button
                     onClick={() => void onPauseToggle()}
                     disabled={settingsBusy}
                     className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                   >
                     {inst.status === "active" ? "Pause instance" : "Resume instance"}
-                  </button>
-                  <button
+                  </button> : null}
+                  {canManage ? <button
                     onClick={() => void onDeleteInstance()}
                     className="rounded-lg border border-[#a32d2d] bg-bg px-3 py-1.5 text-[12px] font-medium text-[#a32d2d] hover:bg-[#fcebeb]"
                   >
                     Delete instance
-                  </button>
+                  </button> : null}
                 </div>
               </section>
             </div>

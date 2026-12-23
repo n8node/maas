@@ -7,6 +7,9 @@ import { useCallback, useEffect, useState } from "react";
 import { InstancesShell } from "@/components/instances/InstancesShell";
 import {
   deleteInstanceChunk,
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
+  listInstances,
   listSourceChunks,
   listSources,
   type MeUser,
@@ -15,6 +18,7 @@ import {
 } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
 import { getToken } from "@/lib/token";
+import { instanceWorkspacePath } from "@/lib/api";
 
 type Props = {
   user: MeUser;
@@ -25,7 +29,9 @@ type Props = {
 
 export function SourceEmbeddingsPage({ user, onLogout, instanceId, sourceId }: Props) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
   const [source, setSource] = useState<RAGSourceDTO | null>(null);
+  const [canManage, setCanManage] = useState(!organizationWorkspace && getLastMemoryWorkspace()?.can_manage !== false);
   const [chunks, setChunks] = useState<SourceChunkDTO[]>([]);
   const [total, setTotal] = useState(0);
   const [pageSize, setPageSize] = useState(20);
@@ -38,6 +44,10 @@ export function SourceEmbeddingsPage({ user, onLogout, instanceId, sourceId }: P
     setErr(null);
     setLoading(true);
     try {
+      if (organizationWorkspace) {
+        await listInstances(token);
+        setCanManage(getLastMemoryWorkspace()?.can_manage === true);
+      }
       const sources = await listSources(token, instanceId);
       const s = sources.find((x) => x.id === sourceId) ?? null;
       setSource(s);
@@ -52,7 +62,7 @@ export function SourceEmbeddingsPage({ user, onLogout, instanceId, sourceId }: P
     } finally {
       setLoading(false);
     }
-  }, [token, instanceId, sourceId, page, pageSize]);
+  }, [token, instanceId, sourceId, page, pageSize, organizationWorkspace]);
 
   useEffect(() => {
     load();
@@ -89,18 +99,18 @@ export function SourceEmbeddingsPage({ user, onLogout, instanceId, sourceId }: P
       onLogout={onLogout}
       title={title}
       headerRight={
-        <Link href={`/instances/${instanceId}`} className="text-[12px] font-medium text-accent hover:underline">
+          <Link href={instanceWorkspacePath(`/${instanceId}`)} className="text-[12px] font-medium text-accent hover:underline">
           ← Instance
         </Link>
       }
     >
       <div className="w-full min-w-0 p-4 sm:p-6 lg:p-7 text-[13px]">
         <nav className="mb-5 text-[12px] text-muted">
-          <Link href="/instances" className="text-accent hover:underline">
+          <Link href={instanceWorkspacePath()} className="text-accent hover:underline">
             Instances
           </Link>
           <span className="mx-2 text-border">/</span>
-          <Link href={`/instances/${instanceId}`} className="text-accent hover:underline">
+        <Link href={instanceWorkspacePath(`/${instanceId}`)} className="text-accent hover:underline">
             Detail
           </Link>
           <span className="mx-2 text-border">/</span>
@@ -213,6 +223,7 @@ export function SourceEmbeddingsPage({ user, onLogout, instanceId, sourceId }: P
                       })()}
                     </td>
                     <td className="px-1.5 py-2.5 text-right align-top sm:px-3 sm:py-3">
+                    {canManage ? (
                       <button
                         type="button"
                         onClick={() => onDeleteChunk(c.id)}
@@ -221,6 +232,7 @@ export function SourceEmbeddingsPage({ user, onLogout, instanceId, sourceId }: P
                       >
                         <Trash2 className="h-4 w-4" strokeWidth={1.75} aria-hidden />
                       </button>
+                      ) : null}
                     </td>
                   </tr>
                 ))}

@@ -17,6 +17,8 @@ import {
   getRagStats,
   getWikiHealth,
   listInstances,
+  getLastMemoryWorkspace,
+  instanceWorkspacePath,
   type BillingMeData,
   type MeUser,
   type MemoryInstanceDTO,
@@ -87,6 +89,7 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
   const [loading, setLoading] = useState(true);
   const [metricsLoading, setMetricsLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState(getLastMemoryWorkspace());
 
   const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState<FilterType>("all");
@@ -99,9 +102,12 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
     setErr(null);
     setLoading(true);
     try {
-      const [list, bill] = await Promise.all([listInstances(token), billingMeRequest(token)]);
+      const list = await listInstances(token);
+      const currentWorkspace = getLastMemoryWorkspace();
+      const bill = currentWorkspace?.type === "organization" ? null : await billingMeRequest(token);
       setItems(list);
       setBilling(bill);
+      setWorkspace(currentWorkspace);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load instances");
       setItems([]);
@@ -146,8 +152,8 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
     };
   }, [token, items]);
 
-  const maxInstances = billing?.plan?.max_instances ?? 2;
-  const planName = billing?.plan?.name ?? "Free";
+  const maxInstances = workspace?.type === "organization" ? workspace.plan?.max_instances ?? 0 : billing?.plan?.max_instances ?? 2;
+  const planName = workspace?.type === "organization" ? workspace.plan_name ?? workspace.plan?.name ?? "Organization" : billing?.plan?.name ?? "Free";
 
   const filteredSorted = useMemo(() => {
     let rows = items.slice();
@@ -161,6 +167,9 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
     });
     return rows;
   }, [items, search, filterType, activeOnly, sortKey]);
+
+  const activeItems = items.filter((item) => item.status === "active").length;
+  const shownInstanceCount = workspace?.type === "organization" ? activeItems : items.length;
 
   const kpis = useMemo(() => {
     let queriesToday = 0;
@@ -188,15 +197,19 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
         : null;
 
     return {
-      instanceFraction: `${items.length} / ${maxInstances}`,
-      instancePct: maxInstances > 0 ? Math.min(100, Math.round((items.length / maxInstances) * 100)) : 0,
+      instanceFraction: `${shownInstanceCount} / ${maxInstances}`,
+      instancePct: maxInstances > 0 ? Math.min(100, Math.round((shownInstanceCount / maxInstances) * 100)) : 0,
       queriesToday,
       avgHealth,
       totalChunksConcepts,
     };
-  }, [items, metricsById, maxInstances]);
+  }, [items, metricsById, maxInstances, shownInstanceCount]);
 
-  const atInstanceLimit = maxInstances > 0 && items.length >= maxInstances;
+  const canCreate = workspace?.type !== "organization" || workspace.can_create;
+  const atInstanceLimit = workspace?.type === "organization"
+    ? workspace.can_create === false
+    : maxInstances > 0 && items.length >= maxInstances;
+  const newInstanceHref = instanceWorkspacePath("/new");
 
   return (
     <InstancesShell
@@ -205,13 +218,10 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
       title="Memory instances"
       headerRight={
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <Link
-            href="/instances/new"
-            className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90"
-          >
+          {canCreate ? <Link href={newInstanceHref} className="inline-flex items-center gap-1.5 rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90">
             <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
             New instance
-          </Link>
+          </Link> : <span className="text-[11px] text-muted">Instance limit reached or insufficient permissions</span>}
         </div>
       }
     >
@@ -236,12 +246,10 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
             style={{ borderColor: "#e8c48a", backgroundColor: "#faeeda", color: "#633806" }}
           >
             <span>
-              You&apos;re using <strong>{items.length}</strong> / <strong>{maxInstances}</strong> instances on{" "}
+              You&apos;re using <strong>{shownInstanceCount}</strong> / <strong>{maxInstances}</strong> active instances on{" "}
               <strong>{planName}</strong>. Upgrade for a higher limit.
             </span>
-            <Link href="/billing" className="font-medium underline hover:opacity-90">
-              Billing
-            </Link>
+            {workspace?.type === "organization" ? <span className="text-[11px]">Organization plan limits apply. Organization billing is not available yet.</span> : <Link href="/billing" className="font-medium underline hover:opacity-90">Billing</Link>}
           </div>
         ) : null}
 
@@ -341,12 +349,12 @@ export function InstancesIndex({ user, onLogout }: { user: MeUser; onLogout?: ()
             <Database className="mx-auto mb-3 h-8 w-8 text-muted opacity-60" strokeWidth={1.25} aria-hidden />
             <p className="text-[13px] font-medium text-ink">No instances yet</p>
             <p className="mt-1 text-[12px] text-muted">Create your first memory instance to start ingesting and querying.</p>
-            <Link
-              href="/instances/new"
+            {canCreate ? <Link
+              href={newInstanceHref}
               className="mt-4 inline-flex rounded-lg bg-ink px-4 py-2 text-[12px] font-medium text-bg hover:opacity-90"
             >
               New instance
-            </Link>
+            </Link> : <p className="mt-4 text-[12px] text-muted">Creating instances is unavailable for this workspace role or plan.</p>}
           </div>
         ) : filteredSorted.length === 0 ? (
           <p className="text-[13px] text-muted">No instances match your filters.</p>
@@ -445,7 +453,7 @@ function InstanceCard({
 
   return (
     <Link
-      href={`/instances/${inst.id}`}
+      href={instanceWorkspacePath(`/${inst.id}`)}
       className="flex flex-col rounded-[12px] border border-border bg-bg p-4 transition-colors hover:border-border2 hover:bg-bg2/30"
     >
       <div className="flex items-start gap-3">
@@ -537,7 +545,7 @@ function InstanceRow({
   return (
     <tr className="border-b border-border last:border-0 hover:bg-bg2/40">
       <td className="px-4 py-3">
-        <Link href={`/instances/${inst.id}`} className="font-medium text-accent hover:underline">
+        <Link href={instanceWorkspacePath(`/${inst.id}`)} className="font-medium text-accent hover:underline">
           {inst.name}
         </Link>
       </td>
@@ -573,7 +581,7 @@ function InstanceRow({
 function NewInstancePlaceholder() {
   return (
     <Link
-      href="/instances/new"
+      href={instanceWorkspacePath("/new")}
       className="flex min-h-[180px] flex-col items-center justify-center rounded-[12px] border-2 border-dashed border-border2 bg-bg3/50 px-4 py-8 text-center transition-colors hover:border-border hover:bg-bg2/40"
     >
       <div className="flex h-10 w-10 items-center justify-center rounded-full border border-border2 bg-bg">

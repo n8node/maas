@@ -7,7 +7,7 @@ import { HelpCircle } from "lucide-react";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { ImpersonationBar } from "@/components/dashboard/ImpersonationBar";
 import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
-import { billingMeRequest, listAgents, listInstances, resolvePageHelp, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
+import { billingMeRequest, getLastMemoryWorkspace, isOrganizationMemoryWorkspace, listAgents, listInstances, resolvePageHelp, storedFilesOverviewRequest, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
 type Props = {
@@ -27,33 +27,42 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   const [agentCount, setAgentCount] = useState(0);
   const [storedFilesCount, setStoredFilesCount] = useState<number | null>(null);
   const [planLabel, setPlanLabel] = useState("Free plan");
+  const [organizationWorkspace, setOrganizationWorkspace] = useState(isOrganizationMemoryWorkspace);
   const [helpOpen, setHelpOpen] = useState(false);
   const [hasHelpForPage, setHasHelpForPage] = useState(false);
 
   useEffect(() => {
     if (!token) return;
-    Promise.all([
-      listInstances(token).catch(() => []),
-      listAgents(token).catch(() => []),
-    ]).then(([list, agents]) => {
+    const organizationPath = isOrganizationMemoryWorkspace();
+    const listPromise = listInstances(token).catch(() => []);
+    const agentsPromise = organizationPath ? Promise.resolve([]) : listAgents(token).catch(() => []);
+    Promise.all([listPromise, agentsPromise]).then(([list, agents]) => {
       setInstanceCount(Array.isArray(list) ? list.length : 0);
       setAgentCount(Array.isArray(agents) ? agents.length : 0);
+      const workspace = getLastMemoryWorkspace();
+      const isOrganization = organizationPath || workspace?.type === "organization";
+      setOrganizationWorkspace(isOrganization);
+      if (isOrganization) setPlanLabel(workspace?.plan_name ? `${workspace.plan_name} plan` : "Organization plan");
     });
   }, [token, pathname]);
 
   useEffect(() => {
+    if (isOrganizationMemoryWorkspace() || organizationWorkspace) {
+      setStoredFilesCount(null);
+      return;
+    }
     if (!token) return;
-    storedFilesOverviewRequest(token)
+        storedFilesOverviewRequest(token)
       .then((o) => setStoredFilesCount(typeof o.total_files === "number" ? o.total_files : null))
       .catch(() => setStoredFilesCount(null));
-  }, [token, pathname]);
+  }, [token, pathname, organizationWorkspace]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || isOrganizationMemoryWorkspace() || organizationWorkspace) return;
     billingMeRequest(token)
       .then((b) => setPlanLabel(b.plan ? `${b.plan.name} plan` : "Free plan"))
       .catch(() => setPlanLabel("Free plan"));
-  }, [token]);
+  }, [organizationWorkspace, token]);
 
   useEffect(() => {
     if (!token) return;
@@ -79,6 +88,7 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
         agentCount={agentCount}
         storedFilesCount={storedFilesCount}
         isSuperadmin={user.role === "superadmin"}
+        hidePersonalUsage={organizationWorkspace}
         onLogout={onLogout}
       />
       <div className="flex min-h-screen flex-col">

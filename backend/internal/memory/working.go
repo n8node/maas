@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 var (
@@ -23,15 +24,15 @@ var (
 
 // WorkingStats is returned by GET .../working/stats (dashboard KPIs).
 type WorkingStats struct {
-	SessionsTotal       int     `json:"sessions_total"`
-	SessionsActive      int     `json:"sessions_active"`
-	KeysTotal           int     `json:"keys_total"`
-	DefaultTTLMinutes   int     `json:"default_ttl_minutes"`
-	DefaultTTLLabel     string  `json:"default_ttl_label"`
-	MaxTTLLabel         string  `json:"max_ttl_label"`
-	HitRatePct          *int    `json:"hit_rate_pct,omitempty"`
-	StorageUsedBytes    int64   `json:"storage_used_bytes"`
-	MaxStorageMB        int64   `json:"max_storage_mb"`
+	SessionsTotal     int    `json:"sessions_total"`
+	SessionsActive    int    `json:"sessions_active"`
+	KeysTotal         int    `json:"keys_total"`
+	DefaultTTLMinutes int    `json:"default_ttl_minutes"`
+	DefaultTTLLabel   string `json:"default_ttl_label"`
+	MaxTTLLabel       string `json:"max_ttl_label"`
+	HitRatePct        *int   `json:"hit_rate_pct,omitempty"`
+	StorageUsedBytes  int64  `json:"storage_used_bytes"`
+	MaxStorageMB      int64  `json:"max_storage_mb"`
 }
 
 type WorkingSessionRow struct {
@@ -51,9 +52,9 @@ type WorkingKeyRow struct {
 }
 
 type WorkingPutInput struct {
-	Value         json.RawMessage
-	TTLSeconds    *int64
-	ScopeUserID   *string
+	Value       json.RawMessage
+	TTLSeconds  *int64
+	ScopeUserID *string
 }
 
 func workingParseConfig(cfg map[string]any) (defaultMin int, maxCeiling string, maxKeys int) {
@@ -269,6 +270,9 @@ func (s *Service) WorkingListKeys(ctx context.Context, userID, instanceID uuid.U
 
 // WorkingPutKey inserts or updates a key.
 func (s *Service) WorkingPutKey(ctx context.Context, userID, instanceID uuid.UUID, sessionID, key string, in WorkingPutInput) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && scope.Role != "owner" && scope.Role != "admin" && (strings.TrimSpace(sessionID) != "__persistent__" || strings.TrimSpace(key) == "__core__") {
+		return ErrOrganizationPermissionDenied
+	}
 	m, err := s.workingGetInstance(ctx, userID, instanceID)
 	if err != nil {
 		return err
@@ -361,6 +365,9 @@ func (s *Service) WorkingPutKey(ctx context.Context, userID, instanceID uuid.UUI
 
 // WorkingDeleteKey removes one key.
 func (s *Service) WorkingDeleteKey(ctx context.Context, userID, instanceID uuid.UUID, sessionID, key string) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	if _, err := s.workingGetInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
@@ -379,6 +386,9 @@ func (s *Service) WorkingDeleteKey(ctx context.Context, userID, instanceID uuid.
 
 // WorkingDeleteSession removes all keys in a session.
 func (s *Service) WorkingDeleteSession(ctx context.Context, userID, instanceID uuid.UUID, sessionID string) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	if _, err := s.workingGetInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
@@ -390,6 +400,9 @@ func (s *Service) WorkingDeleteSession(ctx context.Context, userID, instanceID u
 
 // WorkingFlushExpired deletes expired rows.
 func (s *Service) WorkingFlushExpired(ctx context.Context, userID, instanceID uuid.UUID) (int64, error) {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return 0, err
+	}
 	if _, err := s.workingGetInstance(ctx, userID, instanceID); err != nil {
 		return 0, err
 	}

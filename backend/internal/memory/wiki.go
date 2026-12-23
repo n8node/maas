@@ -81,6 +81,9 @@ type WikiConceptInput struct {
 }
 
 func (s *Service) ingestWiki(ctx context.Context, userID uuid.UUID, inst *models.MemoryInstance, in IngestInput) (*IngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	instanceID := inst.ID
 	text := strings.TrimSpace(in.Text)
 	if text == "" {

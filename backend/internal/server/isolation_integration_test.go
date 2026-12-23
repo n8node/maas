@@ -203,6 +203,97 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	for _, memoryType := range []string{"rag", "wiki", "episodic", "working", "graph", "reflective"} {
 		instancesByType[memoryType] = createInstanceOfType(t, httpServer, tokenA, "A private "+memoryType, memoryType)
 	}
+
+	organizationA, organizationB := uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO organizations (id, name, created_by) VALUES ($1, 'Synthetic organization A', $2), ($3, 'Synthetic organization B', $4)`, organizationA, userA.ID, organizationB, userB.ID); err != nil {
+		t.Fatalf("create synthetic organizations: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'member'), ($4, $3, 'owner')`, organizationA, userA.ID, userB.ID, organizationB); err != nil {
+		t.Fatalf("create synthetic organization memberships: %v", err)
+	}
+	var orgOwnerBalanceBefore, orgMemberBalanceBefore int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&orgOwnerBalanceBefore); err != nil {
+		t.Fatalf("read organization owner balance before creation: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userB.ID).Scan(&orgMemberBalanceBefore); err != nil {
+		t.Fatalf("read organization member balance before creation: %v", err)
+	}
+	orgAHeader := map[string]string{"X-Organization-ID": organizationA.String()}
+	orgBHeader := map[string]string{"X-Organization-ID": organizationB.String()}
+	orgInstanceResponse := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances", tokenA, orgAHeader, map[string]any{
+		"name": "Organization A shared RAG", "memory_type": "rag",
+	})
+	assertStatus(t, orgInstanceResponse, http.StatusCreated)
+	orgInstanceA := decodeCreatedInstanceID(t, orgInstanceResponse)
+	orgBInstanceResponse := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances", tokenB, orgBHeader, map[string]any{
+		"name": "Organization B private RAG", "memory_type": "rag",
+	})
+	assertStatus(t, orgBInstanceResponse, http.StatusCreated)
+	orgInstanceB := decodeCreatedInstanceID(t, orgBInstanceResponse)
+	var orgOwnerBalanceAfter, orgMemberBalanceAfter int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&orgOwnerBalanceAfter); err != nil || orgOwnerBalanceAfter != orgOwnerBalanceBefore {
+		t.Fatalf("organization creation debited owner personal tokens: before=%d after=%d err=%v", orgOwnerBalanceBefore, orgOwnerBalanceAfter, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userB.ID).Scan(&orgMemberBalanceAfter); err != nil || orgMemberBalanceAfter != orgMemberBalanceBefore {
+		t.Fatalf("organization creation debited creator personal tokens: before=%d after=%d err=%v", orgMemberBalanceBefore, orgMemberBalanceAfter, err)
+	}
+
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances", tokenA, nil, nil), http.StatusOK)
+	personalInstances := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances", tokenA, nil, nil)
+	if strings.Contains(string(personalInstances.body), orgInstanceA) {
+		t.Fatalf("personal list contains organization-owned instance: %s", personalInstances.body)
+	}
+	orgList := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances", tokenB, orgAHeader, nil)
+	assertStatus(t, orgList, http.StatusOK)
+	if !strings.Contains(string(orgList.body), orgInstanceA) || strings.Contains(string(orgList.body), orgInstanceB) {
+		t.Fatalf("organization member list did not isolate organization resources: %s", orgList.body)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, nil), http.StatusOK)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenA, nil, nil), http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenB, orgBHeader, nil), http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances", tokenB, orgAHeader, map[string]any{"name": "Member cannot create", "memory_type": "rag"}), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPatch, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, map[string]any{"name": "Member cannot rename"}), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodDelete, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, nil), http.StatusForbidden)
+	var creatorBalanceBefore, creatorBalanceAfter int64
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&creatorBalanceBefore); err != nil {
+		t.Fatalf("read creator token balance before organization requests: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/ingest", tokenB, orgAHeader, map[string]any{"text": "must not charge member"}), http.StatusPaymentRequired)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/query", tokenA, orgAHeader, map[string]any{"query": "must not charge owner"}), http.StatusPaymentRequired)
+	if err := pool.QueryRow(ctx, `SELECT COALESCE(SUM(tokens_used), 0)::bigint FROM token_balances WHERE user_id = $1`, userA.ID).Scan(&creatorBalanceAfter); err != nil || creatorBalanceAfter != creatorBalanceBefore {
+		t.Fatalf("organization operations debited owner personal tokens: before=%d after=%d err=%v", creatorBalanceBefore, creatorBalanceAfter, err)
+	}
+	var legacyOwner, registryServiceOwner, registryActor uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT mi.user_id, ro.service_owner_id, ro.created_by FROM memory_instances mi JOIN resource_ownership ro ON ro.resource_id = mi.id WHERE mi.id = $1`, orgInstanceA).Scan(&legacyOwner, &registryServiceOwner, &registryActor); err != nil {
+		t.Fatalf("read organization instance owner registry: %v", err)
+	}
+	if legacyOwner != userA.ID || registryServiceOwner != userA.ID || registryActor != userA.ID {
+		t.Fatalf("organization owner/service owner/creator mismatch: legacy=%s service=%s actor=%s", legacyOwner, registryServiceOwner, registryActor)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE organizations SET created_by = NULL WHERE id = $1`, organizationA); err != nil {
+		t.Fatalf("remove synthetic creator attribution for service-owner fallback: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM organization_members WHERE organization_id = $1 AND user_id = $2`, organizationA, userA.ID); err != nil {
+		t.Fatalf("remove synthetic organization creator membership: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances", tokenB, orgAHeader, nil), http.StatusOK)
+	if _, err := pool.Exec(ctx, `UPDATE organizations SET created_by = $2 WHERE id = $1`, organizationA, userA.ID); err != nil {
+		t.Fatalf("restore synthetic organization creator attribution: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'owner')`, organizationA, userA.ID); err != nil {
+		t.Fatalf("restore synthetic organization creator membership: %v", err)
+	}
+	var activityCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resource_activity_log WHERE resource_id = $1 AND actor_user_id = $2 AND action = 'memory.instance.created'`, orgInstanceA, userA.ID).Scan(&activityCount); err != nil || activityCount != 1 {
+		t.Fatalf("organization creation activity rows=%d err=%v", activityCount, err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM organization_members WHERE organization_id = $1 AND user_id = $2`, organizationA, userB.ID); err != nil {
+		t.Fatalf("remove synthetic organization member: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances/"+orgInstanceA, tokenB, orgAHeader, nil), http.StatusNotFound)
+	if _, err := pool.Exec(ctx, `INSERT INTO organization_members (organization_id, user_id, role) VALUES ($1, $2, 'member')`, organizationA, userB.ID); err != nil {
+		t.Fatalf("restore synthetic organization member: %v", err)
+	}
 	adminInstances = requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/admin/instances?q=isolation-a%40example.invalid", adminToken, nil, nil)
 	assertStatus(t, adminInstances, http.StatusOK)
 	if !strings.Contains(string(adminInstances.body), "A private memory") {
@@ -577,6 +668,11 @@ func createInstanceOfType(t *testing.T, srv *httptest.Server, token, name, memor
 		"name": name, "memory_type": memoryType, "user_id": spoofedID,
 	})
 	assertStatus(t, response, http.StatusCreated)
+	return decodeCreatedInstanceID(t, response)
+}
+
+func decodeCreatedInstanceID(t *testing.T, response apiResponse) string {
+	t.Helper()
 	var parsed struct {
 		Data struct {
 			ID string `json:"id"`

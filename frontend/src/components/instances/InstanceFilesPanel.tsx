@@ -4,13 +4,17 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
   ingestInstanceFile,
+  listInstances,
   listSources,
   type RAGSourceDTO,
 } from "@/lib/api";
 import { formatFileSize, formatTokens } from "@/lib/format";
 import { INGEST_ACCEPT, INGEST_FORMATS_SUMMARY } from "@/lib/ingestFormats";
 import { getToken } from "@/lib/token";
+import { instanceWorkspacePath } from "@/lib/api";
 import clsx from "clsx";
 
 type Props = {
@@ -20,6 +24,8 @@ type Props = {
 
 export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const [canManage, setCanManage] = useState(!organizationWorkspace);
   const [sources, setSources] = useState<RAGSourceDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -30,6 +36,10 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
     if (!token) return;
     setErr(null);
     try {
+      if (organizationWorkspace) {
+        await listInstances(token);
+        setCanManage(getLastMemoryWorkspace()?.can_manage === true);
+      }
       const list = await listSources(token, instanceId);
       setSources(list);
     } catch (e) {
@@ -37,7 +47,7 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
     } finally {
       setLoading(false);
     }
-  }, [token, instanceId]);
+  }, [token, instanceId, organizationWorkspace]);
 
   useEffect(() => {
     load();
@@ -46,7 +56,7 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
   async function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || !token) return;
+    if (!file || !token || organizationWorkspace) return;
     setUploadBusy(true);
     setUploadMsg(null);
     try {
@@ -84,11 +94,13 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
             Instance · <span className="text-ink">{instanceName}</span>. {INGEST_FORMATS_SUMMARY}
           </p>
         </div>
-        <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
+        {!organizationWorkspace ? <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
           <input type="file" className="sr-only" accept={INGEST_ACCEPT} onChange={onPickFile} disabled={uploadBusy} />
           {uploadBusy ? "Uploading…" : "Upload file"}
-        </label>
+        </label> : null}
       </div>
+
+      {organizationWorkspace ? <p className="mb-4 rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">Organization billing is unavailable; file uploads are disabled so no personal token balance can be charged.</p> : null}
 
       {uploadMsg ? (
         <p className={clsx("mb-4 text-[12px]", uploadMsg.includes("chunk") ? "text-success-text" : "text-error")}>{uploadMsg}</p>
@@ -126,7 +138,7 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
                     {s.filename}
                   </td>
                   <td className="hidden px-4 py-3 text-accent sm:table-cell">
-                    <Link href={`/instances/${instanceId}`} className="hover:underline">
+          <Link href={instanceWorkspacePath(`/${instanceId}`)} className="hover:underline">
                       {instanceName}
                     </Link>
                   </td>
@@ -140,12 +152,12 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
                     {formatProcessed(s.indexed_at ?? s.created_at)}
                   </td>
                   <td className="px-4 py-3 text-right">
-                    <Link
-                      href={`/instances/${instanceId}/files/${s.id}`}
+                    {canManage ? <Link
+              href={instanceWorkspacePath(`/${instanceId}/files/${s.id}`)}
                       className="inline-flex rounded-full border border-accent bg-accent-bg px-3 py-1 text-[11px] font-medium text-accent hover:opacity-90"
                     >
                       Embeddings →
-                    </Link>
+                    </Link> : null}
                   </td>
                 </tr>
               ))}

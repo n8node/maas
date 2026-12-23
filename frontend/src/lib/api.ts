@@ -1,6 +1,38 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 export const REGISTRATION_VERIFICATION_NOTICE_KEY = "mnemoniqa_registration_verification_notice";
 
+function workspaceOrganizationID(): string | null {
+  if (typeof window === "undefined") return null;
+  const match = window.location.pathname.match(/^\/organizations\/([^/]+)(?:\/|$)/);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return null;
+  }
+}
+
+function scopedInstanceInit(init?: RequestInit): RequestInit | undefined {
+  const organizationID = workspaceOrganizationID();
+  if (!organizationID) return init;
+  const headers = new Headers(init?.headers);
+  headers.set("X-Organization-ID", organizationID);
+  return { ...init, headers };
+}
+
+// Apply the active workspace to every shared Instances API operation, including
+// nested memory panels and requests using XMLHttpRequest for upload progress.
+const fetch: typeof globalThis.fetch = (input, init) => {
+  const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+  if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
+  return globalThis.fetch(input, init);
+};
+
+export function instanceWorkspacePath(suffix = ""): string {
+  const organizationID = workspaceOrganizationID();
+  return organizationID ? `/organizations/${encodeURIComponent(organizationID)}/instances${suffix}` : `/instances${suffix}`;
+}
+
 export type ApiEnvelope<T> = { data: T };
 export type ApiErrBody = { error: { code: string; message: string } };
 
@@ -1936,6 +1968,27 @@ export type MemoryInstanceDTO = {
   updated_at: string;
 };
 
+export type MemoryWorkspaceDTO = {
+  type: "user" | "organization";
+  id: string;
+  role: "owner" | "admin" | "member" | string;
+  can_manage: boolean;
+  can_create: boolean;
+  billing_available: boolean;
+  plan_name?: string;
+  plan?: Pick<PlanDTO, "name" | "max_instances" | "allowed_memory_types" | "gardener_enabled" | "reflective_enabled" | "bi_temporal_enabled">;
+};
+
+let lastMemoryWorkspace: MemoryWorkspaceDTO | null = null;
+
+export function getLastMemoryWorkspace(): MemoryWorkspaceDTO | null {
+  return lastMemoryWorkspace;
+}
+
+export function isOrganizationMemoryWorkspace(): boolean {
+  return typeof window !== "undefined" && window.location.pathname.startsWith("/organizations/");
+}
+
 function normalizeMemoryInstance(raw: unknown): MemoryInstanceDTO {
   const now = new Date().toISOString();
   const fallback = {
@@ -1969,10 +2022,11 @@ export async function listInstances(token: string): Promise<MemoryInstanceDTO[]>
   const res = await fetch(`${API_BASE}/instances`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = (await parseJson(res)) as { data?: { instances?: unknown } } & Partial<ApiErrBody>;
+  const data = (await parseJson(res)) as { data?: { instances?: unknown; workspace?: MemoryWorkspaceDTO } } & Partial<ApiErrBody>;
   if (!res.ok) {
     throw new Error(data.error?.message ?? "Could not load instances");
   }
+  lastMemoryWorkspace = data.data?.workspace ?? null;
   const rawList = data.data?.instances;
   return Array.isArray(rawList) ? rawList.map(normalizeMemoryInstance) : [];
 }

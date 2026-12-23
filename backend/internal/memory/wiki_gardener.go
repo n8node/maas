@@ -373,6 +373,9 @@ func wikiGardenerAllowedTargetState(s string) bool {
 
 // RunWikiGardenerTriage runs heuristic duplicate detection and optional LLM Phase 0 proposals (requires chat client / LLM API configured on server).
 func (s *Service) RunWikiGardenerTriage(ctx context.Context, userID, instanceID uuid.UUID) (*WikiTriageResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return nil, err
@@ -474,6 +477,9 @@ func (s *Service) wikiSynthesizeMergedDescription(ctx context.Context, userID, i
 
 // ApproveWikiProposal applies an approved gardener proposal.
 func (s *Service) ApproveWikiProposal(ctx context.Context, userID, instanceID, proposalID uuid.UUID) error {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return err
+	}
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
@@ -614,6 +620,9 @@ func (s *Service) ApproveWikiProposal(ctx context.Context, userID, instanceID, p
 
 // DismissWikiProposal marks a proposal as dismissed without applying it (user hides Phase 0 noise).
 func (s *Service) DismissWikiProposal(ctx context.Context, userID, instanceID, proposalID uuid.UUID) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
@@ -631,6 +640,9 @@ func (s *Service) DismissWikiProposal(ctx context.Context, userID, instanceID, p
 
 // RejectWikiProposal marks a proposal as rejected.
 func (s *Service) RejectWikiProposal(ctx context.Context, userID, instanceID, proposalID uuid.UUID) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}

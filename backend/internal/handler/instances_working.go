@@ -38,6 +38,9 @@ func (h *Instances) WorkingStats(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "instance must be working memory")
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -75,6 +78,9 @@ func (h *Instances) WorkingListSessions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if err != nil {
+		if writeOrganizationPermissionError(w, err) {
+			return
+		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
 	}
@@ -108,6 +114,9 @@ func (h *Instances) WorkingListKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if writeOrganizationPermissionError(w, err) {
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
@@ -164,6 +173,9 @@ func (h *Instances) WorkingPutKey(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "instance must be working memory")
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if errors.Is(err, memory.ErrWorkingKeyLimit) {
 		WriteError(w, http.StatusBadRequest, "LIMIT_REACHED", err.Error())
 		return
@@ -205,6 +217,9 @@ func (h *Instances) WorkingDeleteKey(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "instance must be working memory")
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -242,6 +257,9 @@ func (h *Instances) WorkingDeleteSession(w http.ResponseWriter, r *http.Request)
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "instance must be working memory")
 		return
 	}
+	if writeOrganizationPermissionError(w, err) {
+		return
+	}
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -271,6 +289,9 @@ func (h *Instances) WorkingFlushExpired(w http.ResponseWriter, r *http.Request) 
 	}
 	if errors.Is(err, memory.ErrWorkingType) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "instance must be working memory")
+		return
+	}
+	if writeOrganizationPermissionError(w, err) {
 		return
 	}
 	if err != nil {

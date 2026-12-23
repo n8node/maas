@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/n8node/maas/backend/internal/objectstore"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 // StoredFile is a row from memory_stored_files with instance context.
@@ -303,6 +304,9 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 
 // DeleteStoredFile removes the canonical record: for RAG/Wiki also deletes derived source data; otherwise only DB + object.
 func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID) error {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return err
+	}
 	var objectKey string
 	err := s.pool.QueryRow(ctx, `
 		SELECT f.object_key
@@ -404,6 +408,9 @@ func (s *Service) PresignStoredFileDownload(ctx context.Context, userID, fileID 
 
 // LibraryUploadPresign issues presigned URL for file-library uploads (without immediate instance attachment).
 func (s *Service) LibraryUploadPresign(ctx context.Context, userID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
+	if err = ensureOrganizationBillingAvailable(ctx); err != nil {
+		return "", "", nil, err
+	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return "", "", nil, ErrObjectStorageUnavailable
 	}
@@ -428,6 +435,9 @@ func (s *Service) LibraryUploadPresign(ctx context.Context, userID uuid.UUID, fi
 
 // LibraryUploadComplete registers uploaded bytes in file library.
 func (s *Service) LibraryUploadComplete(ctx context.Context, userID uuid.UUID, objectKey, filename, mime string) (uuid.UUID, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return uuid.Nil, err
+	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return uuid.Nil, ErrObjectStorageUnavailable
 	}
@@ -539,8 +549,25 @@ func (s *Service) cloneRAGSourceAcrossInstances(ctx context.Context, targetInsta
 // AttachStoredFileToInstance attaches one library file to an instance.
 // For RAG, if vectors already exist on another attachment for this file, it clones vectors without additional token usage.
 func (s *Service) AttachStoredFileToInstance(ctx context.Context, userID, fileID, instanceID uuid.UUID, userScope *string) (*FileIngestResult, bool, error) {
-	var alreadyRag, alreadyWiki *uuid.UUID
+	var organizationRole string
 	err := s.pool.QueryRow(ctx, `
+		SELECT om.role
+		FROM resource_ownership ro
+		JOIN organizations o ON o.id = ro.owner_organization_id AND o.status = 'active'
+		JOIN organization_members om ON om.organization_id = ro.owner_organization_id AND om.user_id = $2
+		WHERE ro.resource_type = $1 AND ro.resource_id = $3 AND ro.owner_type = 'organization'`,
+		resource.MemoryInstanceType, userID, instanceID).Scan(&organizationRole)
+	if err == nil {
+		if organizationRole != "owner" && organizationRole != "admin" {
+			return nil, false, ErrOrganizationPermissionDenied
+		}
+		return nil, false, ErrOrganizationBillingUnavailable
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, err
+	}
+	var alreadyRag, alreadyWiki *uuid.UUID
+	err = s.pool.QueryRow(ctx, `
 		SELECT rag_source_id, wiki_source_id
 		FROM memory_file_attachments
 		WHERE user_id = $1 AND file_id = $2 AND instance_id = $3`,

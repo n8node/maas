@@ -19,13 +19,13 @@ import (
 )
 
 const (
-	RAGSyncStatusPending         = "pending"
-	RAGSyncStatusIndexed         = "indexed"
-	RAGSyncStatusPendingReindex  = "pending_reindex"
-	RAGIngestActionCreated       = "created"
-	RAGIngestActionUpdated       = "updated"
-	RAGIngestActionSkipped       = "skipped"
-	RAGIngestActionDeleted       = "deleted"
+	RAGSyncStatusPending        = "pending"
+	RAGSyncStatusIndexed        = "indexed"
+	RAGSyncStatusPendingReindex = "pending_reindex"
+	RAGIngestActionCreated      = "created"
+	RAGIngestActionUpdated      = "updated"
+	RAGIngestActionSkipped      = "skipped"
+	RAGIngestActionDeleted      = "deleted"
 )
 
 // ContentHashText returns SHA-256 hex of normalized text (used for dedup and skip billing).
@@ -36,10 +36,10 @@ func ContentHashText(text string) string {
 }
 
 type ragSourceLookup struct {
-	ID           uuid.UUID
-	ContentHash  *string
-	ExternalKey  *string
-	Filename     string
+	ID          uuid.UUID
+	ContentHash *string
+	ExternalKey *string
+	Filename    string
 }
 
 type RAGDocumentIngestInput struct {
@@ -85,9 +85,9 @@ type RAGSyncSummary struct {
 }
 
 type RAGSyncInput struct {
-	Sources         []RAGSyncSourceItem
-	UserScope       *string
-	ReplaceMissing  bool
+	Sources            []RAGSyncSourceItem
+	UserScope          *string
+	ReplaceMissing     bool
 	DeleteExternalKeys []string
 }
 
@@ -155,6 +155,9 @@ func contentHashEqual(stored *string, computed string) bool {
 }
 
 func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst *models.MemoryInstance, in RAGDocumentIngestInput) (*RAGDocumentIngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	text := strings.TrimSpace(in.Text)
 	if text == "" {
 		return nil, ErrEmptyContent
@@ -359,6 +362,12 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 
 // SyncRAGSources upserts documents by external_key with content-hash deduplication.
 func (s *Service) SyncRAGSources(ctx context.Context, userID, instanceID uuid.UUID, in RAGSyncInput) (*RAGSyncOutput, error) {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return nil, err
+	}
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err

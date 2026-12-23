@@ -5,8 +5,11 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import clsx from "clsx";
 
 import {
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
   getReflectiveStats,
   ingestInstance,
+  instanceWorkspacePath,
   listReflectiveReactions,
   listReflectivePatterns,
   listReflectiveTensions,
@@ -85,6 +88,8 @@ export function ReflectiveInstancePanels({
   onDeleteInstance: () => void | Promise<void>;
 }) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
   const [tab, setTab] = useState<ReflectiveTab>("reactions");
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [ingestOpen, setIngestOpen] = useState(false);
@@ -234,7 +239,7 @@ export function ReflectiveInstancePanels({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
-          <Link href="/instances" className="hover:text-ink">
+          <Link href={instanceWorkspacePath()} className="hover:text-ink">
             Instances
           </Link>
           <span className="text-border2">›</span>
@@ -247,6 +252,7 @@ export function ReflectiveInstancePanels({
           </span>
           <button
             type="button"
+            disabled={!canManage}
             onClick={() => setTab("settings")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
@@ -254,6 +260,7 @@ export function ReflectiveInstancePanels({
           </button>
           <button
             type="button"
+            disabled={organizationWorkspace}
             onClick={() => {
               setIngestErr(null);
               setIngestOpen(true);
@@ -642,21 +649,21 @@ export function ReflectiveInstancePanels({
                 Pausing stops all operations. Deleting is permanent.
               </p>
               <div className="flex flex-wrap gap-2">
-                <button
+                {canManage ? <button
                   type="button"
                   disabled={settingsBusy || !token}
                   onClick={() => void onPauseToggle()}
                   className="rounded-lg border border-border2 bg-bg px-3 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                 >
                   {inst.status === "active" ? "Pause instance" : "Resume instance"}
-                </button>
-                <button
+                </button> : null}
+                {canManage ? <button
                   type="button"
                   onClick={() => void onDeleteInstance()}
                   className="rounded-lg border border-error-border bg-bg px-3 py-2 text-[12px] font-medium text-error hover:bg-error-bg"
                 >
                   Delete instance
-                </button>
+                </button> : null}
               </div>
             </div>
           </div>
@@ -719,6 +726,7 @@ export function ReflectiveInstancePanels({
                   </span>
                 </label>
               ) : null}
+              {organizationWorkspace ? <p className="rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">Organization billing is unavailable; Reflective ingestion is disabled and will not charge personal tokens.</p> : null}
               {ingestErr ? <p className="text-[12px] text-error">{ingestErr}</p> : null}
               <div className="flex justify-end gap-2 pt-1">
                 <button
@@ -730,7 +738,7 @@ export function ReflectiveInstancePanels({
                 </button>
                 <button
                   type="submit"
-                  disabled={ingestBusy || !token}
+                  disabled={organizationWorkspace || ingestBusy || !token}
                   className="rounded-lg bg-ink px-3 py-2 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                 >
                   {ingestBusy ? "Sending…" : "Send ingest"}

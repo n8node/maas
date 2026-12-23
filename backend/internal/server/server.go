@@ -246,7 +246,7 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Post("/snapshots/{snapshotId}/rollback", snapshotsH.Rollback)
 		r.With(authRoute).Get("/snapshots/{snapshotId}/freshness", snapshotsH.CheckFreshness)
 
-		r.With(authRoute).Route("/instances", func(r chi.Router) {
+		r.With(authRoute, appmw.ResourceScope(opts.Pool)).Route("/instances", func(r chi.Router) {
 			r.Get("/", instH.List)
 			r.Post("/", instH.Create)
 			r.Post("/{id}/ingest-file/presign", instH.IngestFilePresign)

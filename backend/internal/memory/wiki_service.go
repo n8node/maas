@@ -113,6 +113,9 @@ func (s *Service) ListWikiSources(ctx context.Context, userID, instanceID uuid.U
 
 // DeleteWikiSource removes a wiki source and cascaded segments; concepts keep source_id cleared (SET NULL).
 func (s *Service) DeleteWikiSource(ctx context.Context, userID, instanceID, sourceID uuid.UUID) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}
@@ -260,6 +263,9 @@ type PatchWikiConceptInput struct {
 }
 
 func (s *Service) PatchWikiConcept(ctx context.Context, userID, instanceID, conceptID uuid.UUID, in PatchWikiConceptInput) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	if _, err := s.requireWikiInstance(ctx, userID, instanceID); err != nil {
 		return err
 	}

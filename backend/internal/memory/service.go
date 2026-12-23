@@ -19,19 +19,49 @@ import (
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/resource"
 	"github.com/n8node/maas/backend/internal/usersecrets"
 )
 
 var (
-	ErrNotFound                 = errors.New("instance not found")
-	ErrLimitReached             = errors.New("instance limit reached for your plan")
-	ErrInvalidType              = errors.New("memory type not allowed on your plan")
-	ErrEmptyContent             = errors.New("content must not be empty")
-	ErrEmptyQuery               = errors.New("query must not be empty")
-	ErrEmbeddingsDisabled       = errors.New("file ingestion requires embeddings and LLM API configuration on the server")
-	ErrGardenerNotAllowed       = errors.New("gardener is not enabled on your plan")
-	ErrObjectStorageUnavailable = errors.New("object storage is not configured for this deployment")
+	ErrNotFound                       = errors.New("instance not found")
+	ErrLimitReached                   = errors.New("instance limit reached for your plan")
+	ErrInvalidType                    = errors.New("memory type not allowed on your plan")
+	ErrEmptyContent                   = errors.New("content must not be empty")
+	ErrEmptyQuery                     = errors.New("query must not be empty")
+	ErrEmbeddingsDisabled             = errors.New("file ingestion requires embeddings and LLM API configuration on the server")
+	ErrGardenerNotAllowed             = errors.New("gardener is not enabled on your plan")
+	ErrObjectStorageUnavailable       = errors.New("object storage is not configured for this deployment")
+	ErrOrganizationBillingUnavailable = errors.New("organization billing is not available yet; no member's personal token balance was charged")
+	ErrOrganizationPermissionDenied   = errors.New("organization owner or admin permission is required")
 )
+
+func ensureOrganizationBillingAvailable(ctx context.Context) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return ErrOrganizationBillingUnavailable
+	}
+	return nil
+}
+
+func logOrganizationInstanceActivity(ctx context.Context, tx pgx.Tx, scope resource.Scope, instanceID uuid.UUID, action string) error {
+	if scope.OwnerType != resource.OwnerOrganization {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO resource_activity_log (resource_type, resource_id, owner_type, owner_id, actor_user_id, action, details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+		resource.MemoryInstanceType, instanceID, string(scope.OwnerType), scope.OwnerID, scope.ActorID,
+		action, mustResourceJSON(map[string]any{"role": scope.Role}))
+	return err
+}
+
+func mustResourceJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return `{}`
+	}
+	return string(b)
+}
 
 type Service struct {
 	pool        *pgxpool.Pool
@@ -64,6 +94,11 @@ type EventPublishInput struct {
 
 func (s *Service) publishEvent(ctx context.Context, in EventPublishInput) {
 	if s.events == nil {
+		return
+	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		// Organization webhooks are outside this delivery scope. Never disclose
+		// organization activity through the legacy personal-account event stream.
 		return
 	}
 	_ = s.events.PublishEvent(ctx, in.UserID, in.Event, in.Payload, in.InstanceID, in.AgentID)
@@ -102,42 +137,89 @@ func decodeConfig(raw []byte) map[string]any {
 
 func (s *Service) countActiveInstances(ctx context.Context, userID uuid.UUID) (int, error) {
 	var n int
-	err := s.pool.QueryRow(ctx,
-		`SELECT COUNT(*) FROM memory_instances WHERE user_id = $1 AND status = 'active'`,
-		userID).Scan(&n)
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		err := s.pool.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM resource_ownership ro JOIN memory_instances mi ON mi.id = ro.resource_id
+			WHERE ro.resource_type = $1 AND ro.owner_type = 'organization' AND ro.owner_organization_id = $2 AND mi.user_id = ro.service_owner_id AND mi.status = 'active'`,
+			resource.MemoryInstanceType, scope.OwnerID).Scan(&n)
+		return n, err
+	}
+	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM memory_instances WHERE user_id = $1 AND status = 'active'`, userID).Scan(&n)
 	return n, err
 }
 
 func (s *Service) planAllowsMemoryType(ctx context.Context, userID uuid.UUID, want string) (bool, error) {
-	sum, err := s.bill.GetSummary(ctx, userID)
+	plan, err := s.workspacePlan(ctx, userID)
 	if err != nil {
 		return false, err
 	}
-	if sum.Plan == nil {
+	if plan == nil {
 		return false, fmt.Errorf("no active plan")
 	}
 	want = strings.ToLower(strings.TrimSpace(want))
-	for _, t := range sum.Plan.AllowedMemoryTypes {
+	if len(plan.AllowedMemoryTypes) == 0 {
+		return true, nil
+	}
+	for _, t := range plan.AllowedMemoryTypes {
 		if strings.EqualFold(strings.TrimSpace(t), want) {
+			if want == "reflective" && !plan.ReflectiveEnabled {
+				return false, nil
+			}
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-func (s *Service) canCreateInstance(ctx context.Context, userID uuid.UUID) error {
+func (s *Service) workspacePlan(ctx context.Context, userID uuid.UUID) (*models.Plan, error) {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		var plan models.Plan
+		err := s.pool.QueryRow(ctx, `
+			SELECT p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
+			       p.api_requests_per_day, p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
+			       p.gardener_enabled, p.reflective_enabled, p.bi_temporal_enabled,
+			       p.custom_models, p.priority_workers, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
+			       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
+			FROM organizations o
+			JOIN subscriptions s ON s.user_id = COALESCE(o.created_by, $2) AND s.status = 'active'
+			JOIN plans p ON p.id = s.plan_id
+			WHERE o.id = $1 AND o.status = 'active'
+			LIMIT 1`, scope.OwnerID, scope.ServiceOwnerID).Scan(
+			&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
+			&plan.APIRequestsPerDay, &plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
+			&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
+			&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations, &plan.MaxMembersPerOrganization,
+			&plan.IsPublic, &plan.IsArchived, &plan.SortOrder, &plan.CreatedAt, &plan.UpdatedAt,
+		)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, fmt.Errorf("no active plan for organization service owner")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return &plan, nil
+	}
 	sum, err := s.bill.GetSummary(ctx, userID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if sum.Plan == nil {
-		return fmt.Errorf("no active plan")
+		return nil, fmt.Errorf("no active plan")
+	}
+	return sum.Plan, nil
+}
+
+func (s *Service) canCreateInstance(ctx context.Context, userID uuid.UUID) error {
+	plan, err := s.workspacePlan(ctx, userID)
+	if err != nil {
+		return err
 	}
 	n, err := s.countActiveInstances(ctx, userID)
 	if err != nil {
 		return err
 	}
-	maxI := sum.Plan.MaxInstances
+	maxI := plan.MaxInstances
 	if maxI >= 100000 {
 		return nil
 	}
@@ -147,12 +229,46 @@ func (s *Service) canCreateInstance(ctx context.Context, userID uuid.UUID) error
 	return nil
 }
 
+// WorkspacePlan returns only plan entitlements for the current workspace owner;
+// it intentionally never returns or exposes the owner's token balance.
+func (s *Service) WorkspacePlan(ctx context.Context, userID uuid.UUID) (*models.Plan, error) {
+	return s.workspacePlan(ctx, userID)
+}
+
+// AuthorizeOrganizationInstance validates the caller's role and ensures the
+// target instance belongs to the active organization workspace.
+func (s *Service) AuthorizeOrganizationInstance(ctx context.Context, userID, instanceID uuid.UUID, requireManager bool) error {
+	scope, ok := resource.ScopeFromContext(ctx)
+	if !ok || scope.OwnerType != resource.OwnerOrganization {
+		return ErrNotFound
+	}
+	if requireManager && scope.Role != "owner" && scope.Role != "admin" {
+		return ErrOrganizationPermissionDenied
+	}
+	_, err := s.Get(ctx, userID, instanceID)
+	return err
+}
+
 func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]models.MemoryInstance, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT id, user_id, name, memory_type, status, config, created_at, updated_at
-		FROM memory_instances
-		WHERE user_id = $1 AND status != 'archived'
-		ORDER BY created_at DESC`, userID)
+	query := `
+		SELECT mi.id, mi.user_id, mi.name, mi.memory_type, mi.status, mi.config, mi.created_at, mi.updated_at
+		FROM memory_instances mi
+		JOIN resource_ownership ro ON ro.resource_type = $2 AND ro.resource_id = mi.id
+		WHERE ro.owner_type = 'user' AND ro.owner_user_id = $1 AND mi.status != 'archived'
+		ORDER BY mi.created_at DESC`
+	args := []any{userID, resource.MemoryInstanceType}
+	if scope, ok := resource.ScopeFromContext(ctx); ok {
+		args[0] = scope.OwnerID
+		if scope.OwnerType == resource.OwnerOrganization {
+			query = `
+				SELECT mi.id, mi.user_id, mi.name, mi.memory_type, mi.status, mi.config, mi.created_at, mi.updated_at
+				FROM memory_instances mi
+				JOIN resource_ownership ro ON ro.resource_type = $2 AND ro.resource_id = mi.id
+				WHERE ro.owner_type = 'organization' AND ro.owner_organization_id = $1 AND mi.user_id = ro.service_owner_id AND mi.status != 'archived'
+				ORDER BY mi.created_at DESC`
+		}
+	}
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +286,69 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID) ([]models.MemoryIn
 	return out, rows.Err()
 }
 
+func (s *Service) CreateOrganization(ctx context.Context, actorID uuid.UUID, in CreateInput) (uuid.UUID, error) {
+	scope, ok := resource.ScopeFromContext(ctx)
+	if !ok || scope.OwnerType != resource.OwnerOrganization || scope.Role != "owner" && scope.Role != "admin" {
+		return uuid.Nil, ErrOrganizationPermissionDenied
+	}
+	plan, err := s.workspacePlan(ctx, scope.ServiceOwnerID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if len(plan.AllowedMemoryTypes) > 0 && !containsMemoryType(plan.AllowedMemoryTypes, in.MemoryType) || strings.EqualFold(in.MemoryType, "reflective") && !plan.ReflectiveEnabled {
+		return uuid.Nil, ErrInvalidType
+	}
+	if err := s.canCreateInstance(ctx, scope.ServiceOwnerID); err != nil {
+		return uuid.Nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return uuid.Nil, fmt.Errorf("name required")
+	}
+	cfg, err := normalizeInstanceConfigByType(strings.ToLower(strings.TrimSpace(in.MemoryType)), in.Config)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
+	config, err := json.Marshal(cfg)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer tx.Rollback(ctx)
+	var id uuid.UUID
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO memory_instances (user_id, name, memory_type, status, config)
+		VALUES ($1, $2, $3, 'active', $4) RETURNING id`,
+		scope.ServiceOwnerID, name, strings.ToLower(strings.TrimSpace(in.MemoryType)), config).Scan(&id); err != nil {
+		return uuid.Nil, err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_organization_id, service_owner_id, created_by, updated_by)
+		VALUES ($1, $2, 'organization', $3, $4, $5, $5)`,
+		resource.MemoryInstanceType, id, scope.OwnerID, scope.ServiceOwnerID, actorID); err != nil {
+		return uuid.Nil, err
+	}
+	if err := logOrganizationInstanceActivity(ctx, tx, scope, id, "memory.instance.created"); err != nil {
+		return uuid.Nil, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+func containsMemoryType(allowed []string, want string) bool {
+	for _, item := range allowed {
+		if strings.EqualFold(strings.TrimSpace(item), strings.TrimSpace(want)) {
+			return true
+		}
+	}
+	return false
+}
+
 type CreateInput struct {
 	Name       string
 	MemoryType string
@@ -177,7 +356,10 @@ type CreateInput struct {
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) (uuid.UUID, error) {
-	_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
+	scope, scoped := resource.ScopeFromContext(ctx)
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		return s.CreateOrganization(ctx, scope.ActorID, in)
+	}
 	mt := strings.ToLower(strings.TrimSpace(in.MemoryType))
 	var allowed bool
 	var err error
@@ -222,21 +404,56 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, in CreateInput) 
 	if err != nil {
 		return uuid.Nil, err
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer tx.Rollback(ctx)
 	var id uuid.UUID
-	err = s.pool.QueryRow(ctx, `
+	legacyOwnerID := userID
+	ownerType, ownerUserID, ownerOrganizationID, actorID := "user", any(userID), any(nil), userID
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		legacyOwnerID = scope.ServiceOwnerID
+		ownerType, ownerUserID, ownerOrganizationID, actorID = "organization", nil, scope.OwnerID, scope.ActorID
+	}
+	err = tx.QueryRow(ctx, `
 		INSERT INTO memory_instances (user_id, name, memory_type, status, config)
 		VALUES ($1, $2, $3, 'active', $4) RETURNING id`,
 		userID, name, mt, cfgBytes).Scan(&id)
-	return id, err
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, owner_organization_id, service_owner_id, created_by, updated_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+		resource.MemoryInstanceType, id, ownerType, ownerUserID, ownerOrganizationID, legacyOwnerID, actorID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if err := logOrganizationInstanceActivity(ctx, tx, scope, id, "memory.instance.created"); err != nil {
+		return uuid.Nil, err
+	}
+	return id, tx.Commit(ctx)
 }
 
 func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (*models.MemoryInstance, error) {
 	var m models.MemoryInstance
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, name, memory_type, status, config, created_at, updated_at
-		FROM memory_instances WHERE id = $1 AND user_id = $2`,
-		id, userID).Scan(&m.ID, &m.UserID, &m.Name, &m.MemoryType, &m.Status, &raw, &m.CreatedAt, &m.UpdatedAt)
+	query := `
+		SELECT mi.id, mi.user_id, mi.name, mi.memory_type, mi.status, mi.config, mi.created_at, mi.updated_at
+		FROM memory_instances mi JOIN resource_ownership ro ON ro.resource_type = $3 AND ro.resource_id = mi.id
+		WHERE mi.id = $1 AND ro.owner_type = 'user' AND ro.owner_user_id = $2`
+	args := []any{id, userID, resource.MemoryInstanceType}
+	if scope, ok := resource.ScopeFromContext(ctx); ok {
+		args[1] = scope.OwnerID
+		if scope.OwnerType == resource.OwnerOrganization {
+			query = `
+				SELECT mi.id, mi.user_id, mi.name, mi.memory_type, mi.status, mi.config, mi.created_at, mi.updated_at
+				FROM memory_instances mi JOIN resource_ownership ro ON ro.resource_type = $3 AND ro.resource_id = mi.id
+				WHERE mi.id = $1 AND mi.user_id = ro.service_owner_id AND ro.owner_type = 'organization' AND ro.owner_organization_id = $2`
+		}
+	}
+	err := s.pool.QueryRow(ctx, query, args...).Scan(&m.ID, &m.UserID, &m.Name, &m.MemoryType, &m.Status, &raw, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -254,6 +471,9 @@ type PatchInput struct {
 }
 
 func (s *Service) Patch(ctx context.Context, userID, id uuid.UUID, in PatchInput) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && scope.Role != "owner" && scope.Role != "admin" {
+		return ErrOrganizationPermissionDenied
+	}
 	m, err := s.Get(ctx, userID, id)
 	if err != nil {
 		return err
@@ -288,7 +508,16 @@ func (s *Service) Patch(ctx context.Context, userID, id uuid.UUID, in PatchInput
 	if err != nil {
 		return err
 	}
-	ct, err := s.pool.Exec(ctx, `
+	scope, scoped := resource.ScopeFromContext(ctx)
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		userID = m.UserID
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	ct, err := tx.Exec(ctx, `
 		UPDATE memory_instances SET name = $3, status = $4, config = $5, updated_at = now()
 		WHERE id = $1 AND user_id = $2`,
 		id, userID, name, status, cfgBytes)
@@ -298,21 +527,68 @@ func (s *Service) Patch(ctx context.Context, userID, id uuid.UUID, in PatchInput
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		ownershipTag, err := tx.Exec(ctx, `UPDATE resource_ownership SET updated_by = $3, updated_at = now() WHERE resource_type = $1 AND resource_id = $2 AND owner_type = 'organization' AND owner_organization_id = $4`, resource.MemoryInstanceType, id, scope.ActorID, scope.OwnerID)
+		if err != nil {
+			return err
+		}
+		if ownershipTag.RowsAffected() != 1 {
+			return ErrNotFound
+		}
+	}
+	if err := logOrganizationInstanceActivity(ctx, tx, scope, id, "memory.instance.updated"); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) Delete(ctx context.Context, userID, id uuid.UUID) error {
-	keys, _ := s.listStoredObjectKeysForInstance(ctx, userID, id)
-	if len(keys) > 0 && s.obj != nil {
-		_ = s.obj.DeleteKeys(ctx, keys)
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && scope.Role != "owner" && scope.Role != "admin" {
+		return ErrOrganizationPermissionDenied
 	}
-	ct, err := s.pool.Exec(ctx, `
-		DELETE FROM memory_instances WHERE id = $1 AND user_id = $2`, id, userID)
+	inst, err := s.Get(ctx, userID, id)
+	if err != nil {
+		return err
+	}
+	scope, scoped := resource.ScopeFromContext(ctx)
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		userID = inst.UserID
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	keys, _ := s.listStoredObjectKeysForInstance(ctx, userID, id)
+	if err := logOrganizationInstanceActivity(ctx, tx, scope, id, "memory.instance.deleted"); err != nil {
+		return err
+	}
+	ct, err := tx.Exec(ctx, `DELETE FROM memory_instances WHERE id = $1 AND user_id = $2`, id, userID)
 	if err != nil {
 		return err
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	ownershipTag, err := tx.Exec(ctx, `DELETE FROM resource_ownership WHERE resource_type = $1 AND resource_id = $2 AND ($3::boolean = false OR (owner_type = 'organization' AND owner_organization_id = $4))`, resource.MemoryInstanceType, id, scoped && scope.OwnerType == resource.OwnerOrganization, scope.OwnerID)
+	if err != nil {
+		return err
+	}
+	if ownershipTag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if len(keys) > 0 && s.obj != nil {
+		_ = s.obj.DeleteKeys(ctx, keys)
+	}
+	return nil
+}
+
+func requireOrganizationManagement(ctx context.Context) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && scope.Role != "owner" && scope.Role != "admin" {
+		return ErrOrganizationPermissionDenied
 	}
 	return nil
 }
@@ -375,6 +651,9 @@ type IngestResult struct {
 }
 
 func (s *Service) Ingest(ctx context.Context, userID, instanceID uuid.UUID, in IngestInput) (*IngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err
@@ -483,6 +762,9 @@ type QueryInput struct {
 }
 
 func (s *Service) Query(ctx context.Context, userID, instanceID uuid.UUID, in QueryInput) (*QueryResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err

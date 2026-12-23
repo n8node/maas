@@ -104,6 +104,9 @@ func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID u
 }
 
 func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, in FileIngestInput) (*FileIngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return nil, err
@@ -342,6 +345,9 @@ func (s *Service) ListSources(ctx context.Context, userID, instanceID uuid.UUID)
 
 // DeleteSource removes a file-backed RAG source and all its chunks (including embedding vectors) via ON DELETE CASCADE.
 func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID uuid.UUID) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	inst, err := s.Get(ctx, userID, instanceID)
 	if err != nil {
 		return err
@@ -493,6 +499,9 @@ func (s *Service) ListChunksBySource(ctx context.Context, userID, instanceID, so
 }
 
 func (s *Service) DeleteChunk(ctx context.Context, userID, instanceID, chunkID uuid.UUID) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -535,6 +544,9 @@ func (s *Service) DeleteChunk(ctx context.Context, userID, instanceID, chunkID u
 
 // IngestFilePresign issues a temporary PUT URL for browser-direct uploads when object storage is enabled.
 func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
+	if err = ensureOrganizationBillingAvailable(ctx); err != nil {
+		return "", "", nil, err
+	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return "", "", nil, ErrObjectStorageUnavailable
 	}
@@ -562,6 +574,9 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 
 // IngestFileComplete finishes a presigned upload: loads the object from storage and runs the same ingest path as multipart uploads.
 func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (*FileIngestResult, error) {
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
+	}
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return nil, ErrObjectStorageUnavailable
 	}

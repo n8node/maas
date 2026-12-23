@@ -6,9 +6,12 @@ import clsx from "clsx";
 
 import {
   billingMeRequest,
+  getLastMemoryWorkspace,
+  isOrganizationMemoryWorkspace,
   deleteWorkingKey,
   flushWorkingExpired,
   getWorkingStats,
+  instanceWorkspacePath,
   listWorkingKeys,
   listWorkingSessions,
   patchInstance,
@@ -100,6 +103,8 @@ export function WorkingInstancePanels({
   onDeleteInstance: () => void | Promise<void>;
 }) {
   const token = getToken() ?? "";
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
   const [tab, setTab] = useState<WorkingTab>("sessions");
   const [stats, setStats] = useState<WorkingStatsDTO | null>(null);
   const [billing, setBilling] = useState<BillingMeData | null>(null);
@@ -113,6 +118,7 @@ export function WorkingInstancePanels({
   const [keysFilter, setKeysFilter] = useState("");
   const [keys, setKeys] = useState<WorkingKeyRowDTO[]>([]);
   const [keysLoading, setKeysLoading] = useState(false);
+  const canWriteSelectedKey = canManage || (organizationWorkspace && keysSession === "__persistent__");
 
   const [setKeyOpen, setSetKeyOpen] = useState(false);
   const [skName, setSkName] = useState("");
@@ -206,15 +212,18 @@ export function WorkingInstancePanels({
   }, [tab, token, instanceId, keysSession, keysFilter]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!token || organizationWorkspace) {
+      setBilling(null);
+      return;
+    }
     billingMeRequest(token).then(setBilling).catch(() => setBilling(null));
-  }, [token]);
+  }, [token, organizationWorkspace]);
 
   const storageLimitMb = billing?.plan?.max_storage_mb ?? stats?.max_storage_mb ?? 100;
   const storageUsedLabel =
     stats != null ? formatFileSize(stats.storage_used_bytes) : "—";
   const storageSub =
-    storageLimitMb > 0 ? `of ${storageLimitMb} MB limit` : "plan limit";
+    organizationWorkspace ? "organization storage limit unavailable" : storageLimitMb > 0 ? `of ${storageLimitMb} MB limit` : "plan limit";
 
   const hitMain =
     stats?.hit_rate_pct != null && stats.hit_rate_pct > 0 ? `${stats.hit_rate_pct}%` : "—";
@@ -335,7 +344,7 @@ export function WorkingInstancePanels({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-4 py-3 sm:px-6 lg:px-7">
         <div className="flex items-center gap-2 text-[12px] text-muted">
-          <Link href="/instances" className="hover:text-ink">
+          <Link href={instanceWorkspacePath()} className="hover:text-ink">
             Instances
           </Link>
           <span className="text-border">›</span>
@@ -346,16 +355,17 @@ export function WorkingInstancePanels({
             <span className={clsx("h-2 w-2 rounded-full", inst.status === "active" ? "bg-[#639922]" : "bg-[#ba7517]")} />
             {statusLabel}
           </span>
-          <button
+          {canManage ? <button
             type="button"
             disabled={flushBusy}
             onClick={() => void onFlush()}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
           >
             Flush expired
-          </button>
+          </button> : null}
           <button
             type="button"
+            disabled={!canManage}
             onClick={() => setTab("settings")}
             className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
           >
@@ -402,6 +412,7 @@ export function WorkingInstancePanels({
             <button
               key={id}
               type="button"
+              disabled={id === "settings" && !canManage}
               onClick={() => setTab(id)}
               className={clsx(
                 "relative py-3 text-[13px] font-medium",
@@ -474,7 +485,15 @@ export function WorkingInstancePanels({
                       key={row.session_id}
                       className="grid cursor-pointer items-center gap-2 border-b border-border px-4 py-3 text-[13px] last:border-b-0 hover:bg-bg2/50"
                       style={{ gridTemplateColumns: "1fr 100px 80px 80px 88px" }}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
+                        setKeysSession(row.session_id);
+                        setTab("keys");
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== "Enter" && event.key !== " ") return;
+                        event.preventDefault();
                         setKeysSession(row.session_id);
                         setTab("keys");
                       }}
@@ -518,9 +537,13 @@ export function WorkingInstancePanels({
                     </option>
                   ))
                 )}
+                {organizationWorkspace && !sessionOptions.some((s) => s.session_id === "__persistent__") ? (
+                  <option value="__persistent__">__persistent__</option>
+                ) : null}
               </select>
               <button
                 type="button"
+                disabled={!canWriteSelectedKey}
                 onClick={() => {
                   setSetKeyOpen(true);
                   setSkErr(null);
@@ -559,13 +582,13 @@ export function WorkingInstancePanels({
                       </div>
                       <div className="flex shrink-0 items-center gap-3">
                         <KeyRowTtl expiresAt={row.expires_at} isCore={row.is_core} />
-                        <button
+                        {canWriteSelectedKey ? <button
                           type="button"
                           onClick={() => void onDelKey(row.key)}
                           className="rounded border border-border2 bg-bg px-2 py-1 text-[11px] font-medium text-muted hover:border-border hover:text-ink"
                         >
                           Del
-                        </button>
+                        </button> : null}
                       </div>
                     </li>
                   ))}
@@ -637,7 +660,7 @@ export function WorkingInstancePanels({
                     </button>
                     <button
                       type="button"
-                      disabled={skBusy}
+                      disabled={skBusy || !canWriteSelectedKey}
                       onClick={() => void submitSetKey()}
                       className="rounded-lg bg-ink px-3 py-1.5 text-[12px] font-medium text-bg hover:opacity-90 disabled:opacity-50"
                     >
@@ -680,19 +703,19 @@ export function WorkingInstancePanels({
               <div className="mt-5 flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={settingsBusy}
+                  disabled={!canManage || settingsBusy}
                   onClick={() => void onPauseToggle()}
                   className="rounded-lg border border-border2 px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                 >
                   {inst.status === "active" ? "Pause instance" : "Resume instance"}
                 </button>
-                <button
+                {canManage ? <button
                   type="button"
                   onClick={() => void onDeleteInstance()}
                   className="rounded-lg border border-[#f09595] bg-[#fcebeb] px-4 py-2 text-[12px] font-medium text-[#a32d2d] hover:opacity-90"
                 >
                   Delete instance
-                </button>
+                </button> : null}
               </div>
             </section>
           </div>
