@@ -1,7 +1,7 @@
 # Email delivery and verification — verified status
 
 **Last updated:** 2026-12-23  
-**Production status:** owner-confirmed happy path works; invitation mail/acceptance remains unverified.
+**Production status:** owner-confirmed email-verification happy path works. The owner reported that an organization invitation link opened a 404 and that the recipient could not see invitation details. Source fixes are in place; invitation delivery/listing/acceptance still need a fresh production end-to-end check.
 
 ## Confirmed in production by the owner
 
@@ -32,15 +32,16 @@
 
 ## Explicitly not confirmed
 
-- Real delivery of organization invitation emails has not been reported as tested.
+- The owner has now reported sending an organization invitation and receiving a broken (404) link. This confirms the previous route issue was user-visible, but does not confirm that a newly corrected invitation has been delivered or accepted.
 - Accepting an organization invitation through the received invitation link has not been reported as tested. Email verification is a prerequisite but is not itself invitation acceptance.
-- Static route inspection found a likely invitation-link base-path defect: `backend/internal/organization/collaboration.go` currently builds `/organizations/accept#token=…`, while Next.js uses `/dashboard` and Nginx sends the root `/` location to WordPress. Before the acceptance test, update the link to `/dashboard/organizations/accept#token=…` and verify a newly sent invitation opens the application. This is a source-level finding; it has not yet been reported as a production click test.
+- Invitation URLs now use `/dashboard/organizations/accept#token=…`, respecting the Next.js base path and avoiding the WordPress root route. A backend unit test covers `PUBLIC_APP_URL` with and without a trailing slash or an existing `/dashboard` suffix. Send a fresh invitation after deployment: existing emails retain the old URL and their one-time token may need to be resent.
+- The recipient invitations page requires an authenticated account whose email matches the invitation address. If the invitee does not yet have an account, they must register/sign in using that address; the page now explains this when no invitation matches. A list-fetch failure is also rendered with a retry action instead of leaving the page indefinitely on “Loading”.
 - Background registration delivery runs in-process rather than through a durable queue; a process restart can interrupt a pending send. This is a known reliability limitation, not part of the confirmed happy-path claim.
 
 ## Related implementation and documentation
 
 - Backend: `backend/internal/email/verification.go`, `backend/internal/email/dynamic.go`, `backend/internal/email/smtp.go`, `backend/internal/handler/auth.go`.
 - Frontend: `frontend/src/app/verify-email/page.tsx`, `frontend/src/app/settings/email/page.tsx`.
-- Routing: `frontend/next.config.ts` (`basePath: "/dashboard"`), `nginx/conf.d/locations.inc` (root routes to WordPress).
+- Routing: `frontend/next.config.ts` (`basePath: "/dashboard"`), `nginx/conf.d/locations.inc` (root routes to WordPress); invitation link construction is covered in `backend/internal/organization/service_test.go`.
 - Migrations: `backend/migrations/00048_organization_collaboration.sql`, `backend/migrations/00049_email_providers.sql`.
 - This operational confirmation does not close FR-201 or FR-119: the current requirements are reconciled to PD-21 and PD-04 respectively and contain broader scope than the scenario tested here.

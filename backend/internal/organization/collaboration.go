@@ -52,8 +52,8 @@ func (s *Service) expireInvitations(ctx context.Context, organizationID uuid.UUI
 	return tx.Commit(ctx)
 }
 
-func (s *Service) expireUserInvitations(ctx context.Context, address string) (int, error) {
-	rows, err := s.pool.Query(ctx, `UPDATE organization_invitations SET status='expired' WHERE lower(email)=lower($1) AND status='pending' AND expires_at<=now() RETURNING id`, address)
+func (s *Service) expireUserInvitations(ctx context.Context, userID uuid.UUID) (int, error) {
+	rows, err := s.pool.Query(ctx, `UPDATE organization_invitations SET status='expired' WHERE lower(email)=(SELECT lower(email) FROM users WHERE id=$1) AND status='pending' AND expires_at<=now() RETURNING id`, userID)
 	if err != nil {
 		return 0, err
 	}
@@ -72,15 +72,15 @@ func (s *Service) expireUserInvitations(ctx context.Context, address string) (in
 	return count, rows.Err()
 }
 
-func (s *Service) IncomingInvitations(ctx context.Context, userID uuid.UUID, address string) ([]Invitation, error) {
-	if _, err := s.expireUserInvitations(ctx, address); err != nil {
+func (s *Service) IncomingInvitations(ctx context.Context, userID uuid.UUID) ([]Invitation, error) {
+	if _, err := s.expireUserInvitations(ctx, userID); err != nil {
 		return nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT i.id,i.organization_id,o.name,i.email,i.role,i.status,i.created_at,i.expires_at,i.resend_count,COALESCE(sender.email,'')
 		FROM organization_invitations i JOIN organizations o ON o.id=i.organization_id
 		JOIN users recipient ON recipient.id=$1 LEFT JOIN users sender ON sender.id=i.invited_by
-		WHERE lower(i.email)=lower($2) AND o.status='active' ORDER BY i.created_at DESC`, userID, address)
+		WHERE lower(i.email)=lower(recipient.email) AND o.status='active' ORDER BY i.created_at DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,12 +100,20 @@ func (s *Service) sendInvitation(ctx context.Context, invitation Invitation, tok
 	if s.sender == nil {
 		return errors.New("organization invitation email delivery is not configured")
 	}
-	link := s.appURL + "/organizations/accept#token=" + url.QueryEscape(token)
+	link := invitationLink(s.appURL, token)
 	role := strings.ToUpper(invitation.Role[:1]) + invitation.Role[1:]
 	expires := invitation.ExpiresAt.UTC().Format(time.RFC1123)
 	text := fmt.Sprintf("You are invited to join %s on Mnemoniqa as %s.\n\nReview the invitation: %s\n\nThis single-use link expires %s.", invitation.OrganizationName, role, link, expires)
 	body := fmt.Sprintf("<!doctype html><html><body style=\"font-family:Arial,sans-serif;color:#20231f\"><h1>Join %s on Mnemoniqa</h1><p>You were invited as %s.</p><p><a href=\"%s\">Review invitation</a></p><p>This single-use link expires %s. Sign in or register with the invited address.</p></body></html>", template.HTMLEscapeString(invitation.OrganizationName), template.HTMLEscapeString(role), template.HTMLEscapeString(link), expires)
 	return s.sender.Send(ctx, email.Message{To: invitation.Email, Subject: "You are invited to " + invitation.OrganizationName + " on Mnemoniqa", TextBody: text, HTMLBody: body})
+}
+
+func invitationLink(appURL, token string) string {
+	baseURL := strings.TrimRight(strings.TrimSpace(appURL), "/")
+	if !strings.HasSuffix(baseURL, "/dashboard") {
+		baseURL += "/dashboard"
+	}
+	return baseURL + "/organizations/accept#token=" + url.QueryEscape(token)
 }
 
 func (s *Service) ResendInvitation(ctx context.Context, actorID, organizationID, invitationID uuid.UUID) error {

@@ -42,3 +42,22 @@ func TestInvitationTokensAreUnpredictableAndStoredAsDigests(t *testing.T) {
 		t.Fatal("expected a stable one-way invitation token digest")
 	}
 }
+
+func TestInvitationLinkUsesDashboardBasePath(t *testing.T) {
+	tests := []struct {
+		appURL string
+		want   string
+	}{
+		{"https://mnemoniqa.com", "https://mnemoniqa.com/dashboard/organizations/accept#token=abc123"},
+		{"https://mnemoniqa.com/", "https://mnemoniqa.com/dashboard/organizations/accept#token=abc123"},
+		{"https://mnemoniqa.com/dashboard", "https://mnemoniqa.com/dashboard/organizations/accept#token=abc123"},
+		{"https://mnemoniqa.com/dashboard/", "https://mnemoniqa.com/dashboard/organizations/accept#token=abc123"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.appURL, func(t *testing.T) {
+			if got := invitationLink(tt.appURL, "abc123"); got != tt.want {
+				t.Errorf("invitationLink(%q) = %q, want %q", tt.appURL, got, tt.want)
+			}
+		})
+	}
+}

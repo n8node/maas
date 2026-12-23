@@ -229,7 +229,7 @@ func (h *Organizations) IncomingInvitations(w http.ResponseWriter, r *http.Reque
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
-	items, err := h.svc.IncomingInvitations(r.Context(), p.UserID, p.Email)
+	items, err := h.svc.IncomingInvitations(r.Context(), p.UserID)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not list invitations")
 		return
