@@ -6,7 +6,7 @@ import { Suspense, useEffect, useState } from "react";
 
 import { WelcomeOnboarding } from "@/components/dashboard/welcome/WelcomeOnboarding";
 import { OverviewDashboard } from "@/components/dashboard/OverviewDashboard";
-import { listInstances, meRequest, type MeUser } from "@/lib/api";
+import { listInstances, meRequest, REGISTRATION_VERIFICATION_NOTICE_KEY, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 function DashboardHomeContent() {
@@ -32,6 +32,16 @@ function DashboardHomeContent() {
       .then(async (u) => {
         if (cancelled) return;
         setUser(u);
+        if (!u.email_verified) {
+          let registrationNotice: string | null = null;
+          try {
+            registrationNotice = sessionStorage.getItem(REGISTRATION_VERIFICATION_NOTICE_KEY);
+          } catch { /* best effort */ }
+          if (registrationNotice) {
+            router.replace("/settings/email");
+            return;
+          }
+        }
         try {
           const inst = await listInstances(token);
           if (!cancelled) {
@@ -56,7 +66,7 @@ function DashboardHomeContent() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [router]);
 
   function logout() {
     clearToken();

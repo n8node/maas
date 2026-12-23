@@ -1,4 +1,5 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
+export const REGISTRATION_VERIFICATION_NOTICE_KEY = "mnemoniqa_registration_verification_notice";
 
 export type ApiEnvelope<T> = { data: T };
 export type ApiErrBody = { error: { code: string; message: string } };
@@ -24,17 +25,17 @@ export async function loginRequest(email: string, password: string): Promise<str
   return data.data.access_token;
 }
 
-export async function registerRequest(email: string, password: string): Promise<string> {
+export async function registerRequest(email: string, password: string): Promise<{ accessToken: string; verificationNotice?: string }> {
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
-  const data = (await parseJson(res)) as ApiEnvelope<{ access_token: string }> & Partial<ApiErrBody>;
+  const data = (await parseJson(res)) as ApiEnvelope<{ access_token: string; verification_notice?: string }> & Partial<ApiErrBody>;
   if (!res.ok) {
     throw new Error(data.error?.message ?? "Registration failed");
   }
-  return data.data.access_token;
+  return { accessToken: data.data.access_token, verificationNotice: data.data.verification_notice };
 }
 
 export type MeUser = { id: string; email: string; role: string; email_verified: boolean };

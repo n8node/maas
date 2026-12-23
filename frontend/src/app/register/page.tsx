@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { registerRequest } from "@/lib/api";
+import { registerRequest, REGISTRATION_VERIFICATION_NOTICE_KEY } from "@/lib/api";
 import { setToken } from "@/lib/token";
 
 function safeInternalNext(raw: string | null): string {
@@ -31,8 +31,11 @@ export default function RegisterPage() {
     setError(null);
     setPending(true);
     try {
-      const token = await registerRequest(email.trim(), password);
-      setToken(token);
+      const result = await registerRequest(email.trim(), password);
+      setToken(result.accessToken);
+      if (result.verificationNotice) {
+        try { sessionStorage.setItem(REGISTRATION_VERIFICATION_NOTICE_KEY, result.verificationNotice); } catch { /* best effort */ }
+      }
       let requestedNext = new URLSearchParams(window.location.search).get("next");
       const invitation = sessionStorage.getItem("mnemoniqa_pending_organization_invitation");
       if (invitation && !requestedNext) requestedNext = "/organizations/accept";

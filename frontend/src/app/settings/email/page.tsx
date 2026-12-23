@@ -5,7 +5,7 @@ import { CheckCircle2, Mail, ShieldCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
-import { meRequest, requestEmailVerification, type MeUser } from "@/lib/api";
+import { meRequest, REGISTRATION_VERIFICATION_NOTICE_KEY, requestEmailVerification, type MeUser } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
 export default function EmailSettingsPage() {
@@ -23,6 +23,16 @@ export default function EmailSettingsPage() {
   }, [router, token]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEffect(() => {
+    try {
+      const registrationNotice = sessionStorage.getItem(REGISTRATION_VERIFICATION_NOTICE_KEY);
+      if (registrationNotice) {
+        setNotice(registrationNotice);
+        sessionStorage.removeItem(REGISTRATION_VERIFICATION_NOTICE_KEY);
+      }
+    } catch { /* best effort */ }
+  }, []);
 
   async function sendVerification() {
     if (!token) return;

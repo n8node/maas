@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/n8node/maas/backend/internal/auth"
@@ -123,10 +124,17 @@ func (h *Auth) Register(w http.ResponseWriter, r *http.Request) {
 	res.Data.AccessToken = token
 	res.Data.TokenType = "Bearer"
 	res.Data.ExpiresIn = int64(h.jwtTTL.Seconds())
-	if h.verification == nil || !h.verification.Configured() {
+	if h.verification == nil {
 		res.Data.VerificationNotice = "Email delivery is not configured yet. You can request verification after an SMTP provider is configured."
-	} else if err := h.verification.Request(r.Context(), u.ID); err != nil {
-		res.Data.VerificationNotice = "Your account was created, but the verification email could not be sent. You can retry from your account settings."
+	} else {
+		res.Data.VerificationNotice = "Your account was created. We’re attempting to send a verification email; if it does not arrive, you can request another from Email settings."
+		go func(userID uuid.UUID) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if err := h.verification.Request(ctx, userID); err != nil {
+				slog.Error("email verification request failed", "source", "registration", "user_id", userID, "err", err)
+			}
+		}(u.ID)
 	}
 	WriteJSON(w, http.StatusCreated, res)
 }
