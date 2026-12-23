@@ -12,17 +12,18 @@ import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
 import { MEMORY_INSTANCE_PILL_SPECS, MemoryTypePillsRow } from "@/components/instances/MemoryTypePillsRow";
 import {
   addAgentLayer,
+  agentWorkspacePath,
   agentQuery,
   agentSnapshotFreshness,
   agentSnapshotHistory,
   agentSnapshotList,
   agentSnapshotRefresh,
   agentSnapshotRollback,
-  billingMeRequest,
   deleteAgent,
   fetchAgentContext,
   getAgent,
   getAgentHealth,
+  getLastAgentWorkspace,
   listAgents,
   listInstances,
   patchAgent,
@@ -246,6 +247,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   const [planLabel, setPlanLabel] = useState("Free plan");
   const [instanceCount, setInstanceCount] = useState(0);
   const [agentCount, setAgentCount] = useState(0);
+  const [canManageWorkspace, setCanManageWorkspace] = useState(false);
 
   const [agent, setAgent] = useState<AgentDTO | null>(null);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
@@ -326,13 +328,19 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
   useEffect(() => {
     if (!token) return;
-    billingMeRequest(token)
-      .then((b) => setPlanLabel(b.plan ? `${b.plan.name} plan` : "Free plan"))
-      .catch(() => setPlanLabel("Free plan"));
-    Promise.all([listInstances(token).catch(() => []), listAgents(token).catch(() => [])]).then(([ic, ag]) => {
+    void (async () => {
+      const [ic, ag] = await Promise.all([
+        listInstances(token).catch(() => [] as MemoryInstanceDTO[]),
+        listAgents(token).catch(() => [] as AgentDTO[]),
+      ]);
       setInstanceCount(Array.isArray(ic) ? ic.length : 0);
       setAgentCount(Array.isArray(ag) ? ag.length : 0);
-    });
+      const workspace = getLastAgentWorkspace();
+      setCanManageWorkspace(workspace?.type === "organization" ? workspace.can_manage : true);
+      if (workspace?.type === "organization") {
+        setPlanLabel(workspace.plan_name ? `${workspace.plan_name} plan` : "Organization");
+      }
+    })();
   }, [token]);
 
   useEffect(() => {
@@ -374,7 +382,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   );
 
   async function persistWeights(next: Record<string, number>) {
-    if (!token || !agent) return;
+    if (!token || !agent || !canManageWorkspace) return;
     setLayerWeights(next);
     try {
       await patchAgent(token, agent.id, {
@@ -579,7 +587,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   }, [tab, token, agent]);
 
   async function setAgentPaused(paused: boolean) {
-    if (!token || !agent) return;
+    if (!token || !agent || !canManageWorkspace) return;
     setBusy(true);
     setErr(null);
     try {
@@ -593,12 +601,12 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
   }
 
   async function removeAgent() {
-    if (!token || !agent) return;
+    if (!token || !agent || !canManageWorkspace) return;
     if (!window.confirm("Delete this agent permanently? Memory instances stay as standalone.")) return;
     setBusy(true);
     try {
       await deleteAgent(token, agent.id);
-      router.push("/agents");
+      router.push(agentWorkspacePath());
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Delete failed");
     } finally {
@@ -654,6 +662,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
     { id: "health", label: "Health" },
     { id: "settings", label: "Settings" },
   ];
+  const agentListPath = agentWorkspacePath();
 
   return (
     <div className="min-h-screen bg-bg3 pl-[220px]">
@@ -673,7 +682,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-bg px-7 py-4">
           <div className="text-[12px] text-muted">
-            <Link href="/agents" className="hover:text-ink">
+            <Link href={agentListPath} className="hover:text-ink">
               Agents
             </Link>
             <span className="mx-1 text-border2">›</span>
@@ -706,13 +715,13 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
             >
               Core memory
             </button>
-            <button
+            {canManageWorkspace ? <button
               type="button"
               onClick={() => setTab("settings")}
               className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
             >
               Settings
-            </button>
+            </button> : null}
             <button
               type="button"
               onClick={() => {
@@ -771,7 +780,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
         <div className="border-b border-border bg-bg px-7">
           <nav className="-mb-px flex gap-8 overflow-x-auto">
-            {tabs.map((t) => (
+            {tabs.filter((t) => canManageWorkspace || t.id !== "settings").map((t) => (
               <button
                 key={t.id}
                 type="button"
@@ -798,7 +807,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
           ) : null}
 
           {tab === "core-memory" ? (
-            <AgentCoreMemoryTab token={token} agentId={agent.id} />
+            <AgentCoreMemoryTab token={token} agentId={agent.id} canManage={canManageWorkspace} />
           ) : null}
 
           {tab === "playground" ? (
@@ -886,7 +895,6 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                   </p>
                 </section>
               </div>
-
               <section className="rounded-xl border border-border bg-bg p-5 shadow-sm">
                 <h3 className="mb-3 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Synthesized answer</h3>
                 {lastQuery?.message ? (
@@ -930,6 +938,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               token={token}
               agentId={agent.id}
               selfEditingEnabled={selfEditingEnabled}
+              canManage={canManageWorkspace}
               onNavigateTab={navigateAgentTab}
             />
           ) : null}
@@ -939,6 +948,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
               agent={agent}
               token={token}
               sortedLayers={sortedLayers}
+              canManage={canManageWorkspace}
               onNavigateTab={navigateAgentTab}
             />
           ) : null}
@@ -975,7 +985,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
 
                         <div className="mt-3 flex flex-wrap items-center gap-3">
                           <span className="text-[11px] text-subtle">weight</span>
-                          <input
+                          {canManageWorkspace ? <input
                             type="range"
                             min={0.05}
                             max={0.95}
@@ -984,7 +994,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                             value={w}
                             onChange={(e) => setWeightForMemoryType(l.memory_type, Number(e.target.value))}
                             className="h-1.5 max-w-[200px] flex-1 accent-[#185fa5]"
-                          />
+                          /> : null}
                           <span className="rounded border border-border bg-bg2 px-1.5 py-0.5 font-mono text-[11px] text-ink">
                             {w.toFixed(2)}
                           </span>
@@ -1007,7 +1017,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                         ) : (
                           <span className="text-[11px] text-subtle">paused</span>
                         )}
-                        <div className="flex items-center gap-2">
+                        {canManageWorkspace ? <div className="flex items-center gap-2">
                           <LayerToggle on={l.enabled} disabled={busy} onToggle={() => void toggleLayer(l, !l.enabled)} />
                           {l.enabled ? (
                             <button
@@ -1019,14 +1029,14 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                               Detach
                             </button>
                           ) : null}
-                        </div>
+                        </div> : null}
                       </div>
                     </div>
                   </div>
                 );
               })}
 
-              <div className="rounded-xl border border-dashed border-border2 bg-bg2/50 p-4">
+              {canManageWorkspace ? <div className="rounded-xl border border-dashed border-border2 bg-bg2/50 p-4">
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                   <div className="flex-1 space-y-1.5">
                     <label className="text-[11px] text-subtle">Instance</label>
@@ -1070,7 +1080,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                 >
                   <span className="text-lg leading-none">+</span> Attach instance as layer
                 </button>
-              </div>
+              </div> : null}
             </div>
           ) : null}
 
@@ -1265,7 +1275,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                         </button>
                       </div>
                       {snapFresh ? <p className="text-[11px] text-subtle">{snapFresh}</p> : null}
-                      <div className="flex flex-wrap items-end gap-2">
+                      {canManageWorkspace ? <div className="flex flex-wrap items-end gap-2">
                         <div>
                           <label className="text-[10px] uppercase tracking-[0.08em] text-subtle">Rollback to version</label>
                           <input
@@ -1282,7 +1292,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                         >
                           Roll back
                         </button>
-                      </div>
+                      </div> : null}
                       <pre className="max-h-[280px] overflow-auto whitespace-pre-wrap rounded-lg bg-bg2 p-3 font-mono text-[11px] text-ink">
                         {selectedSnap.combined_context}
                       </pre>
@@ -1430,7 +1440,7 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
             </div>
           ) : null}
 
-          {tab === "settings" ? (
+          {tab === "settings" && canManageWorkspace ? (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
               <section className="rounded-xl border border-border bg-bg p-5 shadow-sm">
                 <h3 className="mb-4 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Basic</h3>
@@ -1472,6 +1482,8 @@ export function AgentInstanceView({ user, agentId, onLogout }: Props) {
                 </div>
               </section>
             </div>
+          ) : tab === "settings" ? (
+            <div className="rounded-lg border border-border bg-bg2 p-3 text-xs text-muted">Agent settings are managed by organization owners and admins.</div>
           ) : null}
         </div>
       </div>

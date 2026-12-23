@@ -7,8 +7,10 @@ import clsx from "clsx";
 import { HelpCircle } from "lucide-react";
 
 import {
+  agentWorkspacePath,
   billingMeRequest,
   deleteAgent,
+  getLastAgentWorkspace,
   listAgents,
   listInstances,
   resolvePageHelp,
@@ -113,6 +115,7 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
   const [agents, setAgents] = useState<AgentDTO[]>([]);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [planMaxAgents, setPlanMaxAgents] = useState<number>(1);
+  const [workspace, setWorkspace] = useState<ReturnType<typeof getLastAgentWorkspace>>(null);
   const [loading, setLoading] = useState(true);
   const [queriesToday, setQueriesToday] = useState(0);
   const [usageWindowDays, setUsageWindowDays] = useState<number | null>(null);
@@ -127,18 +130,24 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
     onError(null);
     setLoading(true);
     try {
-      const [ag, inst, bill] = await Promise.all([
+      const [ag, inst] = await Promise.all([
         listAgents(token),
         listInstances(token).catch(() => []),
-        billingMeRequest(token).catch(() => null),
       ]);
       setAgents(Array.isArray(ag) ? ag : []);
       setInstances(Array.isArray(inst) ? inst : []);
+      const activeWorkspace = getLastAgentWorkspace();
+      setWorkspace(activeWorkspace);
+      const bill = activeWorkspace?.type === "organization" ? null : await billingMeRequest(token).catch(() => null);
       const rows = bill?.usage_breakdown_recent?.rows ?? [];
-      setQueriesToday(rows.reduce((s, r) => s + (typeof r.events === "number" ? r.events : 0), 0));
-      setUsageWindowDays(typeof bill?.usage_breakdown_recent?.days === "number" ? bill.usage_breakdown_recent.days : null);
+      setQueriesToday(activeWorkspace?.type === "organization"
+        ? activeWorkspace.queries_last_24h ?? 0
+        : rows.reduce((s, r) => s + (typeof r.events === "number" ? r.events : 0), 0));
+      setUsageWindowDays(activeWorkspace?.type === "organization"
+        ? 1
+        : typeof bill?.usage_breakdown_recent?.days === "number" ? bill.usage_breakdown_recent.days : null);
       setPlanMaxAgents(
-        bill?.plan && typeof bill.plan.max_agents === "number" && bill.plan.max_agents > 0 ? bill.plan.max_agents : 1,
+        activeWorkspace?.plan?.max_agents ?? (bill?.plan && typeof bill.plan.max_agents === "number" && bill.plan.max_agents > 0 ? bill.plan.max_agents : 1),
       );
     } catch (e) {
       onError(e instanceof Error ? e.message : "Could not load agents");
@@ -189,6 +198,8 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
   const selfEditingCount = useMemo(() => agents.filter((a) => isSelfEditingConfig(a.config)).length, [agents]);
   const totalLayers = useMemo(() => agents.reduce((n, a) => n + (a.layers?.length ?? 0), 0), [agents]);
   const reachedAgentLimit = !unlimitedAgents && createdAgentsCount >= agentCap;
+  const canManage = workspace?.type !== "organization" || workspace.can_manage;
+  const canCreate = canManage && workspace?.can_create !== false && !reachedAgentLimit;
 
   const filteredSorted = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -265,20 +276,20 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
             {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
           </button>
           <Link
-            href="/agents/templates"
+            href={agentWorkspacePath("/templates")}
             className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium hover:bg-bg2"
             style={{ borderColor: C.border2, color: C.text2, backgroundColor: C.bg }}
           >
             Browse templates
           </Link>
           <Link
-            href="/agents/new"
-            aria-disabled={reachedAgentLimit}
+            href={agentWorkspacePath("/new")}
+            aria-disabled={!canCreate}
             onClick={(e) => {
-              if (reachedAgentLimit) e.preventDefault();
+              if (!canCreate) e.preventDefault();
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border-none px-3.5 py-1.5 text-[12px] font-medium text-white hover:opacity-85"
-            style={{ backgroundColor: reachedAgentLimit ? C.border2 : C.text, borderRadius: C.r }}
+            style={{ backgroundColor: canCreate ? C.text : C.border2, borderRadius: C.r }}
           >
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden>
               <line x1="6" y1="1" x2="6" y2="11" stroke="white" strokeWidth="1.5" />
@@ -388,7 +399,9 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
                 }}
               />
             </div>
-            {reachedAgentLimit ? (
+            {!canManage ? (
+              <div className="mt-1 text-[10px]" style={{ color: "#854f0b" }}>Only organization owners and admins can create or manage agents.</div>
+            ) : reachedAgentLimit ? (
               <div className="mt-1 text-[10px]" style={{ color: "#854f0b" }}>
                 Limit reached. Upgrade your plan to create more agents.
               </div>
@@ -404,7 +417,7 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
             <div className="mt-0.5 text-[11px] font-medium" style={{ color: "#3b6d11" }}>
               {queriesToday > 0 && usageWindowDays != null
                 ? `Rolling ${usageWindowDays}d usage events`
-                : "↑ 12% vs yesterday"}
+                : "Last 24 hours"}
             </div>
           </article>
           <article className="border p-3 px-4" style={{ backgroundColor: C.bg, borderColor: C.border, borderRadius: C.rl }}>
@@ -484,11 +497,11 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
                     key={a.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => router.push(`/agents/${encodeURIComponent(a.id)}`)}
+                    onClick={() => router.push(agentWorkspacePath(`/${encodeURIComponent(a.id)}`))}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        router.push(`/agents/${encodeURIComponent(a.id)}`);
+                        router.push(agentWorkspacePath(`/${encodeURIComponent(a.id)}`));
                       }
                     }}
                     className={clsx(
@@ -560,7 +573,7 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
                           style={{ gap: "5px" }}
                         >
                           <Link
-                            href={`/agents/${encodeURIComponent(a.id)}`}
+                            href={agentWorkspacePath(`/${encodeURIComponent(a.id)}`)}
                             onClick={(e) => e.stopPropagation()}
                             className="whitespace-nowrap rounded-md border-none px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-85"
                             style={{ backgroundColor: C.text, borderRadius: "5px" }}
@@ -649,14 +662,14 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
                           style={{ gap: "5px" }}
                         >
                           <Link
-                            href={`/agents/${encodeURIComponent(a.id)}`}
+                            href={agentWorkspacePath(`/${encodeURIComponent(a.id)}`)}
                             onClick={(e) => e.stopPropagation()}
                             className="rounded-md border bg-transparent px-2.5 py-1 text-[11px] hover:bg-bg2"
                             style={{ borderColor: C.border2, color: C.text2, borderRadius: "5px" }}
                           >
                             Open →
                           </Link>
-                          <button
+                          {canManage ? <button
                             type="button"
                             onClick={(e) => void remove(a.id, a.name, e)}
                             className="rounded-md border bg-transparent px-2.5 py-1 text-[11px] hover:bg-[#fdf0f0]"
@@ -667,7 +680,7 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
                             }}
                           >
                             Delete
-                          </button>
+                          </button> : null}
                         </div>
                       </div>
                   </article>
@@ -675,7 +688,7 @@ export function AgentsDashboard({ token, planLabel, onError, onAgentsChanged }: 
               })}
 
               <Link
-                href="/agents/new"
+                href={agentWorkspacePath("/new")}
                 className="flex min-h-[180px] flex-col items-center justify-center gap-2 border border-dashed p-7 text-center no-underline transition-colors"
                 style={{
                   backgroundColor: C.bg,

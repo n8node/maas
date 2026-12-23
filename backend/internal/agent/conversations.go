@@ -15,7 +15,7 @@ const (
 	ConversationChannelAPI           = "api"
 	ConversationChannelSDK           = "sdk"
 	ConversationChannelDashboardChat = "dashboard_chat"
-	ConversationChannelMCP         = "mcp"
+	ConversationChannelMCP           = "mcp"
 )
 
 // ConversationSession is a persisted end-user dialog scope for an agent.
@@ -136,6 +136,7 @@ func (s *Service) LogConversationTurn(ctx context.Context, agentID, tenantUserID
 		sessID = uuid.New().String()
 	}
 	ch := normalizeConversationChannel(in.Channel)
+	ownerType, ownerID := workspaceAgentOwner(ctx, tenantUserID)
 	userText := strings.TrimSpace(in.UserMessage)
 	asstText := strings.TrimSpace(in.AssistantMsg)
 	if userText == "" && asstText == "" {
@@ -173,10 +174,10 @@ func (s *Service) LogConversationTurn(ctx context.Context, agentID, tenantUserID
 
 	err = tx.QueryRow(ctx, `
 		INSERT INTO agent_conversation_sessions (
-			agent_id, tenant_user_id, scope_user_id, scope_session_id, channel,
+			agent_id, tenant_user_id, owner_type, owner_id, scope_user_id, scope_session_id, channel,
 			preview, message_count, tokens_total, latency_ms_sum, latency_ms_count, last_message_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now())
-		ON CONFLICT (agent_id, tenant_user_id, scope_user_id, scope_session_id, channel)
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12, now())
+		ON CONFLICT (agent_id, owner_type, owner_id, scope_user_id, scope_session_id, channel)
 		DO UPDATE SET
 			preview = CASE WHEN EXCLUDED.preview <> '' THEN EXCLUDED.preview ELSE agent_conversation_sessions.preview END,
 			message_count = agent_conversation_sessions.message_count + EXCLUDED.message_count,
@@ -185,7 +186,7 @@ func (s *Service) LogConversationTurn(ctx context.Context, agentID, tenantUserID
 			latency_ms_count = agent_conversation_sessions.latency_ms_count + EXCLUDED.latency_ms_count,
 			last_message_at = now()
 		RETURNING id`,
-		agentID, tenantUserID, scopeUser, sessID, ch, preview, msgAdd, tokAdd, latSum, latCnt,
+		agentID, tenantUserID, ownerType, ownerID, scopeUser, sessID, ch, preview, msgAdd, tokAdd, latSum, latCnt,
 	).Scan(&sessionUUID)
 	if err != nil {
 		return err
@@ -250,16 +251,17 @@ func (s *Service) ListConversationSessions(
 		chFilter = ""
 	}
 	search := strings.TrimSpace(q)
+	ownerType, ownerID := workspaceAgentOwner(ctx, tenantUserID)
 
 	since := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
 
 	countSQL := `
 		SELECT COUNT(*)::int FROM agent_conversation_sessions
-		WHERE agent_id = $1 AND tenant_user_id = $2 AND last_message_at >= $3
-		  AND ($4 = '' OR scope_user_id ILIKE $4 || '%')
-		  AND ($5 = '' OR channel = $5)`
+		WHERE agent_id = $1 AND owner_type = $2 AND owner_id = $3 AND last_message_at >= $4
+		  AND ($5 = '' OR scope_user_id ILIKE $5 || '%')
+		  AND ($6 = '' OR channel = $6)`
 	var total int
-	if err := s.pool.QueryRow(ctx, countSQL, agentID, tenantUserID, since, search, chFilter).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, countSQL, agentID, ownerType, ownerID, since, search, chFilter).Scan(&total); err != nil {
 		return nil, err
 	}
 
@@ -267,12 +269,12 @@ func (s *Service) ListConversationSessions(
 		SELECT id, agent_id, scope_user_id, scope_session_id, channel, preview, message_count,
 			tokens_total, latency_ms_sum, latency_ms_count, flagged_for_review, created_at, last_message_at
 		FROM agent_conversation_sessions
-		WHERE agent_id = $1 AND tenant_user_id = $2 AND last_message_at >= $3
-		  AND ($4 = '' OR scope_user_id ILIKE $4 || '%%')
-		  AND ($5 = '' OR channel = $5)
+		WHERE agent_id = $1 AND owner_type = $2 AND owner_id = $3 AND last_message_at >= $4
+		  AND ($5 = '' OR scope_user_id ILIKE $5 || '%%')
+		  AND ($6 = '' OR channel = $6)
 		ORDER BY last_message_at DESC
 		LIMIT %d`, limit)
-	rows, err := s.pool.Query(ctx, listSQL, agentID, tenantUserID, since, search, chFilter)
+	rows, err := s.pool.Query(ctx, listSQL, agentID, ownerType, ownerID, since, search, chFilter)
 	if err != nil {
 		return nil, err
 	}
@@ -311,6 +313,7 @@ func (s *Service) GetConversationSession(ctx context.Context, agentID, tenantUse
 		return nil, err
 	}
 	var sess ConversationSession
+	ownerType, ownerID := workspaceAgentOwner(ctx, tenantUserID)
 	var createdAt, lastAt time.Time
 	var latSum int64
 	var latCnt int
@@ -318,8 +321,8 @@ func (s *Service) GetConversationSession(ctx context.Context, agentID, tenantUse
 		SELECT id, agent_id, scope_user_id, scope_session_id, channel, preview, message_count,
 			tokens_total, latency_ms_sum, latency_ms_count, flagged_for_review, created_at, last_message_at
 		FROM agent_conversation_sessions
-		WHERE id = $1 AND agent_id = $2 AND tenant_user_id = $3`,
-		sessionID, agentID, tenantUserID,
+		WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`,
+		sessionID, agentID, ownerType, ownerID,
 	).Scan(
 		&sess.ID, &sess.AgentID, &sess.ScopeUserID, &sess.ScopeSessionID, &sess.Channel,
 		&sess.Preview, &sess.MessageCount, &sess.TokensTotal, &latSum, &latCnt,
@@ -373,10 +376,11 @@ func (s *Service) SetConversationFlagged(ctx context.Context, agentID, tenantUse
 	if _, err := s.ownerAgent(ctx, agentID, tenantUserID); err != nil {
 		return err
 	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, tenantUserID)
 	tag, err := s.pool.Exec(ctx, `
-		UPDATE agent_conversation_sessions SET flagged_for_review = $4
-		WHERE id = $1 AND agent_id = $2 AND tenant_user_id = $3`,
-		sessionID, agentID, tenantUserID, flagged,
+		UPDATE agent_conversation_sessions SET flagged_for_review = $5
+		WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`,
+		sessionID, agentID, ownerType, ownerID, flagged,
 	)
 	if err != nil {
 		return err

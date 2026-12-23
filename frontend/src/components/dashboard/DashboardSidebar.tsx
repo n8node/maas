@@ -129,7 +129,9 @@ export function DashboardSidebar({
   const organizationInstancesPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/instances` : null;
   const instancesActive = pathname === "/instances" || pathname.startsWith("/instances/") ||
     (organizationInstancesPath != null && (pathname === organizationInstancesPath || pathname.startsWith(`${organizationInstancesPath}/`)));
-  const agentsActive = pathname === "/agents" || pathname.startsWith("/agents/");
+  const organizationAgentsPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/agents` : null;
+  const agentsActive = pathname === "/agents" || pathname.startsWith("/agents/") ||
+    (organizationAgentsPath != null && (pathname === organizationAgentsPath || pathname.startsWith(`${organizationAgentsPath}/`)));
   const filesActive = pathname === "/files" || pathname.startsWith("/files/");
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
   const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
@@ -332,13 +334,10 @@ export function DashboardSidebar({
           className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", instancesActive && "bg-bg2 font-medium text-ink")}
         >Instances<span className="ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full bg-accent-bg px-1.5 text-[10px] font-semibold text-accent">{instanceCount}</span></Link>
         <Link
-          href={organizationWorkspaceActive ? "#organization-agents-unavailable" : "/agents"}
-          aria-disabled={organizationWorkspaceActive}
-          onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined}
-          title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined}
-          className={clsx(organizationWorkspaceActive ? `${organizationUnavailableClass} mt-1` : "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && agentsActive && "bg-bg2 font-medium text-ink")}
+          href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/agents` : "/agents"}
+          className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", agentsActive && "bg-bg2 font-medium text-ink")}
         >
-          Agents{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{agentCount}</span>}
+          Agents<span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{agentCount}</span>
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
         <Link href={organizationWorkspaceActive ? "#organization-files-unavailable" : "/files"} aria-disabled={organizationWorkspaceActive} onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined} title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined} className={clsx(organizationWorkspaceActive ? organizationUnavailableClass : "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && filesActive && "bg-bg2 font-medium text-ink")}>Files{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">{storedFilesCount ?? "—"}</span>}</Link>

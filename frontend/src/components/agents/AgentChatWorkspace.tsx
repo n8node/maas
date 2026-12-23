@@ -176,6 +176,7 @@ type Props = {
   agent: AgentDTO;
   token: string;
   sortedLayers: AgentLayerDTO[];
+  canManage: boolean;
   onNavigateTab: (
     tab:
       | "playground"
@@ -191,7 +192,7 @@ type Props = {
   ) => void;
 };
 
-export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }: Props) {
+export function AgentChatWorkspace({ agent, token, sortedLayers, canManage, onNavigateTab }: Props) {
   const agentId = agent.id;
 
   const [chats, setChats] = useState<AgentChatDTO[]>([]);
@@ -322,7 +323,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
   }
 
   async function handleDeleteChat(cid: string) {
-    if (!token || !agent || !window.confirm("Delete this chat and all messages?")) return;
+    if (!canManage || !token || !agent || !window.confirm("Delete this chat and all messages?")) return;
     setBusy(true);
     setErr(null);
     try {
@@ -341,7 +342,7 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
   }
 
   async function handleClearChat() {
-    if (!token || !agent || !chatId || !window.confirm("Clear all messages in this chat?")) return;
+    if (!canManage || !token || !agent || !chatId || !window.confirm("Clear all messages in this chat?")) return;
     setBusy(true);
     setErr(null);
     try {
@@ -459,14 +460,14 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
             onChange={(e) => setChatUserScope(e.target.value)}
             placeholder="scope: user_id"
           />
-          <button
+          {canManage ? <button
             type="button"
             disabled={!chatId || busy}
             onClick={() => void handleClearChat()}
             className="rounded-lg border border-border2 px-2.5 py-1 text-[11px] text-muted hover:bg-bg2"
           >
             Clear thread
-          </button>
+          </button> : null}
           <button
             type="button"
             disabled={busy}
@@ -481,14 +482,14 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
         <aside className="flex w-[230px] shrink-0 flex-col border-r border-[#e8e7e3] bg-white">
           <div className="flex items-center justify-between border-b border-[#e8e7e3] px-3 py-3">
             <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#888780]">Sessions</span>
-            <button
+          <button
               type="button"
               disabled={busy}
               onClick={() => void handleNewChat()}
               className="rounded-[5px] border border-[#1a1a1a] bg-[#1a1a1a] px-2 py-0.5 text-[10px] text-white"
             >
               + New
-            </button>
+          </button>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
             {[...groups.entries()].map(([scopeLabel, rows]) => (
@@ -512,14 +513,14 @@ export function AgentChatWorkspace({ agent, token, sortedLayers, onNavigateTab }
                         <span className="rounded bg-[#f3f2ef] px-1.5 py-px font-mono text-[9px]">{c.scope_user_id || "default"}</span>
                       </div>
                     </button>
-                    <button
+                    {canManage ? <button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleDeleteChat(c.id)}
                       className="mt-1 text-[10px] text-[#a32d2d]"
                     >
                       delete
-                    </button>
+                    </button> : null}
                   </div>
                 ))}
               </div>

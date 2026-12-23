@@ -19,6 +19,7 @@ type Props = {
   token: string;
   agentId: string;
   selfEditingEnabled: boolean;
+  canManage: boolean;
   onNavigateTab: (t: TabNav, opts?: { user_id?: string; session_id?: string }) => void;
 };
 
@@ -108,7 +109,7 @@ function layersUsedFromMessages(messages: AgentConversationMessageDTO[]): string
   return [...set].sort();
 }
 
-export function AgentConversationsTab({ token, agentId, selfEditingEnabled, onNavigateTab }: Props) {
+export function AgentConversationsTab({ token, agentId, selfEditingEnabled, canManage, onNavigateTab }: Props) {
   const [search, setSearch] = useState("");
   const [searchDebounced, setSearchDebounced] = useState("");
   const [channelFilter, setChannelFilter] = useState<ChannelFilter>("");
@@ -192,7 +193,7 @@ export function AgentConversationsTab({ token, agentId, selfEditingEnabled, onNa
   const layersUsed = useMemo(() => layersUsedFromMessages(messages), [messages]);
 
   async function toggleFlag() {
-    if (!token || !agentId || !detailSession) return;
+    if (!canManage || !token || !agentId || !detailSession) return;
     setFlagBusy(true);
     try {
       const next = !detailSession.flagged_for_review;
@@ -246,7 +247,7 @@ export function AgentConversationsTab({ token, agentId, selfEditingEnabled, onNa
                 Last {days}d
               </span>
               {channelFilters.map((f) => (
-                <button
+          <button
                   key={f.label}
                   type="button"
                   onClick={() => setChannelFilter(f.id)}
@@ -451,7 +452,7 @@ export function AgentConversationsTab({ token, agentId, selfEditingEnabled, onNa
                     Session: {detailSession.scope_session_id ? detailSession.scope_session_id.slice(0, 12) : "—"}
                   </span>
                 </div>
-                <button
+                {canManage ? <button
                   type="button"
                   disabled={flagBusy}
                   onClick={() => void toggleFlag()}
@@ -464,7 +465,7 @@ export function AgentConversationsTab({ token, agentId, selfEditingEnabled, onNa
                 >
                   <Flag className="h-3.5 w-3.5" aria-hidden />
                   {detailSession.flagged_for_review ? "Unflag" : "Flag for review"}
-                </button>
+                </button> : null}
               </footer>
             </>
           ) : null}

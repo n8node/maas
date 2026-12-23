@@ -14,6 +14,8 @@ import (
 
 	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/memory"
+	"github.com/n8node/maas/backend/internal/models"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 var (
@@ -27,14 +29,16 @@ var (
 )
 
 type Agent struct {
-	ID          uuid.UUID       `json:"id"`
-	UserID      uuid.UUID       `json:"user_id"`
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	Config      json.RawMessage `json:"config"`
-	Status      string          `json:"status"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	ID          uuid.UUID          `json:"id"`
+	UserID      uuid.UUID          `json:"user_id"`
+	OwnerType   resource.OwnerType `json:"owner_type,omitempty"`
+	OwnerID     uuid.UUID          `json:"owner_id,omitempty"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Config      json.RawMessage    `json:"config"`
+	Status      string             `json:"status"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
 }
 
 type LayerDetail struct {
@@ -56,9 +60,35 @@ func NewService(pool *pgxpool.Pool, mem *memory.Service, bill *billing.Service) 
 	return &Service{pool: pool, mem: mem, bill: bill}
 }
 
+func workspaceAgentOwner(ctx context.Context, userID uuid.UUID) (resource.OwnerType, uuid.UUID) {
+	if scope, ok := resource.ScopeFromContext(ctx); ok {
+		return scope.OwnerType, scope.OwnerID
+	}
+	return resource.OwnerUser, userID
+}
+
+func organizationActor(ctx context.Context) *uuid.UUID {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && scope.ActorID != uuid.Nil {
+		actor := scope.ActorID
+		return &actor
+	}
+	return nil
+}
+
+func requireAgentManager(ctx context.Context) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && scope.Role != "owner" && scope.Role != "admin" {
+		return memory.ErrOrganizationPermissionDenied
+	}
+	return nil
+}
+
 func (s *Service) countAgents(ctx context.Context, userID uuid.UUID) (int, error) {
 	var n int
-	err := s.pool.QueryRow(ctx, `SELECT COUNT(*) FROM agents WHERE user_id = $1`, userID).Scan(&n)
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM resource_ownership
+		WHERE resource_type = 'agent' AND owner_type = $1
+		  AND (($1 = 'user' AND owner_user_id = $2) OR ($1 = 'organization' AND owner_organization_id = $2))`, ownerType, ownerID).Scan(&n)
 	return n, err
 }
 
@@ -66,14 +96,27 @@ func (s *Service) canCreateAgent(ctx context.Context, userID uuid.UUID) error {
 	if s.bill == nil {
 		return nil
 	}
-	sum, err := s.bill.GetSummary(ctx, userID)
+	var plan *models.Plan
+	var err error
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if s.mem == nil {
+			return fmt.Errorf("workspace plan is unavailable")
+		}
+		plan, err = s.mem.WorkspacePlan(ctx, userID)
+	} else {
+		var summary *billing.Summary
+		summary, err = s.bill.GetSummary(ctx, userID)
+		if err == nil {
+			plan = summary.Plan
+		}
+	}
 	if err != nil {
 		return err
 	}
-	if sum.Plan == nil {
+	if plan == nil {
 		return fmt.Errorf("no active plan")
 	}
-	maxA := sum.Plan.MaxAgents
+	maxA := plan.MaxAgents
 	if maxA >= 100000 {
 		return nil
 	}
@@ -87,13 +130,42 @@ func (s *Service) canCreateAgent(ctx context.Context, userID uuid.UUID) error {
 	return nil
 }
 
+func (s *Service) WorkspacePlan(ctx context.Context, userID uuid.UUID) (*models.Plan, error) {
+	if s.mem != nil {
+		return s.mem.WorkspacePlan(ctx, userID)
+	}
+	if s.bill == nil {
+		return nil, fmt.Errorf("billing is unavailable")
+	}
+	summary, err := s.bill.GetSummary(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return summary.Plan, nil
+}
+
+func (s *Service) WorkspaceAgentQueryCount(ctx context.Context, userID uuid.UUID) (int64, error) {
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	var count int64
+	err := s.pool.QueryRow(ctx, `
+		SELECT COUNT(*) FROM agent_query_events
+		WHERE owner_type = $1 AND owner_id = $2 AND created_at >= now() - interval '24 hours'`, ownerType, ownerID).Scan(&count)
+	return count, err
+}
+
 func (s *Service) ownerAgent(ctx context.Context, agentID uuid.UUID, userID uuid.UUID) (*Agent, error) {
 	var a Agent
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	err := s.pool.QueryRow(ctx, `
-		SELECT id, user_id, name, description, config, status, created_at, updated_at
-		FROM agents WHERE id = $1 AND user_id = $2`,
-		agentID, userID,
-	).Scan(&a.ID, &a.UserID, &a.Name, &a.Description, &a.Config, &a.Status, &a.CreatedAt, &a.UpdatedAt)
+		SELECT a.id, a.user_id, ro.owner_type, COALESCE(ro.owner_user_id, ro.owner_organization_id),
+		       a.name, a.description, a.config, a.status, a.created_at, a.updated_at
+		FROM agents a
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+		WHERE a.id = $1 AND a.user_id = ro.service_owner_id AND ro.owner_type = $2
+		  AND (($2 = 'user' AND ro.owner_user_id = $3)
+		       OR ($2 = 'organization' AND ro.owner_organization_id = $4))`,
+		agentID, ownerType, userID, ownerID,
+	).Scan(&a.ID, &a.UserID, &a.OwnerType, &a.OwnerID, &a.Name, &a.Description, &a.Config, &a.Status, &a.CreatedAt, &a.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -101,9 +173,16 @@ func (s *Service) ownerAgent(ctx context.Context, agentID uuid.UUID, userID uuid
 }
 
 func (s *Service) ListAgents(ctx context.Context, userID uuid.UUID) ([]Agent, error) {
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, user_id, name, description, config, status, created_at, updated_at
-		FROM agents WHERE user_id = $1 ORDER BY created_at DESC`, userID)
+		SELECT a.id, a.user_id, ro.owner_type, COALESCE(ro.owner_user_id, ro.owner_organization_id),
+		       a.name, a.description, a.config, a.status, a.created_at, a.updated_at
+		FROM agents a
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+		WHERE a.user_id = ro.service_owner_id AND ro.owner_type = $1
+		  AND (($1 = 'user' AND ro.owner_user_id = $2)
+		       OR ($1 = 'organization' AND ro.owner_organization_id = $3))
+		ORDER BY a.created_at DESC`, ownerType, userID, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +190,7 @@ func (s *Service) ListAgents(ctx context.Context, userID uuid.UUID) ([]Agent, er
 	var out []Agent
 	for rows.Next() {
 		var a Agent
-		if err := rows.Scan(&a.ID, &a.UserID, &a.Name, &a.Description, &a.Config, &a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.UserID, &a.OwnerType, &a.OwnerID, &a.Name, &a.Description, &a.Config, &a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -120,12 +199,28 @@ func (s *Service) ListAgents(ctx context.Context, userID uuid.UUID) ([]Agent, er
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, description string, configJSON []byte) (uuid.UUID, error) {
+	if err := requireAgentManager(ctx); err != nil {
+		return uuid.Nil, err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return uuid.Nil, fmt.Errorf("name required")
 	}
 	if s.bill != nil {
-		_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+			if s.mem == nil {
+				return uuid.Nil, fmt.Errorf("workspace plan is unavailable")
+			}
+			plan, planErr := s.mem.WorkspacePlan(ctx, userID)
+			if planErr != nil {
+				return uuid.Nil, planErr
+			}
+			if plan == nil {
+				return uuid.Nil, fmt.Errorf("organization has no active plan")
+			}
+		} else {
+			_ = s.bill.EnsureWelcomeSubscription(ctx, userID)
+		}
 		if err := s.canCreateAgent(ctx, userID); err != nil {
 			return uuid.Nil, err
 		}
@@ -133,17 +228,38 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, name string, des
 	if len(configJSON) == 0 {
 		configJSON = DefaultAgentConfigJSON()
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	defer tx.Rollback(ctx)
 	var id uuid.UUID
-	err := s.pool.QueryRow(ctx, `
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO agents (user_id, name, description, config)
 		VALUES ($1,$2,$3,$4::JSONB)
-		RETURNING id`,
-		userID, name, strings.TrimSpace(description), string(configJSON),
-	).Scan(&id)
-	return id, err
+		RETURNING id`, userID, name, strings.TrimSpace(description), string(configJSON)).Scan(&id); err != nil {
+		return uuid.Nil, err
+	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, owner_organization_id, service_owner_id, created_by)
+		VALUES ('agent', $1, $2, CASE WHEN $2 = 'user' THEN $3 ELSE NULL END,
+		        CASE WHEN $2 = 'organization' THEN $4 ELSE NULL END, $5, COALESCE($6, $3))`,
+		id, ownerType, ownerID, ownerID, userID, organizationActor(ctx)); err != nil {
+		return uuid.Nil, err
+	}
+	if ownerType == resource.OwnerOrganization {
+		if _, err := tx.Exec(ctx, `UPDATE agents SET owner_type = 'organization', owner_organization_id = $2 WHERE id = $1`, id, ownerID); err != nil {
+			return uuid.Nil, err
+		}
+	}
+	return id, tx.Commit(ctx)
 }
 
 func (s *Service) Patch(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, name *string, status *string, configPatch json.RawMessage) error {
+	if err := requireAgentManager(ctx); err != nil {
+		return err
+	}
 	if _, err := s.ownerAgent(ctx, agentID, userID); err != nil {
 		return err
 	}
@@ -182,14 +298,20 @@ func (s *Service) Patch(ctx context.Context, agentID uuid.UUID, userID uuid.UUID
 
 // PatchLayer toggles layer participation in unified query/ingest.
 func (s *Service) PatchLayer(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, instanceID uuid.UUID, enabled bool) error {
+	if err := requireAgentManager(ctx); err != nil {
+		return err
+	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE agent_layers al SET enabled = $4
 		FROM agents a
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
 		WHERE al.agent_id = a.id
 		  AND al.agent_id = $1
 		  AND al.instance_id = $3
-		  AND a.user_id = $2`,
-		agentID, userID, instanceID, enabled,
+		  AND a.user_id = $2 AND ro.owner_type = $5
+		  AND (($5 = 'user' AND ro.owner_user_id = $6) OR ($5 = 'organization' AND ro.owner_organization_id = $6))`,
+		agentID, userID, instanceID, enabled, ownerType, ownerID,
 	)
 	if err != nil {
 		return err
@@ -201,21 +323,41 @@ func (s *Service) PatchLayer(ctx context.Context, agentID uuid.UUID, userID uuid
 }
 
 func (s *Service) Delete(ctx context.Context, agentID uuid.UUID, userID uuid.UUID) error {
+	if err := requireAgentManager(ctx); err != nil {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	var cnt int64
-	err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM agents WHERE id=$1 AND user_id=$2`, agentID, userID).Scan(&cnt)
+	err = tx.QueryRow(ctx, `
+		SELECT COUNT(*) FROM agents a
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+		WHERE a.id=$1 AND a.user_id=$2 AND ro.owner_type=$3
+		  AND (($3 = 'user' AND ro.owner_user_id=$4) OR ($3 = 'organization' AND ro.owner_organization_id=$4))`,
+		agentID, userID, ownerType, ownerID).Scan(&cnt)
 	if err != nil {
 		return err
 	}
 	if cnt == 0 {
 		return ErrNotFound
 	}
-	_, err = tx.Exec(ctx, `UPDATE memory_instances SET agent_id = NULL WHERE agent_id = $1`, agentID)
+	_, err = tx.Exec(ctx, `
+		UPDATE memory_instances mi SET agent_id = NULL
+		FROM agent_layers al
+		JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = al.instance_id
+		WHERE al.agent_id = $1 AND mi.id = al.instance_id AND mi.user_id = $2
+		  AND ro.owner_type = $3
+		  AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $4))`,
+		agentID, userID, ownerType, ownerID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `DELETE FROM resource_ownership WHERE resource_type = 'agent' AND resource_id = $1`, agentID)
 	if err != nil {
 		return err
 	}
@@ -231,12 +373,15 @@ func (s *Service) GetWithLayers(ctx context.Context, agentID uuid.UUID, userID u
 	if err != nil {
 		return nil, nil, err
 	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	rows, err := s.pool.Query(ctx, `
 		SELECT al.instance_id, m.memory_type, al.role, al.priority, al.enabled, m.name
 		FROM agent_layers al
 		JOIN memory_instances m ON m.id = al.instance_id AND m.user_id = $2
-		WHERE al.agent_id = $1 ORDER BY al.priority ASC, al.created_at ASC`,
-		agentID, userID)
+		JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = m.id
+		WHERE al.agent_id = $1 AND ro.owner_type = $3
+		  AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $4))
+		ORDER BY al.priority ASC, al.created_at ASC`, agentID, userID, ownerType, ownerID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -253,6 +398,9 @@ func (s *Service) GetWithLayers(ctx context.Context, agentID uuid.UUID, userID u
 }
 
 func (s *Service) AddLayer(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, instanceID uuid.UUID, role string, priority int) error {
+	if err := requireAgentManager(ctx); err != nil {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -263,11 +411,16 @@ func (s *Service) AddLayer(ctx context.Context, agentID uuid.UUID, userID uuid.U
 		return err
 	}
 
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	var memType string
 	var instAgentID *uuid.UUID
 	err = tx.QueryRow(ctx, `
-		SELECT memory_type, agent_id FROM memory_instances WHERE id = $1 AND user_id = $2`,
-		instanceID, userID).Scan(&memType, &instAgentID)
+		SELECT mi.memory_type, mi.agent_id
+		FROM memory_instances mi
+		JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = mi.id
+		WHERE mi.id = $1 AND mi.user_id = $2 AND ro.owner_type = $3
+		  AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $4))`,
+		instanceID, userID, ownerType, ownerID).Scan(&memType, &instAgentID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("instance not found")
 	}
@@ -275,6 +428,27 @@ func (s *Service) AddLayer(ctx context.Context, agentID uuid.UUID, userID uuid.U
 		return err
 	}
 	memType = strings.ToLower(strings.TrimSpace(memType))
+	if ownerType == resource.OwnerOrganization && s.mem != nil {
+		plan, planErr := s.mem.WorkspacePlan(ctx, userID)
+		if planErr != nil {
+			return planErr
+		}
+		if len(plan.AllowedMemoryTypes) > 0 {
+			allowed := false
+			for _, allowedType := range plan.AllowedMemoryTypes {
+				if strings.EqualFold(strings.TrimSpace(allowedType), memType) {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				return memory.ErrInvalidType
+			}
+		}
+		if memType == "reflective" && !plan.ReflectiveEnabled {
+			return memory.ErrInvalidType
+		}
+	}
 	if instAgentID != nil && *instAgentID != agentID {
 		return ErrInstanceBusy
 	}
@@ -309,6 +483,9 @@ func (s *Service) AddLayer(ctx context.Context, agentID uuid.UUID, userID uuid.U
 }
 
 func (s *Service) RemoveLayer(ctx context.Context, agentID uuid.UUID, userID uuid.UUID, instanceID uuid.UUID) error {
+	if err := requireAgentManager(ctx); err != nil {
+		return err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -322,7 +499,14 @@ func (s *Service) RemoveLayer(ctx context.Context, agentID uuid.UUID, userID uui
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE memory_instances SET agent_id = NULL WHERE id = $1 AND user_id = $2 AND agent_id = $3`, instanceID, userID, agentID)
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	_, err = tx.Exec(ctx, `
+		UPDATE memory_instances mi SET agent_id = NULL
+		FROM resource_ownership ro
+		WHERE mi.id = $1 AND mi.user_id = $2 AND mi.agent_id = $3
+		  AND ro.resource_type = 'memory_instance' AND ro.resource_id = mi.id AND ro.owner_type = $4
+		  AND (($4 = 'user' AND ro.owner_user_id = $5) OR ($4 = 'organization' AND ro.owner_organization_id = $5))`,
+		instanceID, userID, agentID, ownerType, ownerID)
 	if err != nil {
 		return err
 	}
@@ -331,9 +515,13 @@ func (s *Service) RemoveLayer(ctx context.Context, agentID uuid.UUID, userID uui
 
 func (s *Service) ownerAgentInTx(ctx context.Context, tx pgx.Tx, agentID uuid.UUID, userID uuid.UUID) error {
 	var dummy uuid.UUID
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	err := tx.QueryRow(ctx, `
-		SELECT id FROM agents WHERE id = $1 AND user_id = $2 FOR UPDATE`,
-		agentID, userID).Scan(&dummy)
+		SELECT a.id FROM agents a
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+		WHERE a.id = $1 AND a.user_id = $2 AND ro.owner_type = $3
+		  AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $4))
+		FOR UPDATE OF a`, agentID, userID, ownerType, ownerID).Scan(&dummy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -414,13 +602,19 @@ func (s *Service) LayersByAgentIDs(ctx context.Context, userID uuid.UUID, agentI
 	if len(agentIDs) == 0 {
 		return out, nil
 	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	rows, err := s.pool.Query(ctx, `
 		SELECT al.agent_id, al.instance_id, m.memory_type, al.role, al.priority, al.enabled, m.name
 		FROM agent_layers al
 		JOIN memory_instances m ON m.id = al.instance_id AND m.user_id = $1
-		WHERE al.agent_id = ANY($2::uuid[])
+		JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = m.id
+		JOIN resource_ownership agent_owner ON agent_owner.resource_type = 'agent' AND agent_owner.resource_id = al.agent_id
+		WHERE al.agent_id = ANY($2::uuid[]) AND ro.owner_type = $3
+		  AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $4))
+		  AND agent_owner.owner_type = $3
+		  AND (($3 = 'user' AND agent_owner.owner_user_id = $4) OR ($3 = 'organization' AND agent_owner.owner_organization_id = $4))
 		ORDER BY al.agent_id, al.priority ASC, al.created_at ASC`,
-		userID, agentIDs)
+		userID, agentIDs, ownerType, ownerID)
 	if err != nil {
 		return nil, err
 	}

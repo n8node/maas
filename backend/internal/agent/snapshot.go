@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/n8node/maas/backend/internal/auth"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 var (
@@ -41,15 +43,15 @@ type Snapshot struct {
 
 // SnapshotFreshness проверка свежести снимка
 type SnapshotFreshness struct {
-	IsFresh      bool      `json:"is_fresh"`
-	LastUpdated  time.Time `json:"last_updated"`
-	AgeSeconds   int       `json:"age_seconds"`
-	MaxAgeSeconds int      `json:"max_age_seconds"`
+	IsFresh       bool      `json:"is_fresh"`
+	LastUpdated   time.Time `json:"last_updated"`
+	AgeSeconds    int       `json:"age_seconds"`
+	MaxAgeSeconds int       `json:"max_age_seconds"`
 }
 
 // SnapshotService работа со снимками контекста
 type SnapshotService struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
 	agentSvc *Service
 }
 
@@ -60,12 +62,15 @@ func NewSnapshotService(pool *pgxpool.Pool, agentSvc *Service) *SnapshotService 
 
 // GetOrCreateSnapshot получает существующий снимок или создаёт новый
 func (s *SnapshotService) GetOrCreateSnapshot(ctx context.Context, agentID, userID uuid.UUID, scopeUserID, scopeSessionID *string, maxAge time.Duration) (*Snapshot, error) {
+	if _, err := s.agentSvc.ownerAgent(ctx, agentID, userID); err != nil {
+		return nil, err
+	}
 	// Пытаемся получить существующий свежий снимок
 	snapshot, err := s.GetSnapshot(ctx, agentID, scopeUserID, scopeSessionID)
 	if err != nil && !errors.Is(err, ErrSnapshotNotFound) {
 		return nil, err
 	}
-	
+
 	// Если снимок есть и он свежий - возвращаем
 	if snapshot != nil && !snapshot.IsStale {
 		age := time.Since(snapshot.UpdatedAt)
@@ -76,13 +81,17 @@ func (s *SnapshotService) GetOrCreateSnapshot(ctx context.Context, agentID, user
 		snapshot.IsStale = true
 		snapshot.StaleReason = fmt.Sprintf("Snapshot age %v exceeds max %v", age, maxAge)
 	}
-	
+
 	// Создаём новый снимок
 	return s.CreateSnapshot(ctx, agentID, userID, scopeUserID, scopeSessionID)
 }
 
 // GetSnapshot получает снимок по agent_id и scope
 func (s *SnapshotService) GetSnapshot(ctx context.Context, agentID uuid.UUID, scopeUserID, scopeSessionID *string) (*Snapshot, error) {
+	userID := agentServiceOwnerID(ctx)
+	if _, err := s.agentSvc.ownerAgent(ctx, agentID, userID); err != nil {
+		return nil, err
+	}
 	var su, ss sql.NullString
 	if scopeUserID != nil {
 		su.String = *scopeUserID
@@ -92,10 +101,11 @@ func (s *SnapshotService) GetSnapshot(ctx context.Context, agentID uuid.UUID, sc
 		ss.String = *scopeSessionID
 		ss.Valid = true
 	}
-	
+
 	var sn Snapshot
 	var layerDetails []byte
-	
+
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	err := s.pool.QueryRow(ctx, `
 		SELECT id, agent_id, user_id, scope_user_id, scope_session_id,
 		       combined_context, total_tokens, max_context_tokens, truncated,
@@ -104,40 +114,44 @@ func (s *SnapshotService) GetSnapshot(ctx context.Context, agentID uuid.UUID, sc
 		FROM agent_context_snapshots
 		WHERE agent_id = $1 
 		  AND (scope_user_id IS NOT DISTINCT FROM $2)
-		  AND (scope_session_id IS NOT DISTINCT FROM $3)`,
-		agentID, su, ss,
+		  AND (scope_session_id IS NOT DISTINCT FROM $3)
+		  AND owner_type = $4 AND owner_id = $5`,
+		agentID, su, ss, ownerType, ownerID,
 	).Scan(
 		&sn.ID, &sn.AgentID, &sn.UserID, &sn.ScopeUserID, &sn.ScopeSessionID,
 		&sn.CombinedContext, &sn.TotalTokens, &sn.MaxContextTokens, &sn.Truncated,
 		&sn.LayersUsed, &sn.LayersSkipped, &layerDetails,
 		&sn.CreatedAt, &sn.UpdatedAt, &sn.IsStale, &sn.StaleReason, &sn.Version,
 	)
-	
+
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrSnapshotNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	
+
 	sn.LayerDetails = layerDetails
 	return &sn, nil
 }
 
 // CreateSnapshot создаёт новый снимок контекста
 func (s *SnapshotService) CreateSnapshot(ctx context.Context, agentID, userID uuid.UUID, scopeUserID, scopeSessionID *string) (*Snapshot, error) {
+	if _, err := s.agentSvc.ownerAgent(ctx, agentID, userID); err != nil {
+		return nil, err
+	}
 	// Получаем актуальный контекст через агент-сервис
 	ctxResult, err := s.agentSvc.GetContext(ctx, agentID, userID, scopeUserID, scopeSessionID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get context: %w", err)
 	}
-	
+
 	// Сериализуем детали слоёв
 	layerDetails, err := json.Marshal(ctxResult.Layers)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	var su, ss sql.NullString
 	if scopeUserID != nil {
 		su.String = *scopeUserID
@@ -147,48 +161,50 @@ func (s *SnapshotService) CreateSnapshot(ctx context.Context, agentID, userID uu
 		ss.String = *scopeSessionID
 		ss.Valid = true
 	}
-	
+
 	// Проверяем существование снимка для обновления или создания
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	var existingID uuid.UUID
 	err = s.pool.QueryRow(ctx, `
 		SELECT id FROM agent_context_snapshots
 		WHERE agent_id = $1 
 		  AND (scope_user_id IS NOT DISTINCT FROM $2)
-		  AND (scope_session_id IS NOT DISTINCT FROM $3)`,
-		agentID, su, ss,
+		  AND (scope_session_id IS NOT DISTINCT FROM $3)
+		  AND owner_type = $4 AND owner_id = $5`,
+		agentID, su, ss, ownerType, ownerID,
 	).Scan(&existingID)
-	
+
 	now := time.Now()
-	
+
 	if err == nil {
 		// Обновляем существующий снимок, сохраняя историю
 		return s.updateSnapshot(ctx, existingID, ctxResult, layerDetails, now)
 	}
-	
+
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	
+
 	// Создаём новый снимок
 	var id uuid.UUID
 	err = s.pool.QueryRow(ctx, `
 		INSERT INTO agent_context_snapshots (
-			agent_id, user_id, scope_user_id, scope_session_id,
+			agent_id, user_id, scope_user_id, scope_session_id, owner_type, owner_id,
 			combined_context, total_tokens, max_context_tokens, truncated,
 			layers_used, layers_skipped, layer_details,
 			created_at, updated_at, is_stale, version
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, false, 1)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, false, 1)
 		RETURNING id`,
-		agentID, userID, su, ss,
+		agentID, userID, su, ss, ownerType, ownerID,
 		ctxResult.CombinedContext, ctxResult.TotalTokens, ctxResult.MaxContextTokens, ctxResult.Truncated,
 		ctxResult.LayersUsed, ctxResult.LayersSkipped, layerDetails,
 		time.Now(),
 	).Scan(&id)
-	
+
 	if err != nil {
 		return nil, err
 	}
-	
+
 	return s.GetSnapshot(ctx, agentID, scopeUserID, scopeSessionID)
 }
 
@@ -200,7 +216,8 @@ func (s *SnapshotService) updateSnapshot(ctx context.Context, id uuid.UUID, ctxR
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	
+	ownerType, ownerID := workspaceAgentOwner(ctx, agentServiceOwnerID(ctx))
+
 	// Сохраняем текущую версию в историю
 	_, err = tx.Exec(ctx, `
 		INSERT INTO agent_context_snapshot_history (
@@ -210,13 +227,13 @@ func (s *SnapshotService) updateSnapshot(ctx context.Context, id uuid.UUID, ctxR
 		SELECT id, version, combined_context, total_tokens, 
 		       layers_used, updated_at, 'auto-update before new version'
 		FROM agent_context_snapshots
-		WHERE id = $1`,
-		id,
+		WHERE id = $1 AND owner_type = $2 AND owner_id = $3`,
+		id, ownerType, ownerID,
 	)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Обновляем снимок
 	_, err = tx.Exec(ctx, `
 		UPDATE agent_context_snapshots SET
@@ -231,27 +248,29 @@ func (s *SnapshotService) updateSnapshot(ctx context.Context, id uuid.UUID, ctxR
 			is_stale = false,
 			stale_reason = NULL,
 			version = version + 1
-		WHERE id = $1`,
+		WHERE id = $1
+		  AND owner_type = $10 AND owner_id = $11`,
 		id,
 		ctxResult.CombinedContext, ctxResult.TotalTokens, ctxResult.MaxContextTokens, ctxResult.Truncated,
 		ctxResult.LayersUsed, ctxResult.LayersSkipped, layerDetails,
 		now,
+		ownerType, ownerID,
 	)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	
+
 	// Получаем обновлённый снимок
 	var agentID uuid.UUID
 	err = s.pool.QueryRow(ctx, `SELECT agent_id FROM agent_context_snapshots WHERE id = $1`, id).Scan(&agentID)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Получаем scope для возврата
 	var sn Snapshot
 	err = s.pool.QueryRow(ctx, `
@@ -261,7 +280,7 @@ func (s *SnapshotService) updateSnapshot(ctx context.Context, id uuid.UUID, ctxR
 	if err != nil {
 		return nil, err
 	}
-	
+
 	var su, ss *string
 	if sn.ScopeUserID != "" {
 		su = &sn.ScopeUserID
@@ -269,7 +288,7 @@ func (s *SnapshotService) updateSnapshot(ctx context.Context, id uuid.UUID, ctxR
 	if sn.ScopeSessionID != "" {
 		ss = &sn.ScopeSessionID
 	}
-	
+
 	return s.GetSnapshot(ctx, agentID, su, ss)
 }
 
@@ -284,54 +303,80 @@ func (s *SnapshotService) MarkStale(ctx context.Context, agentID uuid.UUID, scop
 		ss.String = *scopeSessionID
 		ss.Valid = true
 	}
-	
+
 	_, err := s.pool.Exec(ctx, `
 		UPDATE agent_context_snapshots 
 		SET is_stale = true, stale_reason = $4, updated_at = now()
 		WHERE agent_id = $1 
 		  AND (scope_user_id IS NOT DISTINCT FROM $2)
-		  AND (scope_session_id IS NOT DISTINCT FROM $3)`,
-		agentID, su, ss, reason,
+		  AND (scope_session_id IS NOT DISTINCT FROM $3)
+		  AND owner_type = $5 AND owner_id = $6`,
+		agentID, su, ss, reason, func() resource.OwnerType {
+			owner, _ := workspaceAgentOwner(ctx, agentServiceOwnerID(ctx))
+			return owner
+		}(), func() uuid.UUID { _, owner := workspaceAgentOwner(ctx, agentServiceOwnerID(ctx)); return owner }(),
 	)
 	return err
 }
 
 // MarkStaleByAgent помечает все снимки агента как устаревшие
 func (s *SnapshotService) MarkStaleByAgent(ctx context.Context, agentID uuid.UUID, reason string) error {
+	ownerType, ownerID := workspaceAgentOwner(ctx, agentServiceOwnerID(ctx))
 	_, err := s.pool.Exec(ctx, `
 		UPDATE agent_context_snapshots 
 		SET is_stale = true, stale_reason = $2, updated_at = now()
-		WHERE agent_id = $1`,
-		agentID, reason,
+		WHERE agent_id = $1 AND owner_type = $3 AND owner_id = $4`,
+		agentID, reason, ownerType, ownerID,
 	)
 	return err
 }
 
 // RollbackSnapshot откатывает снимок к предыдущей версии
 func (s *SnapshotService) RollbackSnapshot(ctx context.Context, snapshotID uuid.UUID, targetVersion int) (*Snapshot, error) {
+	if err := requireAgentManager(ctx); err != nil {
+		return nil, err
+	}
+	principalID := agentServiceOwnerID(ctx)
+	ownerType, ownerID := workspaceAgentOwner(ctx, principalID)
+	if ownerID == uuid.Nil {
+		return nil, ErrSnapshotNotFound
+	}
+	var owned bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_context_snapshots WHERE id=$1 AND owner_type=$2 AND owner_id=$3)`, snapshotID, ownerType, ownerID).Scan(&owned); err != nil {
+		return nil, err
+	}
+	if !owned {
+		return nil, ErrSnapshotNotFound
+	}
 	// Получаем историческую версию
 	var history struct {
 		CombinedContext string
 		TotalTokens     int
 		LayersUsed      []string
 	}
-	
+
 	err := s.pool.QueryRow(ctx, `
-		SELECT combined_context, total_tokens, layers_used
-		FROM agent_context_snapshot_history
-		WHERE snapshot_id = $1 AND version = $2`,
-		snapshotID, targetVersion,
+		SELECT h.combined_context, h.total_tokens, h.layers_used
+		FROM agent_context_snapshot_history h
+		JOIN agent_context_snapshots s ON s.id = h.snapshot_id
+		JOIN agents a ON a.id = s.agent_id
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+		WHERE h.snapshot_id = $1 AND h.version = $2
+		  AND s.owner_type = $3 AND s.owner_id = $4
+		  AND ro.owner_type = $3
+		  AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $4))`,
+		snapshotID, targetVersion, ownerType, ownerID,
 	).Scan(&history.CombinedContext, &history.TotalTokens, &history.LayersUsed)
-	
+
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("version %d not found in history", targetVersion)
 	}
 	if err != nil {
 		return nil, err
 	}
-	
+
 	// Обновляем текущий снимок данными из истории
-	_, err = s.pool.Exec(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE agent_context_snapshots SET
 			combined_context = $2,
 			total_tokens = $3,
@@ -339,24 +384,27 @@ func (s *SnapshotService) RollbackSnapshot(ctx context.Context, snapshotID uuid.
 			updated_at = now(),
 			is_stale = false,
 			stale_reason = NULL
-		WHERE id = $1`,
-		snapshotID, history.CombinedContext, history.TotalTokens, history.LayersUsed,
+		WHERE id = $1 AND owner_type = $5 AND owner_id = $6`,
+		snapshotID, history.CombinedContext, history.TotalTokens, history.LayersUsed, ownerType, ownerID,
 	)
 	if err != nil {
 		return nil, err
 	}
-	
+	if tag.RowsAffected() == 0 {
+		return nil, ErrSnapshotNotFound
+	}
+
 	// Получаем обновлённый снимок
 	var agentID uuid.UUID
 	var su, ss string
 	err = s.pool.QueryRow(ctx, `
-		SELECT agent_id, scope_user_id, scope_session_id 
-		FROM agent_context_snapshots 
-		WHERE id = $1`, snapshotID).Scan(&agentID, &su, &ss)
+		SELECT agent_id, scope_user_id, scope_session_id
+		FROM agent_context_snapshots
+		WHERE id = $1 AND owner_type = $2 AND owner_id = $3`, snapshotID, ownerType, ownerID).Scan(&agentID, &su, &ss)
 	if err != nil {
 		return nil, err
 	}
-	
+
 	var suPtr, ssPtr *string
 	if su != "" {
 		suPtr = &su
@@ -364,12 +412,16 @@ func (s *SnapshotService) RollbackSnapshot(ctx context.Context, snapshotID uuid.
 	if ss != "" {
 		ssPtr = &ss
 	}
-	
+
 	return s.GetSnapshot(ctx, agentID, suPtr, ssPtr)
 }
 
 // ListSnapshots возвращает все снимки агента
 func (s *SnapshotService) ListSnapshots(ctx context.Context, agentID uuid.UUID, ownerUserID uuid.UUID) ([]Snapshot, error) {
+	if _, err := s.agentSvc.ownerAgent(ctx, agentID, ownerUserID); err != nil {
+		return nil, err
+	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, ownerUserID)
 	rows, err := s.pool.Query(ctx, `
 		SELECT s.id, s.agent_id, s.user_id, s.scope_user_id, s.scope_session_id,
 		       s.combined_context, s.total_tokens, s.max_context_tokens, s.truncated,
@@ -377,21 +429,22 @@ func (s *SnapshotService) ListSnapshots(ctx context.Context, agentID uuid.UUID, 
 		       s.created_at, s.updated_at, s.is_stale, s.stale_reason, s.version
 		FROM agent_context_snapshots s
 		JOIN agents a ON a.id = s.agent_id
-		WHERE s.agent_id = $1 AND a.user_id = $2
+		WHERE s.agent_id = $1 AND s.owner_type = $2 AND s.owner_id = $3
 		ORDER BY s.updated_at DESC`,
 		agentID,
-		ownerUserID,
+		ownerType,
+		ownerID,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var out []Snapshot
 	for rows.Next() {
 		var sn Snapshot
 		var layerDetails []byte
-		
+
 		err := rows.Scan(
 			&sn.ID, &sn.AgentID, &sn.UserID, &sn.ScopeUserID, &sn.ScopeSessionID,
 			&sn.CombinedContext, &sn.TotalTokens, &sn.MaxContextTokens, &sn.Truncated,
@@ -404,12 +457,15 @@ func (s *SnapshotService) ListSnapshots(ctx context.Context, agentID uuid.UUID, 
 		sn.LayerDetails = layerDetails
 		out = append(out, sn)
 	}
-	
+
 	return out, rows.Err()
 }
 
 // GetSnapshotHistory возвращает историю версий снимка
 func (s *SnapshotService) GetSnapshotHistory(ctx context.Context, snapshotID uuid.UUID) ([]map[string]any, error) {
+	if !s.snapshotOwnedByContext(ctx, snapshotID) {
+		return nil, ErrSnapshotNotFound
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT version, combined_context, total_tokens, layers_used, 
 		       created_at, rollback_reason
@@ -422,7 +478,7 @@ func (s *SnapshotService) GetSnapshotHistory(ctx context.Context, snapshotID uui
 		return nil, err
 	}
 	defer rows.Close()
-	
+
 	var out []map[string]any
 	for rows.Next() {
 		var v int
@@ -431,51 +487,94 @@ func (s *SnapshotService) GetSnapshotHistory(ctx context.Context, snapshotID uui
 		var layers []string
 		var created time.Time
 		var reason sql.NullString
-		
+
 		err := rows.Scan(&v, &content, &tokens, &layers, &created, &reason)
 		if err != nil {
 			continue
 		}
-		
+
 		m := map[string]any{
-			"version":     v,
-			"tokens":      tokens,
-			"layers":      len(layers),
-			"created_at":  created,
-			"preview":     content[:min(200, len(content))],
+			"version":    v,
+			"tokens":     tokens,
+			"layers":     len(layers),
+			"created_at": created,
+			"preview":    content[:min(200, len(content))],
 		}
 		if reason.Valid {
 			m["rollback_reason"] = reason.String
 		}
 		out = append(out, m)
 	}
-	
+
 	return out, rows.Err()
 }
 
 // CheckFreshness проверяет свежесть снимка
 func (s *SnapshotService) CheckFreshness(ctx context.Context, snapshotID uuid.UUID, maxAge time.Duration) (*SnapshotFreshness, error) {
+	if !s.snapshotOwnedByContext(ctx, snapshotID) {
+		return nil, ErrSnapshotNotFound
+	}
 	var updatedAt time.Time
 	err := s.pool.QueryRow(ctx, `
-		SELECT updated_at FROM agent_context_snapshots WHERE id = $1`,
+		SELECT s.updated_at
+		FROM agent_context_snapshots s
+		JOIN agents a ON a.id = s.agent_id
+		JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+		WHERE s.id = $1 AND s.owner_type = ro.owner_type
+		  AND s.owner_id = COALESCE(ro.owner_user_id, ro.owner_organization_id)
+		  AND a.user_id = ro.service_owner_id`,
 		snapshotID,
 	).Scan(&updatedAt)
-	
+
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrSnapshotNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	
+
 	age := time.Since(updatedAt)
-	
+
 	return &SnapshotFreshness{
 		IsFresh:       age <= maxAge,
 		LastUpdated:   updatedAt,
 		AgeSeconds:    int(age.Seconds()),
 		MaxAgeSeconds: int(maxAge.Seconds()),
 	}, nil
+}
+
+func (s *SnapshotService) snapshotOwnedByContext(ctx context.Context, snapshotID uuid.UUID) bool {
+	userID := agentServiceOwnerID(ctx)
+	if userID == uuid.Nil {
+		return false
+	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	var owned bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM agent_context_snapshots s
+			JOIN agents a ON a.id = s.agent_id
+			JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id
+			WHERE s.id = $1 AND s.owner_type = $2 AND s.owner_id = $3
+			  AND ro.owner_type = $2
+			  AND (($2 = 'user' AND ro.owner_user_id = $3) OR ($2 = 'organization' AND ro.owner_organization_id = $3))
+		)`, snapshotID, ownerType, ownerID).Scan(&owned)
+	return err == nil && owned
+}
+
+func agentServiceOwnerID(ctx context.Context) uuid.UUID {
+	if scope, ok := resource.ScopeFromContext(ctx); ok {
+		if scope.OwnerType == resource.OwnerOrganization && scope.ServiceOwnerID != uuid.Nil {
+			return scope.ServiceOwnerID
+		}
+		if scope.OwnerType == resource.OwnerUser && scope.OwnerID != uuid.Nil {
+			return scope.OwnerID
+		}
+	}
+	if principal, ok := auth.PrincipalFromContext(ctx); ok {
+		return principal.UserID
+	}
+	return uuid.Nil
 }
 
 func min(a, b int) int {

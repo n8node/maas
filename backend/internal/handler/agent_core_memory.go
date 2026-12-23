@@ -12,6 +12,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/agent"
 	"github.com/n8node/maas/backend/internal/auth"
+	"github.com/n8node/maas/backend/internal/memory"
 )
 
 type patchCoreMemoryBody struct {
@@ -188,6 +189,10 @@ func (h *Agents) PatchCoreMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
@@ -237,6 +242,10 @@ func (h *Agents) RollbackCoreMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}

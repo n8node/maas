@@ -37,6 +37,9 @@ func (s *Service) resolveBYOK(ctx context.Context, userID uuid.UUID) (*repositor
 }
 
 func (s *Service) userUsesBYOK(ctx context.Context, userID uuid.UUID) bool {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return false
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	return err == nil && row != nil && key != "" &&
 		strings.TrimSpace(row.BaseURL) != "" &&
@@ -46,6 +49,16 @@ func (s *Service) userUsesBYOK(ctx context.Context, userID uuid.UUID) bool {
 
 // chatForUser returns the chat client for this user (BYOK when configured and valid, else platform DB or env).
 func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter.ChatClient {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if p := s.resolvePlatformLLM(ctx); p.useDB {
+			chatModel := strings.TrimSpace(p.chatModel)
+			if chatModel == "" {
+				chatModel = "openai/gpt-4o-mini"
+			}
+			return openrouter.NewChatClientRaw(p.baseURL, p.apiKey, chatModel)
+		}
+		return s.chat
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" && strings.TrimSpace(row.ChatModel) != "" {
 		return openrouter.NewChatClientRaw(row.BaseURL, key, row.ChatModel)
@@ -62,6 +75,16 @@ func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter
 
 // embedForUser returns the embedding client for this user.
 func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openrouter.EmbeddingClient {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if p := s.resolvePlatformLLM(ctx); p.useDB {
+			emb := strings.TrimSpace(p.embeddingModel)
+			if emb == "" {
+				emb = "openai/text-embedding-3-small"
+			}
+			return openrouter.NewEmbeddingClientRaw(p.baseURL, p.apiKey, emb, openrouter.DefaultEmbedDim())
+		}
+		return s.embed
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" && strings.TrimSpace(row.EmbeddingModel) != "" {
 		return openrouter.NewEmbeddingClientRaw(row.BaseURL, key, row.EmbeddingModel, openrouter.DefaultEmbedDim())
@@ -139,6 +162,21 @@ func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID,
 // chatOverrideForLLMRole returns an explicit model id for CompleteWithModel when configured (BYOK or platform DB).
 func (s *Service) chatOverrideForLLMRole(ctx context.Context, userID uuid.UUID, role string) string {
 	role = strings.ToLower(strings.TrimSpace(role))
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		p := s.resolvePlatformLLM(ctx)
+		if !p.useDB {
+			return ""
+		}
+		switch role {
+		case "extraction":
+			return strings.TrimSpace(p.extractionModel)
+		case "compilation", "rag_synthesis":
+			return strings.TrimSpace(p.compilationModel)
+		case "reflective":
+			return strings.TrimSpace(p.reflectiveModel)
+		}
+		return ""
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" {
 		switch role {
@@ -180,6 +218,16 @@ func (s *Service) chatOverrideForLLMRole(ctx context.Context, userID uuid.UUID, 
 
 // gardenerTriageModelForCall picks the Phase 0 model for this caller context.
 func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		p := s.resolvePlatformLLM(ctx)
+		if p.useDB {
+			if model := strings.TrimSpace(p.gardenerTriage); model != "" {
+				return model
+			}
+			return strings.TrimSpace(p.chatModel)
+		}
+		return s.gardenerTriageModelResolved()
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" {
 		if g := strings.TrimSpace(row.GardenerTriageModel); g != "" {
@@ -205,6 +253,19 @@ func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UU
 
 // gardenerRefactorModelForCall picks the Phase 1 / refactor model for this caller context.
 func (s *Service) gardenerRefactorModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		p := s.resolvePlatformLLM(ctx)
+		if p.useDB {
+			if model := strings.TrimSpace(p.gardenerRefactor); model != "" {
+				return model
+			}
+			if model := strings.TrimSpace(p.gardenerTriage); model != "" {
+				return model
+			}
+			return strings.TrimSpace(p.chatModel)
+		}
+		return s.gardenerRefactorModelResolved()
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" && strings.TrimSpace(row.BaseURL) != "" {
 		if g := strings.TrimSpace(row.GardenerRefactorModel); g != "" {
@@ -239,6 +300,19 @@ func (s *Service) chatAvailableForUser(ctx context.Context, userID uuid.UUID) bo
 
 // visionModelForCall picks the multimodal document model (platform admin or BYOK).
 func (s *Service) visionModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		p := s.resolvePlatformLLM(ctx)
+		if !p.useDB {
+			return ""
+		}
+		if model := strings.TrimSpace(p.visionModel); model != "" {
+			return model
+		}
+		if model := strings.TrimSpace(p.extractionModel); model != "" {
+			return model
+		}
+		return strings.TrimSpace(p.chatModel)
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" {
 		if v := strings.TrimSpace(row.VisionModel); v != "" {
@@ -268,6 +342,12 @@ func (s *Service) visionModelForCall(ctx context.Context, userID uuid.UUID) stri
 
 // audioModelForCall picks the transcription model (platform admin or BYOK).
 func (s *Service) audioModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if p := s.resolvePlatformLLM(ctx); p.useDB {
+			return strings.TrimSpace(p.audioModel)
+		}
+		return ""
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	if err == nil && row != nil && key != "" {
 		if v := strings.TrimSpace(row.AudioModel); v != "" {

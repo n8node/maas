@@ -6,11 +6,13 @@ import { useMemo, useState } from "react";
 
 import {
   addAgentLayer,
+  agentWorkspacePath,
   billingMeRequest,
   createAgent,
   createInstance,
   deleteAgent,
   deleteInstance,
+  getLastAgentWorkspace,
   listAgents,
   listInstances,
   patchAgentLayer,
@@ -105,6 +107,7 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
   const [selected, setSelected] = useState<AgentTemplateDefinition | null>(null);
   const [provisioningTemplateId, setProvisioningTemplateId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [canManageWorkspace, setCanManageWorkspace] = useState(true);
 
   const allCategories = useMemo(() => Object.keys(AGENT_TEMPLATE_CATEGORY_LABELS) as AgentTemplateCategory[], []);
 
@@ -136,7 +139,7 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
   }, [allCategories.length]);
 
   async function provisionTemplate(template: AgentTemplateDefinition) {
-    if (!token || provisioningTemplateId) return;
+    if (!token || provisioningTemplateId || !canManageWorkspace) return;
 
     setProvisioningTemplateId(template.id);
     setError(null);
@@ -144,18 +147,27 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
     let createdAgentId: string | null = null;
     const createdInstanceIds: string[] = [];
     try {
-      const [instances, agents, billing] = await Promise.all([
+      const [instances, agents] = await Promise.all([
         listInstances(token),
         listAgents(token),
-        billingMeRequest(token),
       ]);
+      const workspace = getLastAgentWorkspace();
+      setCanManageWorkspace(workspace?.type !== "organization" || (workspace.can_manage && workspace.can_create));
+      if (workspace?.type === "organization" && !workspace.can_create) {
+        throw new Error("This organization workspace cannot create agents on its current plan.");
+      }
+      if (workspace?.type === "organization" && !workspace.billing_available) {
+        throw new Error("Organization billing is unavailable; an owner or admin must assign a plan before provisioning templates.");
+      }
+      const billing = workspace?.type === "organization" ? null : await billingMeRequest(token);
 
       const poolByType = assignStandaloneByType(instances, agents);
       const requiredTypes = [...new Set(template.layers.map((layer) => layer.memoryType))];
 
-      const plan = billing.plan;
+      const plan = workspace?.type === "organization" ? workspace.plan : billing?.plan;
       const allowedTypes = new Set((plan?.allowed_memory_types ?? []).map((item) => item.toLowerCase()));
       const blocked = requiredTypes.filter((memoryType) => allowedTypes.size > 0 && !allowedTypes.has(memoryType));
+      if (plan?.reflective_enabled === false && requiredTypes.includes("reflective")) blocked.push("reflective");
       if (blocked.length > 0) {
         throw new Error(
           `Template requires memory types not available on your plan: ${blocked.map((item) => MEMORY_STYLE[item].label).join(", ")}`,
@@ -224,7 +236,7 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
       }
 
       onAgentsChanged?.();
-      router.push(`/agents/${createdAgentId}`);
+      router.push(agentWorkspacePath(`/${createdAgentId}`));
     } catch (e) {
       if (createdAgentId) {
         try {
@@ -254,7 +266,7 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
     <div className="min-h-0 flex-1 bg-[#efefec]">
       <header className="sticky top-0 z-10 flex h-12 items-center justify-between border-b border-[#e2e2de] bg-[#efefec] px-7">
         <div className="flex items-center gap-2 text-[13px]">
-          <Link href="/agents" className="text-[#6b6b65] hover:text-[#1a1a18]">
+          <Link href={agentWorkspacePath()} className="text-[#6b6b65] hover:text-[#1a1a18]">
             Agents
           </Link>
           <span className="text-[#9b9b93]">›</span>
@@ -262,13 +274,13 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
         </div>
         <div className="flex items-center gap-2">
           <Link
-            href="/agents/new"
+            href={agentWorkspacePath("/new")}
             className="rounded-md border border-[#e2e2de] bg-white px-3 py-1.5 text-[12.5px] text-[#6b6b65] hover:bg-[#eaeae6]"
           >
             Build from scratch
           </Link>
           <Link
-            href="/agents/new"
+            href={agentWorkspacePath("/new")}
             className="inline-flex items-center gap-1.5 rounded-md bg-[#1a1a18] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-85"
           >
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="white" strokeWidth="2" aria-hidden>
@@ -443,7 +455,7 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
                       </button>
                       <button
                         type="button"
-                        disabled={isProvisioning || provisioningTemplateId != null}
+                        disabled={!canManageWorkspace || isProvisioning || provisioningTemplateId != null}
                         onClick={() => void provisionTemplate(template)}
                         className="rounded-md bg-[#1a1a18] px-3 py-1 text-[12px] font-medium text-white hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45"
                       >
@@ -544,7 +556,7 @@ export function AgentTemplatesCatalog({ token, onAgentsChanged }: Props) {
               <button
                 type="button"
                 onClick={() => void provisionTemplate(selected)}
-                disabled={provisioningTemplateId != null}
+                disabled={!canManageWorkspace || provisioningTemplateId != null}
                 className="rounded-md bg-[#1a1a18] px-3.5 py-1.5 text-[13px] font-medium text-white hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {provisioningTemplateId === selected.id ? "Creating…" : "Use this template →"}

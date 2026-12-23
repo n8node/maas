@@ -14,6 +14,7 @@ import (
 	"github.com/n8node/maas/backend/internal/agent"
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/memory"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 type Agents struct {
@@ -75,7 +76,45 @@ func (h *Agents) List(w http.ResponseWriter, r *http.Request) {
 		row["layers"] = layersOut
 		out = append(out, row)
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"agents": out}})
+	data := map[string]any{"agents": out}
+	if scope, ok := resource.ScopeFromContext(r.Context()); ok {
+		canManage := scope.OwnerType != resource.OwnerOrganization || scope.Role == "owner" || scope.Role == "admin"
+		workspace := map[string]any{
+			"type":       string(scope.OwnerType),
+			"id":         scope.OwnerID.String(),
+			"role":       scope.Role,
+			"can_manage": canManage,
+			"can_create": canManage,
+		}
+		if scope.OwnerType == resource.OwnerOrganization {
+			plan, planErr := h.svc.WorkspacePlan(r.Context(), p.UserID)
+			if planErr != nil {
+				workspace["billing_available"] = false
+			} else if plan != nil {
+				workspace["billing_available"] = true
+				workspace["plan"] = map[string]any{
+					"name": plan.Name, "max_agents": plan.MaxAgents,
+					"max_instances": plan.MaxInstances, "allowed_memory_types": plan.AllowedMemoryTypes,
+					"reflective_enabled": plan.ReflectiveEnabled,
+				}
+				workspace["plan_name"] = plan.Name
+				workspace["plan_slug"] = plan.Slug
+				workspace["can_create"] = canManage && (plan.MaxAgents >= 100000 || len(list) < plan.MaxAgents)
+			}
+			if planErr != nil || plan == nil {
+				workspace["can_create"] = false
+			}
+			workspace["billing_available"] = planErr == nil && plan != nil
+			if queries, queryErr := h.svc.WorkspaceAgentQueryCount(r.Context(), p.UserID); queryErr == nil {
+				workspace["queries_last_24h"] = queries
+			}
+		}
+		data["workspace"] = workspace
+	}
+	if agentScope, ok := resource.ScopeFromContext(r.Context()); ok && agentScope.OwnerType == resource.OwnerOrganization {
+		data["can_manage"] = agentScope.Role == "owner" || agentScope.Role == "admin"
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": data})
 }
 
 type createAgentBody struct {
@@ -122,6 +161,10 @@ func (h *Agents) Create(w http.ResponseWriter, r *http.Request) {
 	id, err := h.svc.Create(r.Context(), p.UserID, body.Name, body.Description, cfgJSON)
 	if errors.Is(err, agent.ErrLimitReached) {
 		WriteError(w, http.StatusForbidden, "LIMIT_REACHED", err.Error())
+		return
+	}
+	if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
 		return
 	}
 	if err != nil {
@@ -179,6 +222,11 @@ func (h *Agents) Get(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	data := agentRow(*a)
+	if scope, ok := resource.ScopeFromContext(r.Context()); ok && scope.OwnerType == resource.OwnerOrganization {
+		data["owner_type"] = string(resource.OwnerOrganization)
+		data["owner_id"] = scope.OwnerID.String()
+		data["can_manage"] = scope.Role == "owner" || scope.Role == "admin"
+	}
 	data["layers"] = layersOut
 	WriteJSON(w, http.StatusOK, map[string]any{"data": data})
 }
@@ -230,6 +278,10 @@ func (h *Agents) Patch(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
 			return
 		}
+		if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+			return
+		}
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
@@ -265,6 +317,10 @@ func (h *Agents) Delete(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.Delete(r.Context(), id, p.UserID); err != nil {
 		if errors.Is(err, agent.ErrNotFound) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+			return
+		}
+		if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
 			return
 		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
@@ -315,6 +371,10 @@ func (h *Agents) AddLayer(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusConflict, "CONFLICT", err.Error())
 		case errors.Is(err, agent.ErrInstanceBusy):
 			WriteError(w, http.StatusConflict, "CONFLICT", err.Error())
+		case errors.Is(err, memory.ErrOrganizationPermissionDenied):
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		case errors.Is(err, memory.ErrInvalidType):
+			WriteError(w, http.StatusForbidden, "MEMORY_TYPE_NOT_ALLOWED", err.Error())
 		default:
 			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		}
@@ -346,6 +406,10 @@ func (h *Agents) RemoveLayer(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.RemoveLayer(r.Context(), aid, p.UserID, iid); err != nil {
 		if errors.Is(err, agent.ErrNotFound) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "agent not found")
+			return
+		}
+		if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
 			return
 		}
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", err.Error())
@@ -386,6 +450,10 @@ func (h *Agents) PatchLayer(w http.ResponseWriter, r *http.Request) {
 	if err := h.svc.PatchLayer(r.Context(), aid, p.UserID, iid, body.Enabled); err != nil {
 		if errors.Is(err, agent.ErrNotFound) {
 			WriteError(w, http.StatusNotFound, "NOT_FOUND", "layer not found")
+			return
+		}
+		if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
 			return
 		}
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
@@ -1223,6 +1291,8 @@ func agentRow(a agent.Agent) map[string]any {
 	}
 	return map[string]any{
 		"id":          a.ID.String(),
+		"owner_type":  a.OwnerType,
+		"owner_id":    a.OwnerID.String(),
 		"name":        a.Name,
 		"description": a.Description,
 		"config":      cfg,

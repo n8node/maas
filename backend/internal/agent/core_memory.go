@@ -87,6 +87,7 @@ func (s *Service) coreWorkingInstance(ctx context.Context, agentID, userID uuid.
 	if err != nil {
 		return uuid.Nil, err
 	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	var workingID uuid.UUID
 	err = s.pool.QueryRow(ctx, `
 		SELECT al.instance_id
@@ -94,10 +95,12 @@ func (s *Service) coreWorkingInstance(ctx context.Context, agentID, userID uuid.
 		JOIN memory_instances mi ON mi.id = al.instance_id
 		WHERE al.agent_id = $1
 		  AND mi.user_id = $2
+		  AND EXISTS (SELECT 1 FROM resource_ownership agent_owner WHERE agent_owner.resource_type = 'agent' AND agent_owner.resource_id = al.agent_id AND agent_owner.owner_type = $3 AND (($3 = 'user' AND agent_owner.owner_user_id = $4) OR ($3 = 'organization' AND agent_owner.owner_organization_id = $4)))
+		  AND EXISTS (SELECT 1 FROM resource_ownership instance_owner WHERE instance_owner.resource_type = 'memory_instance' AND instance_owner.resource_id = mi.id AND instance_owner.owner_type = $3 AND (($3 = 'user' AND instance_owner.owner_user_id = $4) OR ($3 = 'organization' AND instance_owner.owner_organization_id = $4)))
 		  AND lower(mi.memory_type) = 'working'
 		ORDER BY al.priority ASC, al.created_at ASC
 		LIMIT 1`,
-		agentID, userID,
+		agentID, userID, ownerType, ownerID,
 	).Scan(&workingID)
 	if err == pgx.ErrNoRows {
 		return uuid.Nil, ErrCoreMemoryWorkingLayerMissing
@@ -483,6 +486,9 @@ func (s *Service) logCoreMemoryAction(ctx context.Context, workingInstanceID uui
 }
 
 func (s *Service) UpdateCoreMemorySection(ctx context.Context, agentID, ownerUserID uuid.UUID, scopeUserID, section, content, reason string) (*CoreMemoryDetail, error) {
+	if err := requireAgentManager(ctx); err != nil {
+		return nil, err
+	}
 	scopeUserID = strings.TrimSpace(scopeUserID)
 	section = strings.TrimSpace(section)
 	if scopeUserID == "" {
@@ -528,6 +534,9 @@ func (s *Service) UpdateCoreMemorySection(ctx context.Context, agentID, ownerUse
 }
 
 func (s *Service) RollbackCoreMemory(ctx context.Context, agentID, ownerUserID uuid.UUID, scopeUserID, snapshotKey, reason string) (*CoreMemoryDetail, error) {
+	if err := requireAgentManager(ctx); err != nil {
+		return nil, err
+	}
 	scopeUserID = strings.TrimSpace(scopeUserID)
 	snapshotKey = strings.TrimSpace(snapshotKey)
 	if scopeUserID == "" {

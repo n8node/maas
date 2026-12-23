@@ -26,11 +26,11 @@ const (
 
 // AgentChat is a persisted dashboard chat thread for an agent.
 type AgentChat struct {
-	ID            uuid.UUID `json:"id"`
-	AgentID       uuid.UUID `json:"agent_id"`
-	UserID        uuid.UUID `json:"user_id"`
-	Title         string    `json:"title"`
-	ScopeUserID   *string   `json:"scope_user_id,omitempty"`
+	ID           uuid.UUID `json:"id"`
+	AgentID      uuid.UUID `json:"agent_id"`
+	UserID       uuid.UUID `json:"user_id"`
+	Title        string    `json:"title"`
+	ScopeUserID  *string   `json:"scope_user_id,omitempty"`
 	CreatedAt    string    `json:"created_at"`
 	UpdatedAt    string    `json:"updated_at"`
 	MessageCount int       `json:"message_count"`
@@ -191,12 +191,13 @@ func (s *Service) CreateAgentChat(ctx context.Context, agentID, userID uuid.UUID
 		return uuid.Nil, err
 	}
 	t := strings.TrimSpace(title)
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	var id uuid.UUID
 	err := s.pool.QueryRow(ctx, `
-		INSERT INTO agent_chats (agent_id, user_id, title, scope_user_id)
-		VALUES ($1,$2,$3,$4)
+		INSERT INTO agent_chats (agent_id, user_id, title, scope_user_id, owner_type, owner_id)
+		VALUES ($1,$2,$3,$4,$5,$6)
 		RETURNING id`,
-		agentID, userID, t, scopeUser,
+		agentID, userID, t, scopeUser, ownerType, ownerID,
 	).Scan(&id)
 	return id, err
 }
@@ -206,13 +207,14 @@ func (s *Service) ListAgentChats(ctx context.Context, agentID, userID uuid.UUID)
 	if _, err := s.ownerAgent(ctx, agentID, userID); err != nil {
 		return nil, err
 	}
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	rows, err := s.pool.Query(ctx, `
 		SELECT c.id, c.agent_id, c.user_id, c.title, c.scope_user_id, c.created_at, c.updated_at,
 			(SELECT COUNT(*)::int FROM agent_chat_messages m WHERE m.chat_id = c.id) AS message_count
 		FROM agent_chats c
-		WHERE c.agent_id = $1 AND c.user_id = $2
+		WHERE c.agent_id = $1 AND c.owner_type = $2 AND c.owner_id = $3
 		ORDER BY c.updated_at DESC`,
-		agentID, userID,
+		agentID, ownerType, ownerID,
 	)
 	if err != nil {
 		return nil, err
@@ -236,10 +238,11 @@ func (s *Service) ListAgentChats(ctx context.Context, agentID, userID uuid.UUID)
 
 func (s *Service) ownerChat(ctx context.Context, chatID, agentID, userID uuid.UUID) (*string, error) {
 	var su *string
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	err := s.pool.QueryRow(ctx, `
 		SELECT scope_user_id FROM agent_chats
-		WHERE id = $1 AND agent_id = $2 AND user_id = $3`,
-		chatID, agentID, userID,
+		WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`,
+		chatID, agentID, ownerType, ownerID,
 	).Scan(&su)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrChatNotFound
@@ -249,9 +252,10 @@ func (s *Service) ownerChat(ctx context.Context, chatID, agentID, userID uuid.UU
 
 // DeleteAgentChat removes a chat and its messages.
 func (s *Service) DeleteAgentChat(ctx context.Context, agentID, userID, chatID uuid.UUID) error {
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	tag, err := s.pool.Exec(ctx, `
-		DELETE FROM agent_chats WHERE id = $1 AND agent_id = $2 AND user_id = $3`,
-		chatID, agentID, userID,
+		DELETE FROM agent_chats WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`,
+		chatID, agentID, ownerType, ownerID,
 	)
 	if err != nil {
 		return err
@@ -267,11 +271,16 @@ func (s *Service) ClearAgentChatMessages(ctx context.Context, agentID, userID, c
 	if _, err := s.ownerChat(ctx, chatID, agentID, userID); err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM agent_chat_messages WHERE chat_id = $1`, chatID)
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	_, err := s.pool.Exec(ctx, `
+		DELETE FROM agent_chat_messages m
+		USING agent_chats c
+		WHERE m.chat_id = c.id AND c.id = $1 AND c.agent_id = $2
+		  AND c.owner_type = $3 AND c.owner_id = $4`, chatID, agentID, ownerType, ownerID)
 	if err != nil {
 		return err
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1`, chatID)
+	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`, chatID, agentID, ownerType, ownerID)
 	return nil
 }
 
@@ -340,6 +349,7 @@ func (s *Service) SaveChatTurnToEpisode(ctx context.Context, agentID, userID, ch
 	}
 
 	now := time.Now().UTC().Format(rfc3339Nano)
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	_, _ = s.pool.Exec(ctx, `
 		UPDATE agent_chat_messages
 		SET meta = jsonb_set(
@@ -349,10 +359,11 @@ func (s *Service) SaveChatTurnToEpisode(ctx context.Context, agentID, userID, ch
 			),
 			'{manual_episode_saved_at}', to_jsonb($4::text), true
 		)
-		WHERE chat_id = $1 AND id = $2`,
-		chatID, assistantMessageID, userMsgID, now,
+		WHERE chat_id = $1 AND id = $2
+		  AND EXISTS (SELECT 1 FROM agent_chats c WHERE c.id = agent_chat_messages.chat_id AND c.agent_id = $5 AND c.owner_type = $6 AND c.owner_id = $7)`,
+		chatID, assistantMessageID, userMsgID, now, agentID, ownerType, ownerID,
 	)
-	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1`, chatID)
+	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`, chatID, agentID, ownerType, ownerID)
 
 	return &ManualEpisodeSaveResult{
 		AssistantMessageID: assistantMessageID,
@@ -433,9 +444,10 @@ func (s *Service) loadRecentChatTurns(ctx context.Context, chatID uuid.UUID) ([]
 	return out, rows.Err()
 }
 
-func (s *Service) maybeSetChatTitle(ctx context.Context, chatID uuid.UUID, firstUserText string) {
+func (s *Service) maybeSetChatTitle(ctx context.Context, agentID, userID, chatID uuid.UUID, firstUserText string) {
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	var title string
-	err := s.pool.QueryRow(ctx, `SELECT title FROM agent_chats WHERE id = $1`, chatID).Scan(&title)
+	err := s.pool.QueryRow(ctx, `SELECT title FROM agent_chats WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`, chatID, agentID, ownerType, ownerID).Scan(&title)
 	if err != nil || strings.TrimSpace(title) != "" {
 		return
 	}
@@ -443,7 +455,7 @@ func (s *Service) maybeSetChatTitle(ctx context.Context, chatID uuid.UUID, first
 	if t == "" {
 		return
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET title = $2, updated_at = now() WHERE id = $1`, chatID, t)
+	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET title = $2, updated_at = now() WHERE id = $1 AND agent_id = $3 AND owner_type = $4 AND owner_id = $5`, chatID, t, agentID, ownerType, ownerID)
 }
 
 func writeAfterChatTurn(ctx context.Context, s *Service, agentID, userID uuid.UUID, layers []LayerDetail, userText, assistantText string, scope *string, chatID uuid.UUID, userStarred bool) []map[string]any {
@@ -641,7 +653,7 @@ func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID
 	if err != nil {
 		return nil, err
 	}
-	s.maybeSetChatTitle(ctx, chatID, userText)
+	s.maybeSetChatTitle(ctx, agentID, userID, chatID, userText)
 
 	layers, err := func() ([]LayerDetail, error) {
 		_, ly, e := s.GetWithLayers(ctx, agentID, userID)
@@ -704,7 +716,8 @@ func (s *Service) PostAgentChatTurn(ctx context.Context, agentID, userID, chatID
 	if err != nil {
 		return nil, err
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1`, chatID)
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
+	_, _ = s.pool.Exec(ctx, `UPDATE agent_chats SET updated_at = now() WHERE id = $1 AND agent_id = $2 AND owner_type = $3 AND owner_id = $4`, chatID, agentID, ownerType, ownerID)
 
 	s.recordAgentQuery(ctx, userID, agentID, tokLLM, "agent_chat", false)
 

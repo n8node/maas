@@ -36,12 +36,22 @@ function scopedWorkspaceInit(init?: RequestInit): RequestInit | undefined {
   return { ...init, headers };
 }
 
+function scopedAgentsInit(init?: RequestInit): RequestInit | undefined {
+  const organizationID = workspaceOrganizationID();
+  if (!organizationID) return init;
+  const headers = new Headers(init?.headers);
+  headers.set("X-Organization-ID", organizationID);
+  return { ...init, headers };
+}
+
 // Apply the active workspace to every shared Instances API operation, including
 // nested memory panels and requests using XMLHttpRequest for upload progress.
 const fetch: typeof globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
   if (url.startsWith(`${API_BASE}/billing/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
+  if (url.startsWith(`${API_BASE}/agents/`) || url === `${API_BASE}/agents`) return globalThis.fetch(input, scopedAgentsInit(init));
+  if (url.startsWith(`${API_BASE}/snapshots/`)) return globalThis.fetch(input, scopedAgentsInit(init));
   return globalThis.fetch(input, init);
 };
 
@@ -448,6 +458,7 @@ export type OrganizationDTO = {
   role: "owner" | "admin" | "member" | string;
   status: string;
   member_count: number;
+  resource_counts?: { instances: number; agents: number; files: number };
   max_members_per_organization: number;
   plan_name?: string;
   created_by?: string;
@@ -934,8 +945,38 @@ export type AgentDTO = {
   status: string;
   created_at: string;
   updated_at: string;
+  owner_type?: "user" | "organization";
+  owner_id?: string;
   layers?: AgentLayerDTO[];
 };
+
+export type AgentWorkspaceDTO = {
+  type: "user" | "organization";
+  id: string;
+  role: string;
+  can_manage: boolean;
+  can_create: boolean;
+  billing_available?: boolean;
+  plan_name?: string;
+  plan_slug?: string;
+  plan?: Pick<PlanDTO, "name" | "slug" | "max_agents" | "max_instances" | "allowed_memory_types" | "reflective_enabled">;
+  queries_last_24h?: number;
+};
+
+let lastAgentWorkspace: AgentWorkspaceDTO | null = null;
+
+export function getLastAgentWorkspace(): AgentWorkspaceDTO | null {
+  return lastAgentWorkspace;
+}
+
+export function agentWorkspacePath(suffix = ""): string {
+  const organizationID = workspaceOrganizationID();
+  return organizationID ? `/organizations/${encodeURIComponent(organizationID)}/agents${suffix}` : `/agents${suffix}`;
+}
+
+export function agentWorkspaceState(): AgentWorkspaceDTO | null {
+  return lastAgentWorkspace;
+}
 
 export type AgentHealthLayerDTO = {
   instance_id: string;
@@ -1012,10 +1053,11 @@ export async function listAgents(token: string): Promise<AgentDTO[]> {
   const res = await fetch(`${API_BASE}/agents`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  const data = (await parseJson(res)) as { data?: { agents?: AgentDTO[] } } & Partial<ApiErrBody>;
+  const data = (await parseJson(res)) as { data?: { agents?: AgentDTO[]; workspace?: AgentWorkspaceDTO } } & Partial<ApiErrBody>;
   if (!res.ok) {
     throw new Error(data.error?.message ?? "Could not load agents");
   }
+  lastAgentWorkspace = data.data?.workspace ?? null;
   return Array.isArray(data.data?.agents) ? data.data!.agents! : [];
 }
 

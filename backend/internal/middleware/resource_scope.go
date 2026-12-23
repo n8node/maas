@@ -91,6 +91,8 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				}
 				if scope.OwnerType == resource.OwnerOrganization {
 					if !canOperateOnInstance(r.Method, r.URL.Path, scope.Role) {
+						writeJSONErr(w, http.StatusForbidden, "FORBIDDEN", "your organization role cannot perform this operation")
+						return
 					}
 				}
 			}

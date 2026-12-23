@@ -7,13 +7,17 @@ import clsx from "clsx";
 
 import {
   addAgentLayer,
+  agentWorkspacePath,
   billingMeRequest,
   createAgent,
   deleteAgent,
+  getLastAgentWorkspace,
   listAgents,
   listInstances,
+  instanceWorkspacePath,
   patchAgentLayer,
   type MemoryInstanceDTO,
+  type AgentDTO,
 } from "@/lib/api";
 
 type Step = 1 | 2 | 3 | 4;
@@ -283,6 +287,9 @@ export function NewAgentWizard({ token }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [agentCount, setAgentCount] = useState(0);
   const [agentCap, setAgentCap] = useState<number>(1);
+  const [workspaceCanCreate, setWorkspaceCanCreate] = useState(true);
+  const [workspaceMemoryTypes, setWorkspaceMemoryTypes] = useState<string[] | null>(null);
+  const [workspaceReflectiveEnabled, setWorkspaceReflectiveEnabled] = useState<boolean | null>(null);
 
   const loadInstances = useCallback(async () => {
     if (!token) return;
@@ -296,9 +303,15 @@ export function NewAgentWizard({ token }: Props) {
 
   const loadAgentLimits = useCallback(async () => {
     if (!token) return;
-    const [ag, bill] = await Promise.all([listAgents(token).catch(() => []), billingMeRequest(token).catch(() => null)]);
+    const ag = await listAgents(token).catch(() => []);
+    const workspace = getLastAgentWorkspace();
+    const isOrganization = workspace?.type === "organization";
+    const billing = isOrganization ? null : await billingMeRequest(token).catch(() => null);
     setAgentCount(Array.isArray(ag) ? ag.length : 0);
-    const planMaxAgents = bill?.plan?.max_agents;
+    setWorkspaceCanCreate(isOrganization ? workspace.can_create : true);
+    setWorkspaceMemoryTypes(isOrganization ? workspace.plan?.allowed_memory_types ?? null : null);
+    setWorkspaceReflectiveEnabled(isOrganization ? workspace.plan?.reflective_enabled ?? false : null);
+    const planMaxAgents = isOrganization ? workspace.plan?.max_agents : billing?.plan?.max_agents;
     setAgentCap(typeof planMaxAgents === "number" && planMaxAgents > 0 ? planMaxAgents : 1);
   }, [token]);
 
@@ -449,6 +462,12 @@ export function NewAgentWizard({ token }: Props) {
     return missing;
   }, [selfEditingCapable, hasWorking, hasEpisodic, hasArchival]);
 
+  const allowedTypes = useMemo(() => new Set((workspaceMemoryTypes ?? []).map((type) => type.toLowerCase())), [workspaceMemoryTypes]);
+  const hasPlanBlockedLayer = useMemo(() => workspaceMemoryTypes !== null && stack.some((layer) =>
+    (allowedTypes.size > 0 && !allowedTypes.has(layer.memoryType.toLowerCase())) ||
+    (layer.memoryType.toLowerCase() === "reflective" && workspaceReflectiveEnabled === false),
+  ), [workspaceMemoryTypes, workspaceReflectiveEnabled, stack, allowedTypes]);
+
   const canContinue = useMemo(() => {
     if (step === 1) return name.trim().length > 0;
     if (step === 2) return stack.length > 0;
@@ -457,10 +476,10 @@ export function NewAgentWizard({ token }: Props) {
   }, [step, name, stack.length, selfEditOk]);
 
   const canCreate = useMemo(
-    () => name.trim().length > 0 && stack.length > 0 && selfEditOk && (agentCap >= 100000 || agentCount < agentCap),
-    [name, stack.length, selfEditOk, agentCap, agentCount],
+    () => workspaceCanCreate && !hasPlanBlockedLayer && name.trim().length > 0 && stack.length > 0 && selfEditOk && (agentCap >= 100000 || agentCount < agentCap),
+    [workspaceCanCreate, hasPlanBlockedLayer, name, stack.length, selfEditOk, agentCap, agentCount],
   );
-  const reachedAgentLimit = agentCap < 100000 && agentCount >= agentCap;
+  const reachedAgentLimit = !workspaceCanCreate || (agentCap < 100000 && agentCount >= agentCap);
 
   function nextStep() {
     setErr(null);
@@ -551,7 +570,7 @@ export function NewAgentWizard({ token }: Props) {
           await patchAgentLayer(token, agentId, layer.instanceId, { enabled: false });
         }
       }
-      router.push(`/agents/${agentId}`);
+      router.push(agentWorkspacePath(`/${agentId}`));
     } catch (e) {
       if (createdAgentId) {
         try {
@@ -813,7 +832,7 @@ export function NewAgentWizard({ token }: Props) {
                   })}
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
-                  <Link href="/instances/new" className="font-medium text-accent hover:underline">
+                  <Link href={instanceWorkspacePath("/new")} className="font-medium text-accent hover:underline">
                     + Create new instance first →
                   </Link>
                   <span className="text-[11px] text-subtle">or attach an existing one above</span>

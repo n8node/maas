@@ -197,13 +197,19 @@ type agentLayerRow struct {
 }
 
 func (s *ContextService) loadAgentLayers(ctx context.Context, agentID uuid.UUID, userID uuid.UUID) ([]agentLayerRow, error) {
+	ownerType, ownerID := workspaceAgentOwner(ctx, userID)
 	rows, err := s.db.Query(ctx, `
 		SELECT al.instance_id, mi.memory_type, al.role, al.priority, al.enabled
 		FROM agent_layers al
 		JOIN memory_instances mi ON mi.id = al.instance_id
+		JOIN resource_ownership agent_owner ON agent_owner.resource_type = 'agent' AND agent_owner.resource_id = al.agent_id
+		JOIN resource_ownership instance_owner ON instance_owner.resource_type = 'memory_instance' AND instance_owner.resource_id = mi.id
 		WHERE al.agent_id = $1 AND mi.user_id = $2 AND mi.status != 'deleted'
+		  AND agent_owner.owner_type = $3 AND instance_owner.owner_type = $3
+		  AND (($3 = 'user' AND agent_owner.owner_user_id = $4 AND instance_owner.owner_user_id = $4)
+		       OR ($3 = 'organization' AND agent_owner.owner_organization_id = $4 AND instance_owner.owner_organization_id = $4))
 		ORDER BY al.priority ASC, al.created_at ASC
-	`, agentID, userID)
+	`, agentID, userID, ownerType, ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("load agent layers: %w", err)
 	}

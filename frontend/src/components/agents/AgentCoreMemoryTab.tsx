@@ -18,6 +18,7 @@ import {
 type Props = {
   token: string;
   agentId: string;
+  canManage: boolean;
 };
 
 type ViewMode = "sections" | "xml" | "raw";
@@ -86,7 +87,7 @@ function parseSnapshotLabel(key: string): string {
   return `${d}.${m}.${y} ${hh}:${mm}Z`;
 }
 
-export function AgentCoreMemoryTab({ token, agentId }: Props) {
+export function AgentCoreMemoryTab({ token, agentId, canManage }: Props) {
   const [users, setUsers] = useState<AgentCoreMemoryUserDTO[]>([]);
   const [stats, setStats] = useState<AgentCoreMemoryUsersStatsDTO>({
     users_with_core: 0,
@@ -309,14 +310,14 @@ export function AgentCoreMemoryTab({ token, agentId }: Props) {
               last updated {fmtDateTime(detail?.updated_at)} · {detail?.user_ops_total ?? 0} core ops
             </span>
             <div className="ml-auto flex items-center gap-2">
-              <button
+              {canManage ? <button
                 type="button"
                 disabled={!detail || detail.snapshots.length === 0 || busy}
                 onClick={() => setShowRollback(true)}
                 className="rounded-[5px] border border-[#f09595] bg-[#fcebeb] px-2.5 py-1 text-[11px] text-[#a32d2d] hover:bg-[#fee2e2] disabled:opacity-50"
               >
                 Rollback
-              </button>
+              </button> : null}
               <button
                 type="button"
                 disabled={!xmlPreview}
@@ -385,7 +386,7 @@ export function AgentCoreMemoryTab({ token, agentId }: Props) {
                         >
                           {value.trim() ? "has data" : "empty"}
                         </span>
-                        <button
+                        {canManage ? <button
                           type="button"
                           onClick={() => {
                             setEditingSection(section);
@@ -394,7 +395,7 @@ export function AgentCoreMemoryTab({ token, agentId }: Props) {
                           className="rounded px-2 py-[2px] text-[11px] text-subtle hover:bg-bg3 hover:text-ink"
                         >
                           Edit
-                        </button>
+                        </button> : null}
                       </div>
                       <div className="px-3 py-3">
                         {!isEditing ? (
@@ -405,7 +406,7 @@ export function AgentCoreMemoryTab({ token, agentId }: Props) {
                               No current value. Agent will populate this section during next session.
                             </div>
                           )
-                        ) : (
+                        ) : canManage ? (
                           <div>
                             <textarea
                               value={editDraft}
@@ -436,6 +437,10 @@ export function AgentCoreMemoryTab({ token, agentId }: Props) {
                               </div>
                             </div>
                           </div>
+                        ) : value.trim() ? (
+                          <pre className="whitespace-pre-wrap font-mono text-[12px] leading-6 text-ink">{value}</pre>
+                        ) : (
+                          <div className="text-[12px] italic text-subtle">No current value. Agent will populate this section during next session.</div>
                         )}
                       </div>
                     </div>
@@ -512,7 +517,7 @@ export function AgentCoreMemoryTab({ token, agentId }: Props) {
         </aside>
       </div>
 
-      {showRollback ? (
+      {showRollback && canManage ? (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/25 p-4">
           <div className="w-full max-w-[420px] rounded-[12px] border border-border bg-bg p-5">
             <div className="mb-1 text-[14px] font-medium">Rollback core memory</div>

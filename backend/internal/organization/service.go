@@ -35,18 +35,19 @@ var (
 )
 
 type Organization struct {
-	ID                        uuid.UUID  `json:"id"`
-	CreatedBy                 *uuid.UUID `json:"created_by,omitempty"`
-	Name                      string     `json:"name"`
-	Description               string     `json:"description"`
-	Website                   string     `json:"website"`
-	Role                      string     `json:"role"`
-	Status                    string     `json:"status"`
-	MemberCount               int        `json:"member_count"`
-	MaxMembersPerOrganization int        `json:"max_members_per_organization"`
-	PlanName                  string     `json:"plan_name"`
-	CreatedAt                 time.Time  `json:"created_at"`
-	UpdatedAt                 time.Time  `json:"updated_at"`
+	ID                        uuid.UUID           `json:"id"`
+	CreatedBy                 *uuid.UUID          `json:"created_by,omitempty"`
+	Name                      string              `json:"name"`
+	Description               string              `json:"description"`
+	Website                   string              `json:"website"`
+	Role                      string              `json:"role"`
+	Status                    string              `json:"status"`
+	MemberCount               int                 `json:"member_count"`
+	ResourceCounts            AdminResourceCounts `json:"resource_counts"`
+	MaxMembersPerOrganization int                 `json:"max_members_per_organization"`
+	PlanName                  string              `json:"plan_name"`
+	CreatedAt                 time.Time           `json:"created_at"`
+	UpdatedAt                 time.Time           `json:"updated_at"`
 }
 
 type Access struct {
@@ -271,11 +272,14 @@ func (s *Service) Get(ctx context.Context, userID, organizationID uuid.UUID) (*O
 		       COALESCE((SELECT p.max_members_per_organization
 		                 FROM subscriptions sub JOIN plans p ON p.id = sub.plan_id
 		                 WHERE sub.owner_type = 'organization' AND sub.owner_id = o.id AND sub.status = 'active' LIMIT 1), 0),
+		       (SELECT COUNT(*)::int FROM resource_ownership ro WHERE ro.resource_type = 'memory_instance' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
+		       (SELECT COUNT(*)::int FROM resource_ownership ro WHERE ro.resource_type = 'agent' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
+		       (SELECT COUNT(*)::int FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id WHERE ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
 		       o.created_at, o.updated_at,
 		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
 		FROM organization_members om JOIN organizations o ON o.id = om.organization_id
 		WHERE om.user_id = $1 AND o.id = $2 AND o.status = 'active'`, userID, organizationID).
-		Scan(&org.ID, &org.CreatedBy, &org.Name, &org.Description, &org.Website, &org.Role, &org.Status, &org.MemberCount, &org.MaxMembersPerOrganization, &org.CreatedAt, &org.UpdatedAt, &org.PlanName)
+		Scan(&org.ID, &org.CreatedBy, &org.Name, &org.Description, &org.Website, &org.Role, &org.Status, &org.MemberCount, &org.MaxMembersPerOrganization, &org.ResourceCounts.Instances, &org.ResourceCounts.Agents, &org.ResourceCounts.Files, &org.CreatedAt, &org.UpdatedAt, &org.PlanName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}

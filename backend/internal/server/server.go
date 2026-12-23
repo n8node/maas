@@ -208,7 +208,7 @@ func New(opts Options) http.Handler {
 
 		r.With(authRoute).Get("/platform/graph-extract-system-prompt", instH.GraphPlatformExtractPrompt)
 
-		r.With(authRoute).Route("/agents", func(r chi.Router) {
+		r.With(authRoute, appmw.AgentWorkspaceScope(opts.Pool)).Route("/agents", func(r chi.Router) {
 			r.Get("/", agentsH.List)
 			r.Post("/", agentsH.Create)
 			r.Get("/{id}", agentsH.Get)
@@ -242,10 +242,10 @@ func New(opts Options) http.Handler {
 			r.Get("/{id}/snapshot", snapshotsH.Get)
 			r.Post("/{id}/snapshot", snapshotsH.GetOrCreate)
 		})
-		// Snapshot history and rollback (separate route pattern)
-		r.With(authRoute).Get("/snapshots/{snapshotId}/history", snapshotsH.GetHistory)
-		r.With(authRoute).Post("/snapshots/{snapshotId}/rollback", snapshotsH.Rollback)
-		r.With(authRoute).Get("/snapshots/{snapshotId}/freshness", snapshotsH.CheckFreshness)
+		// Snapshot history, rollback and freshness inherit the active agent workspace.
+		r.With(authRoute, appmw.AgentWorkspaceScope(opts.Pool)).Get("/snapshots/{snapshotId}/history", snapshotsH.GetHistory)
+		r.With(authRoute, appmw.AgentWorkspaceScope(opts.Pool)).Post("/snapshots/{snapshotId}/rollback", snapshotsH.Rollback)
+		r.With(authRoute, appmw.AgentWorkspaceScope(opts.Pool)).Get("/snapshots/{snapshotId}/freshness", snapshotsH.CheckFreshness)
 
 		r.With(authRoute, appmw.ResourceScope(opts.Pool)).Route("/instances", func(r chi.Router) {
 			r.Get("/", instH.List)
