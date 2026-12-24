@@ -111,12 +111,12 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 		out.WorkspaceID = scope.OwnerID
 		out.CanManage = scope.Role == "owner" || scope.Role == "admin"
 		out.ActorID = scope.ActorID
-		fileOwner = storedFileOwnerPredicate(ctx, "fo", "$2")
-		instanceOwner = storedInstanceOwnerPredicate(ctx, "io", "$2")
-		attachmentFileOwner = storedFileOwnerPredicate(ctx, "afo", "$2")
-		attachmentObjectKeyFilter = ` AND af.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
-		instanceFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
-		ownerArgs = append(ownerArgs, scope.OwnerID)
+		fileOwner = storedFileOwnerPredicate(ctx, "fo", "$1")
+		instanceOwner = storedInstanceOwnerPredicate(ctx, "io", "$1")
+		attachmentFileOwner = storedFileOwnerPredicate(ctx, "afo", "$1")
+		attachmentObjectKeyFilter = ` AND af.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
+		instanceFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
+		ownerArgs = []any{scope.OwnerID}
 	}
 
 	err := s.pool.QueryRow(ctx, `
@@ -228,12 +228,12 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 	attachedFileKeyFilter := " AND f.object_key NOT LIKE 'memory-uploads/organizations/%'"
 	args := []any{userID}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		fileOwner = storedFileOwnerPredicate(ctx, "fo", "$2")
-		attachmentFileOwner = storedFileOwnerPredicate(ctx, "afo", "$2")
-		instanceOwner = storedInstanceOwnerPredicate(ctx, "io", "$2")
-		fileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
-		attachedFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
-		args = append(args, scope.OwnerID)
+		fileOwner = storedFileOwnerPredicate(ctx, "fo", "$1")
+		attachmentFileOwner = storedFileOwnerPredicate(ctx, "afo", "$1")
+		instanceOwner = storedInstanceOwnerPredicate(ctx, "io", "$1")
+		fileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
+		attachedFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
+		args = []any{scope.OwnerID}
 	}
 	base := `
 		FROM memory_stored_files f
