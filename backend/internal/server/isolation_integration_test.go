@@ -236,7 +236,7 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPut, "/api/v1/admin/organizations/"+organizationA.String()+"/plan", tokenB, nil, map[string]any{"plan_slug": "free"}), http.StatusForbidden)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/admin/organizations/"+organizationA.String()+"/grant-tokens", tokenB, nil, map[string]any{"tokens": 100, "reason": "unauthorized synthetic grant"}), http.StatusForbidden)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/organizations/"+organizationA.String()+"/plan", tokenA, nil, map[string]any{"plan_slug": "free"}), http.StatusNotFound)
-	if _, err := pool.Exec(ctx, `INSERT INTO plans (name, slug, monthly_tokens, max_instances, max_storage_mb, allowed_memory_types, is_public) VALUES ('Synthetic low-balance workspace', 'synthetic-workspace-low-balance', 1000, 100, 100, ARRAY['rag']::text[], false)`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO plans (name, slug, monthly_tokens, max_instances, max_storage_mb, allowed_memory_types, is_public) VALUES ('Synthetic low-balance workspace', 'synthetic-workspace-low-balance', 1000, 100, 1, ARRAY['rag']::text[], false)`); err != nil {
 		t.Fatalf("create synthetic low-balance workspace plan: %v", err)
 	}
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPut, "/api/v1/admin/organizations/"+organizationA.String()+"/plan", adminToken, nil, map[string]any{"plan_slug": "synthetic-workspace-low-balance"}), http.StatusOK)
@@ -255,11 +255,17 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	orgInstanceA := decodeCreatedInstanceID(t, orgInstanceResponse)
 	quotaFileID := uuid.New()
 	quotaObjectKey := fmt.Sprintf("memory-uploads/%s/%s/synthetic/storage-quota.txt", userA.ID, orgInstanceA)
-	if _, err := pool.Exec(ctx, `INSERT INTO memory_stored_files (id, user_id, instance_id, object_key, filename, mime_type, byte_size) VALUES ($1, $2, $3, $4, 'storage-quota.txt', 'text/plain', 1048576)`, quotaFileID, userA.ID, orgInstanceA, quotaObjectKey); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO memory_stored_files (id, user_id, uploaded_by_user_id, instance_id, object_key, filename, mime_type, byte_size) VALUES ($1, $2, $2, $3, $4, 'storage-quota.txt', 'text/plain', 1048576)`, quotaFileID, userA.ID, orgInstanceA, quotaObjectKey); err != nil {
 		t.Fatalf("create synthetic organization quota file: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, owner_organization_id, service_owner_id, created_by) VALUES ('stored_file', $1, 'organization', NULL, $2, $3, $3)`, quotaFileID, organizationA, userA.ID); err != nil {
+		t.Fatalf("register synthetic organization quota file: %v", err)
 	}
 	quotaPresign := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+orgInstanceA+"/ingest-file/presign", tokenB, orgAHeader, map[string]any{"filename": "over-quota.txt", "content_type": "text/plain", "byte_size": 1})
 	assertStatus(t, quotaPresign, http.StatusBadRequest)
+	if _, err := pool.Exec(ctx, `DELETE FROM resource_ownership WHERE resource_type='stored_file' AND resource_id = $1`, quotaFileID); err != nil {
+		t.Fatalf("remove synthetic organization file owner: %v", err)
+	}
 	if _, err := pool.Exec(ctx, `DELETE FROM memory_stored_files WHERE id = $1`, quotaFileID); err != nil {
 		t.Fatalf("remove synthetic organization quota file: %v", err)
 	}
@@ -604,6 +610,156 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodDelete, "/api/v1/agents/"+agentA+"/layers/"+instanceA, tokenB, nil, nil), http.StatusNotFound)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPatch, "/api/v1/agents/"+agentA+"/layers/"+instanceA, tokenB, nil, map[string]any{"enabled": false}), http.StatusNotFound)
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/admin/audit-log", impersonationToken, nil, nil), http.StatusForbidden)
+
+	// Shared Files API: organization ownership, object keys, uploader identity,
+	// cross-workspace isolation, storage accounting, and post-removal access.
+	orgLibraryPresign := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/presign", tokenB, orgAHeader, map[string]any{
+		"filename": "organization-library.txt", "content_type": "text/plain", "byte_size": 28,
+	})
+	assertStatus(t, orgLibraryPresign, http.StatusOK)
+	var orgUpload struct {
+		Data struct {
+			ObjectKey string            `json:"object_key"`
+			UploadURL string            `json:"upload_url"`
+			Headers   map[string]string `json:"headers"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(orgLibraryPresign.body, &orgUpload); err != nil || !objectstore.ObjectKeyBelongsToOrganization(organizationA, orgUpload.Data.ObjectKey) {
+		t.Fatalf("organization upload did not receive an organization object key: %s err=%v", orgLibraryPresign.body, err)
+	}
+	orgPut, err := http.NewRequest(http.MethodPut, orgUpload.Data.UploadURL, strings.NewReader("Synthetic organization file"))
+	if err != nil {
+		t.Fatalf("create organization library PUT: %v", err)
+	}
+	for name, value := range orgUpload.Data.Headers {
+		orgPut.Header.Set(name, value)
+	}
+	orgPutResponse, err := httpServer.Client().Do(orgPut)
+	if err != nil {
+		t.Fatalf("upload organization library file: %v", err)
+	}
+	orgPutResponse.Body.Close()
+	if orgPutResponse.StatusCode != http.StatusOK {
+		t.Fatalf("organization library PUT status=%d", orgPutResponse.StatusCode)
+	}
+	orgLibraryComplete := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/complete", tokenB, orgAHeader, map[string]any{
+		"object_key": orgUpload.Data.ObjectKey, "filename": "organization-library.txt", "mime_type": "text/plain",
+	})
+	assertStatus(t, orgLibraryComplete, http.StatusOK)
+	var orgFileResponse struct {
+		Data struct {
+			FileID string `json:"file_id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(orgLibraryComplete.body, &orgFileResponse); err != nil || orgFileResponse.Data.FileID == "" {
+		t.Fatalf("invalid organization file completion response: %s err=%v", orgLibraryComplete.body, err)
+	}
+	orgFileID := orgFileResponse.Data.FileID
+	var personalObjectKey string
+	if err := pool.QueryRow(ctx, `SELECT object_key FROM memory_stored_files WHERE id=$1`, fileID).Scan(&personalObjectKey); err != nil {
+		t.Fatalf("read personal file object key: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/complete", tokenB, orgAHeader, map[string]any{
+		"object_key": personalObjectKey, "filename": "claimed-personal-file.txt", "mime_type": "text/plain",
+	}), http.StatusBadRequest)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/complete", tokenB, orgBHeader, map[string]any{
+		"object_key": orgUpload.Data.ObjectKey, "filename": "claimed-other-organization-file.txt", "mime_type": "text/plain",
+	}), http.StatusBadRequest)
+	var storedUploader string
+	var storedOwnerType string
+	var storedOrganizationID uuid.UUID
+	if err := pool.QueryRow(ctx, `SELECT f.uploaded_by_user_id::text, ro.owner_type, ro.owner_organization_id FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1`, orgFileID).Scan(&storedUploader, &storedOwnerType, &storedOrganizationID); err != nil {
+		t.Fatalf("read organization file ownership: %v", err)
+	}
+	if storedUploader != userB.ID.String() || storedOwnerType != "organization" || storedOrganizationID != organizationA {
+		t.Fatalf("stored organization file owner/uploader = %s %s/%s", storedUploader, storedOwnerType, storedOrganizationID)
+	}
+	ownerLibraryRepeat := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/complete", tokenA, orgAHeader, map[string]any{
+		"object_key": orgUpload.Data.ObjectKey, "filename": "organization-library-renamed.txt", "mime_type": "text/plain",
+	})
+	assertStatus(t, ownerLibraryRepeat, http.StatusOK)
+	var repeatFileID string
+	if err := json.Unmarshal(ownerLibraryRepeat.body, &orgFileResponse); err != nil {
+		t.Fatalf("decode repeated organization upload completion: %v", err)
+	}
+	repeatFileID = orgFileResponse.Data.FileID
+	if repeatFileID != orgFileID {
+		t.Fatalf("repeated completion created a duplicate file: original=%s repeated=%s", orgFileID, repeatFileID)
+	}
+	orgFilesA := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/", tokenB, orgAHeader, nil)
+	assertStatus(t, orgFilesA, http.StatusOK)
+	if !strings.Contains(string(orgFilesA.body), orgFileID) || !strings.Contains(string(orgFilesA.body), userB.ID.String()) {
+		t.Fatalf("organization list omitted its file or uploader attribution: %s", orgFilesA.body)
+	}
+	personalFilesA := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/", tokenA, nil, nil)
+	assertStatus(t, personalFilesA, http.StatusOK)
+	if strings.Contains(string(personalFilesA.body), orgFileID) {
+		t.Fatalf("personal file list exposed organization file: %s", personalFilesA.body)
+	}
+	otherOrgFiles := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/", tokenB, orgBHeader, nil)
+	assertStatus(t, otherOrgFiles, http.StatusOK)
+	if strings.Contains(string(otherOrgFiles.body), orgFileID) {
+		t.Fatalf("another organization received the file: %s", otherOrgFiles.body)
+	}
+	taskA, taskB, taskPersonal := uuid.New(), uuid.New(), uuid.New()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO memory_file_ingest_tasks (id, user_id, owner_type, owner_id, actor_user_id, instance_id, object_key, filename, mime_type, byte_size, status, stage)
+		VALUES ($1, $2, 'organization', $3, $4, $5, 'memory-uploads/organizations/' || $3::text || '/task.txt', 'a-task.txt', 'text/plain', 12, 'queued', 'queued'),
+		       ($6, $7, 'organization', $8, $7, $9, 'memory-uploads/organizations/' || $8::text || '/task.txt', 'b-task.txt', 'text/plain', 12, 'queued', 'queued'),
+		       ($10, $11, 'user', $11, $11, $12, 'memory-uploads/' || $11::text || '/task.txt', 'personal-task.txt', 'text/plain', 12, 'queued', 'queued')`,
+		taskA, userA.ID, organizationA, userB.ID, orgInstanceA,
+		taskB, userB.ID, organizationB, orgInstanceB,
+		taskPersonal, userA.ID, instanceA); err != nil {
+		t.Fatalf("create scoped synthetic ingest tasks: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE organizations SET created_by=NULL WHERE id=$1`, organizationA); err != nil {
+		t.Fatalf("simulate removal of organization creator after async task creation: %v", err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/instances", tokenB, orgAHeader, nil), http.StatusOK)
+	orgTaskList := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/ingest-tasks?active=1", tokenB, orgAHeader, nil)
+	assertStatus(t, orgTaskList, http.StatusOK)
+	if !strings.Contains(string(orgTaskList.body), taskA.String()) || strings.Contains(string(orgTaskList.body), taskB.String()) || strings.Contains(string(orgTaskList.body), taskPersonal.String()) {
+		t.Fatalf("organization A task list crossed workspace boundaries: %s", orgTaskList.body)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/ingest-tasks/"+taskA.String(), tokenB, orgAHeader, nil), http.StatusOK)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/ingest-tasks/"+taskB.String(), tokenB, orgAHeader, nil), http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/ingest-tasks/"+taskPersonal.String(), tokenA, nil, nil), http.StatusOK)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/ingest-tasks/"+taskPersonal.String()+"/cancel", tokenB, orgAHeader, nil), http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/ingest-tasks/"+taskA.String()+"/cancel", tokenB, orgAHeader, nil), http.StatusOK)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/ingest-tasks/"+taskA.String(), tokenA, orgAHeader, nil), http.StatusOK)
+	memberTask := uuid.New()
+	if _, err := pool.Exec(ctx, `INSERT INTO memory_file_ingest_tasks (id, user_id, owner_type, owner_id, actor_user_id, instance_id, object_key, filename, mime_type, byte_size, status, stage) VALUES ($1, $2, 'organization', $3, $2, $4, 'memory-uploads/organizations/' || $3::text || '/member-task.txt', 'member-task.txt', 'text/plain', 12, 'queued', 'queued')`, memberTask, userA.ID, organizationA, orgInstanceA); err != nil {
+		t.Fatalf("create owner-authored organization task: %v", err)
+	}
+	memberTaskGet := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/ingest-tasks/"+memberTask.String(), tokenB, orgAHeader, nil)
+	assertStatus(t, memberTaskGet, http.StatusNotFound)
+	if _, err := pool.Exec(ctx, `UPDATE organizations SET created_by=$2 WHERE id=$1`, organizationA, userA.ID); err != nil {
+		t.Fatalf("restore synthetic organization creator attribution: %v", err)
+	}
+	attachPrivateFile := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/"+fileID.String()+"/attach", tokenB, orgAHeader, map[string]any{"instance_id": instanceA})
+	assertStatus(t, attachPrivateFile, http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/"+orgFileID+"/download-url", tokenB, orgAHeader, nil), http.StatusOK)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/"+orgFileID+"/download-url", tokenB, nil, nil), http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodDelete, "/api/v1/files/"+orgFileID, tokenB, orgAHeader, nil), http.StatusForbidden)
+	orgFileOverview := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/overview", tokenB, orgAHeader, nil)
+	assertStatus(t, orgFileOverview, http.StatusOK)
+	var orgFileUsage struct {
+		Data struct {
+			TotalFiles int    `json:"total_files"`
+			TotalBytes int64  `json:"total_bytes"`
+			Workspace  string `json:"workspace_type"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(orgFileOverview.body, &orgFileUsage); err != nil || orgFileUsage.Data.TotalFiles != 1 || orgFileUsage.Data.TotalBytes != 28 || orgFileUsage.Data.Workspace != "organization" {
+		t.Fatalf("organization Files usage = %+v err=%v", orgFileUsage.Data, err)
+	}
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/"+orgFileID+"/attach", tokenB, orgAHeader, map[string]any{"instance_id": orgInstanceA}), http.StatusForbidden)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodDelete, "/api/v1/organizations/"+organizationA.String()+"/members/"+userB.ID.String(), tokenA, nil, nil), http.StatusNoContent)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/"+orgFileID+"/download-url", tokenB, orgAHeader, nil), http.StatusNotFound)
+	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/files/"+orgFileID+"/download-url", tokenA, orgAHeader, nil), http.StatusOK)
+	if _, err := pool.Exec(ctx, `DELETE FROM memory_stored_files WHERE id=$1`, orgFileID); err != nil {
+		t.Fatalf("clean organization file fixture: %v", err)
+	}
 }
 
 func validateDisposableDatabaseURL(raw string) error {
@@ -844,10 +1000,13 @@ func createSyntheticStoredFileAndTask(t *testing.T, ctx context.Context, pool *p
 	t.Helper()
 	fileID, taskID := uuid.New(), uuid.New()
 	objectKey := fmt.Sprintf("memory-uploads/%s/%s/synthetic/private.txt", userID, instanceID)
-	if _, err := pool.Exec(ctx, `INSERT INTO memory_stored_files (id, user_id, instance_id, object_key, filename, mime_type, byte_size) VALUES ($1, $2, $3, $4, 'private.txt', 'text/plain', 12)`, fileID, userID, instanceID, objectKey); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO memory_stored_files (id, user_id, uploaded_by_user_id, instance_id, object_key, filename, mime_type, byte_size) VALUES ($1, $2, $2, $3, $4, 'private.txt', 'text/plain', 12)`, fileID, userID, instanceID, objectKey); err != nil {
 		t.Fatalf("create synthetic stored file: %v", err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO memory_file_ingest_tasks (id, user_id, instance_id, object_key, filename, mime_type, byte_size, status, stage) VALUES ($1, $2, $3, $4, 'private.txt', 'text/plain', 12, 'queued', 'queued')`, taskID, userID, instanceID, objectKey); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, service_owner_id, created_by) VALUES ('stored_file', $1, 'user', $2, $2, $2)`, fileID, userID); err != nil {
+		t.Fatalf("register synthetic stored-file owner: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO memory_file_ingest_tasks (id, user_id, owner_type, owner_id, actor_user_id, instance_id, object_key, filename, mime_type, byte_size, status, stage) VALUES ($1, $2, 'user', $2, $2, $3, $4, 'private.txt', 'text/plain', 12, 'queued', 'queued')`, taskID, userID, instanceID, objectKey); err != nil {
 		t.Fatalf("create synthetic ingest task: %v", err)
 	}
 	return fileID, taskID

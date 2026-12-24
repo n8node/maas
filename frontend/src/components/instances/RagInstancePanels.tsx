@@ -111,6 +111,7 @@ export function RagInstancePanels({
   const token = getToken() ?? "";
   const organizationWorkspace = isOrganizationMemoryWorkspace();
   const canManage = !organizationWorkspace || getLastMemoryWorkspace()?.can_manage === true;
+  const canUpload = !organizationWorkspace || ["owner", "admin", "member"].includes(getLastMemoryWorkspace()?.role ?? "");
   const billingAvailable = getLastMemoryWorkspace()?.billing_available !== false;
   const organizationMeteredUnavailable = organizationWorkspace && !billingAvailable;
   const [tab, setTab] = useState<RagTab>("playground");
@@ -182,14 +183,14 @@ export function RagInstancePanels({
   }, [token, instanceId]);
 
   const loadLibraryFiles = useCallback(async () => {
-    if (!token || organizationWorkspace) {
+    if (!token) {
       setLibraryFiles([]);
       return;
     }
     setLibraryLoading(true);
     try {
       const res = await listStoredFilesRequest(token, { page: 1, per_page: 200, sort: "newest" });
-      setLibraryFiles(res.files);
+      setLibraryFiles(organizationWorkspace ? res.files.filter((file) => file.object_key.startsWith(`memory-uploads/organizations/${getLastMemoryWorkspace()?.id}/`)) : res.files);
     } catch {
       setLibraryFiles([]);
     } finally {
@@ -240,7 +241,7 @@ export function RagInstancePanels({
   useEffect(() => {
     if (tab === "documents") {
       void loadDocuments();
-      if (!organizationWorkspace) void loadLibraryFiles();
+      void loadLibraryFiles();
     }
     if (tab === "topics") void loadTopics();
   }, [tab, loadDocuments, loadLibraryFiles, loadTopics, organizationWorkspace]);
@@ -654,20 +655,20 @@ export function RagInstancePanels({
                 <h2 className="text-[15px] font-medium text-ink">Documents</h2>
                 <p className="mt-1 text-[12px] text-muted">Files with embeddings · vectors used for similarity search.</p>
               </div>
-              <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
+              {canUpload ? <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border2 bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
                 <input
                   type="file"
                   className="sr-only"
                   accept={INGEST_ACCEPT}
                   onChange={onPickFile}
-                  disabled={organizationMeteredUnavailable || fileBusy}
+      disabled={organizationMeteredUnavailable || fileBusy}
                 />
                 {fileBusy ? "Uploading…" : "Upload file"}
-              </label>
+              </label> : null}
             </div>
             {organizationMeteredUnavailable ? (
               <p className="mb-4 rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">
-                Personal files cannot be attached to organization instances. Organization file billing is unavailable.
+                Organization file billing is unavailable; attach/upload is disabled without organization billing.
               </p>
             ) : (
               <div className="mb-4 rounded-[12px] border border-border bg-bg2/50 px-3 py-3">
@@ -679,11 +680,12 @@ export function RagInstancePanels({
                 ) : (
                   <>
                     <div className="max-h-[160px] space-y-1 overflow-auto pr-1">
-                      {libraryFiles.map((f) => (
+                        {libraryFiles.map((f) => (
                         <label key={f.id} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-bg2">
-                          <input
+                            <input
                             type="checkbox"
-                            checked={selectedLibraryIds.includes(f.id)}
+                              disabled={organizationWorkspace && !f.object_key.startsWith(`memory-uploads/organizations/${getLastMemoryWorkspace()?.id}/`)}
+                              checked={selectedLibraryIds.includes(f.id)}
                             onChange={() =>
                               setSelectedLibraryIds((prev) =>
                                 prev.includes(f.id) ? prev.filter((id) => id !== f.id) : [...prev, f.id],
@@ -696,14 +698,14 @@ export function RagInstancePanels({
                       ))}
                     </div>
                     <div className="mt-2 flex justify-end">
-                      <button
+                      {canUpload ? <button
                         type="button"
                         className="rounded-md border border-border2 bg-bg px-3 py-1.5 text-[11px] font-medium text-ink hover:bg-bg2 disabled:opacity-50"
                         disabled={attachBusy || selectedLibraryIds.length === 0}
                         onClick={() => void onAttachSelectedLibraryFiles()}
                       >
                         {attachBusy ? "Attaching..." : "Attach selected"}
-                      </button>
+                      </button> : null}
                     </div>
                   </>
                 )}

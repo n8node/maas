@@ -16,6 +16,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/models"
 	"github.com/n8node/maas/backend/internal/objectstore"
+	"github.com/n8node/maas/backend/internal/resource"
 )
 
 const embedBatchSize = 32
@@ -47,34 +48,105 @@ func (s *Service) upsertStoredFileOriginal(ctx context.Context, tx pgx.Tx, userI
 	var key string
 	if existingKey != nil && strings.TrimSpace(*existingKey) != "" {
 		key = strings.TrimSpace(*existingKey)
-		if !objectstore.ObjectKeyBelongsToUser(userID, key) {
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && !objectstore.ObjectKeyBelongsToOrganization(scope.OwnerID, key) {
+			return uuid.Nil, fmt.Errorf("object key is not owned by organization workspace")
+		}
+		if !objectKeyAllowedForWorkspace(ctx, userID, instanceID, key) {
 			return uuid.Nil, fmt.Errorf("object key is not owned by user")
+		}
+		if _, _, err := s.obj.HeadObject(ctx, key); err != nil {
+			return uuid.Nil, err
 		}
 	} else {
 		key = objectstore.BuildObjectKey(userID, instanceID, filename)
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+			key = objectstore.BuildOrganizationObjectKey(scope.OwnerID, filename)
+		}
 		if err := s.obj.Put(ctx, key, mime, body); err != nil {
 			return uuid.Nil, err
 		}
 	}
 
+	scope, scoped := resource.ScopeFromContext(ctx)
+	uploaderID := userID
+	ownerType, ownerUserID, ownerOrganizationID := string(resource.OwnerUser), any(userID), any(nil)
+	if scoped {
+		if scope.ActorID != uuid.Nil {
+			uploaderID = scope.ActorID
+		}
+		if scope.OwnerType == resource.OwnerOrganization {
+			ownerType, ownerUserID, ownerOrganizationID = string(scope.OwnerType), nil, scope.OwnerID
+		}
+	}
 	var fileID uuid.UUID
 	err := tx.QueryRow(ctx, `
-		INSERT INTO memory_stored_files (user_id, instance_id, object_key, filename, mime_type, byte_size)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (object_key) DO UPDATE
-		  SET filename = EXCLUDED.filename,
-		      mime_type = EXCLUDED.mime_type,
-		      byte_size = EXCLUDED.byte_size,
-		      user_id = EXCLUDED.user_id
+		INSERT INTO memory_stored_files (user_id, uploaded_by_user_id, instance_id, object_key, filename, mime_type, byte_size)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (object_key) DO NOTHING
 		RETURNING id`,
-		userID, instanceID, key, filepath.Base(filename), mime, len(body)).Scan(&fileID)
+		userID, uploaderID, instanceID, key, filepath.Base(filename), mime, len(body)).Scan(&fileID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		ownerID := userID
+		if scoped && scope.OwnerType == resource.OwnerOrganization {
+			ownerID = scope.OwnerID
+		}
+		err = tx.QueryRow(ctx, `
+			SELECT f.id FROM memory_stored_files f
+			JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id
+			WHERE f.object_key=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND `+storedFileOwnerPredicate(ctx, "ro", "$3"), key, userID, ownerID).Scan(&fileID)
+	}
 	if err != nil {
 		return uuid.Nil, err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, owner_organization_id, service_owner_id, created_by, updated_by)
+		VALUES ('stored_file', $1, $2, $3, $4, $5, $6, $6)
+		ON CONFLICT (resource_type, resource_id) DO NOTHING`,
+		fileID, ownerType, ownerUserID, ownerOrganizationID, userID, uploaderID)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	ownerID := userID
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		ownerID = scope.OwnerID
+	}
+	var belongs bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM resource_ownership ro WHERE ro.resource_type='stored_file' AND ro.resource_id=$1 AND `+storedFileOwnerPredicate(ctx, "ro", "$2")+`)`, fileID, ownerID).Scan(&belongs); err != nil {
+		return uuid.Nil, err
+	}
+	if !belongs {
+		return uuid.Nil, ErrNotFound
 	}
 	return fileID, nil
 }
 
+func objectKeyAllowedForWorkspace(ctx context.Context, userID, instanceID uuid.UUID, key string) bool {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if objectstore.ObjectKeyBelongsToOrganization(scope.OwnerID, key) {
+			return true
+		}
+		return false
+	}
+	return objectstore.ObjectKeyBelongsTo(userID, instanceID, key) || objectstore.ObjectKeyBelongsToUser(userID, key)
+}
+
 func (s *Service) linkStoredFileToInstanceTx(ctx context.Context, tx pgx.Tx, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) error {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		var belongs bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%')`, fileID, userID, scope.OwnerID).Scan(&belongs); err != nil {
+			return err
+		}
+		if !belongs {
+			return ErrNotFound
+		}
+	}
+	var validInstanceOwner bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_instances m JOIN resource_ownership io ON io.resource_type='memory_instance' AND io.resource_id=m.id WHERE m.id=$1 AND m.user_id=io.service_owner_id AND `+storedInstanceOwnerPredicate(ctx, "io", "$2")+`)`, instanceID, workspaceOwnerID(ctx, userID)).Scan(&validInstanceOwner); err != nil {
+		return err
+	}
+	if !validInstanceOwner {
+		return ErrNotFound
+	}
 	_, err := tx.Exec(ctx, `
 		INSERT INTO memory_file_attachments (user_id, file_id, instance_id, rag_source_id, wiki_source_id)
 		VALUES ($1, $2, $3, $4, $5)
@@ -85,17 +157,37 @@ func (s *Service) linkStoredFileToInstanceTx(ctx context.Context, tx pgx.Tx, use
 	if err != nil {
 		return err
 	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		_, err = tx.Exec(ctx, `UPDATE memory_stored_files SET instance_id=COALESCE(instance_id,$2), rag_source_id=COALESCE(rag_source_id,$3), wiki_source_id=COALESCE(wiki_source_id,$4) WHERE id=$1 AND user_id=$5`, fileID, instanceID, ragID, wikiID, userID)
+		return err
+	}
 	_, err = tx.Exec(ctx, `
 		UPDATE memory_stored_files
 		SET instance_id = COALESCE(instance_id, $2),
 		    rag_source_id = COALESCE(rag_source_id, $3),
 		    wiki_source_id = COALESCE(wiki_source_id, $4)
-		WHERE id = $1`,
-		fileID, instanceID, ragID, wikiID)
+		WHERE id = $1 AND user_id = $5`,
+		fileID, instanceID, ragID, wikiID, userID)
 	return err
 }
 
 func (s *Service) linkStoredFileToInstance(ctx context.Context, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		var belongs bool
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%')`, fileID, userID, scope.OwnerID).Scan(&belongs); err != nil || !belongs {
+			if err != nil {
+				slog.Error("memory: validate organization file ownership failed", "err", err)
+			}
+			return
+		}
+	}
+	var validInstanceOwner bool
+	if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_instances m JOIN resource_ownership io ON io.resource_type='memory_instance' AND io.resource_id=m.id WHERE m.id=$1 AND m.user_id=io.service_owner_id AND `+storedInstanceOwnerPredicate(ctx, "io", "$2")+`)`, instanceID, workspaceOwnerID(ctx, userID)).Scan(&validInstanceOwner); err != nil || !validInstanceOwner {
+		if err != nil {
+			slog.Error("memory: validate attachment instance ownership failed", "err", err)
+		}
+		return
+	}
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO memory_file_attachments (user_id, file_id, instance_id, rag_source_id, wiki_source_id)
 		VALUES ($1, $2, $3, $4, $5)
@@ -107,12 +199,16 @@ func (s *Service) linkStoredFileToInstance(ctx context.Context, userID, fileID, 
 		slog.Error("memory: memory_file_attachments upsert failed", "err", err)
 		return
 	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		_, _ = s.pool.Exec(ctx, `UPDATE memory_stored_files SET instance_id=COALESCE(instance_id,$2), rag_source_id=COALESCE(rag_source_id,$3), wiki_source_id=COALESCE(wiki_source_id,$4) WHERE id=$1 AND user_id=$5`, fileID, instanceID, ragID, wikiID, userID)
+		return
+	}
 	_, _ = s.pool.Exec(ctx, `
 		UPDATE memory_stored_files
 		SET instance_id = COALESCE(instance_id, $2),
 		    rag_source_id = COALESCE(rag_source_id, $3),
 		    wiki_source_id = COALESCE(wiki_source_id, $4)
-		WHERE id = $1`, fileID, instanceID, ragID, wikiID)
+		WHERE id = $1 AND user_id = $5`, fileID, instanceID, ragID, wikiID, userID)
 }
 
 func (s *Service) recordMemoryOriginal(ctx context.Context, userID, instanceID uuid.UUID, filename, mime string, body []byte, existingKey *string, ragID, wikiID *uuid.UUID) error {
@@ -425,7 +521,8 @@ func (s *Service) DeleteSource(ctx context.Context, userID, instanceID, sourceID
 		  AND a.instance_id = $1
 		  AND a.rag_source_id = $2
 		  AND m.id = a.instance_id
-		  AND m.user_id = $3`,
+		  AND m.user_id = $3
+		  AND f.user_id = $3`,
 		instanceID, sourceID, userID)
 	_, _ = s.pool.Exec(ctx, `
 		UPDATE memory_stored_files
@@ -595,14 +692,17 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 	if declaredSize < 1 || declaredSize > int64(objectstore.MaxIngestFileBytes) {
 		return "", "", nil, fmt.Errorf("invalid file size")
 	}
-	if err = s.bill.EnsureStorageAvailable(ctx, userID, declaredSize); err != nil {
-		return "", "", nil, err
-	}
 	name := filepath.Base(strings.TrimSpace(filename))
 	if name == "" || name == "." {
 		return "", "", nil, fmt.Errorf("filename required")
 	}
-	key := objectstore.BuildObjectKey(userID, instanceID, name)
+	key := organizationUploadKey(ctx, userID, instanceID, name)
+	if err = ensureOrganizationBillingAvailable(ctx); err != nil {
+		return "", "", nil, err
+	}
+	if err = s.bill.EnsureStorageAvailable(ctx, userID, declaredSize, key); err != nil {
+		return "", "", nil, err
+	}
 	ct := strings.TrimSpace(contentType)
 	if ct == "" {
 		ct = "application/octet-stream"
@@ -614,6 +714,13 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 	return key, u, h, nil
 }
 
+func organizationUploadKey(ctx context.Context, userID, instanceID uuid.UUID, filename string) string {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return objectstore.BuildOrganizationObjectKey(scope.OwnerID, filename)
+	}
+	return objectstore.BuildObjectKey(userID, instanceID, filename)
+}
+
 // IngestFileComplete finishes a presigned upload: loads the object from storage and runs the same ingest path as multipart uploads.
 func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (*FileIngestResult, error) {
 	if s.obj == nil || !s.obj.IsActive(ctx) {
@@ -622,7 +729,10 @@ func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uui
 	if _, err := s.Get(ctx, userID, instanceID); err != nil {
 		return nil, err
 	}
-	if !objectstore.ObjectKeyBelongsTo(userID, instanceID, objectKey) && !objectstore.ObjectKeyBelongsToUser(userID, objectKey) {
+	if !objectKeyAllowedForWorkspace(ctx, userID, instanceID, objectKey) {
+		return nil, fmt.Errorf("invalid object key")
+	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && !objectstore.ObjectKeyBelongsToOrganization(scope.OwnerID, objectKey) {
 		return nil, fmt.Errorf("invalid object key")
 	}
 	sz, _, err := s.obj.HeadObject(ctx, objectKey)
@@ -631,6 +741,9 @@ func (s *Service) IngestFileComplete(ctx context.Context, userID, instanceID uui
 	}
 	if sz <= 0 || sz > int64(objectstore.MaxIngestFileBytes) {
 		return nil, fmt.Errorf("file too large or empty")
+	}
+	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
+		return nil, err
 	}
 	if err := s.bill.EnsureStorageAvailable(ctx, userID, sz, objectKey); err != nil {
 		return nil, err

@@ -223,7 +223,7 @@ func (s *Service) AdminDetails(ctx context.Context, organizationID uuid.UUID) (*
 		       (SELECT count(*)::int FROM organization_invitations WHERE organization_id=o.id AND status='pending' AND expires_at>now()),
 		       (SELECT count(*)::int FROM resource_ownership WHERE resource_type='memory_instance' AND owner_type='organization' AND owner_organization_id=o.id),
 		       (SELECT count(*)::int FROM resource_ownership WHERE resource_type='agent' AND owner_type='organization' AND owner_organization_id=o.id),
-		       (SELECT count(*)::int FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='memory_instance' AND ro.resource_id=f.instance_id WHERE ro.owner_type='organization' AND ro.owner_organization_id=o.id),
+	       (SELECT count(*)::int FROM resource_ownership ro WHERE ro.resource_type='stored_file' AND ro.owner_type='organization' AND ro.owner_organization_id=o.id),
 		       p.name, COALESCE(p.organizations_enabled,false), COALESCE(p.max_organizations,0), COALESCE(p.max_members_per_organization,0)
 		FROM organizations o
 		LEFT JOIN users owner ON owner.id=o.created_by

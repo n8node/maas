@@ -274,7 +274,7 @@ func (s *Service) Get(ctx context.Context, userID, organizationID uuid.UUID) (*O
 		                 WHERE sub.owner_type = 'organization' AND sub.owner_id = o.id AND sub.status = 'active' LIMIT 1), 0),
 		       (SELECT COUNT(*)::int FROM resource_ownership ro WHERE ro.resource_type = 'memory_instance' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
 		       (SELECT COUNT(*)::int FROM resource_ownership ro WHERE ro.resource_type = 'agent' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
-		       (SELECT COUNT(*)::int FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id WHERE ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
+	       (SELECT COUNT(*)::int FROM resource_ownership ro WHERE ro.resource_type = 'stored_file' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id),
 		       o.created_at, o.updated_at,
 		       COALESCE((SELECT p.name FROM subscriptions sub JOIN plans p ON p.id=sub.plan_id WHERE sub.owner_type='organization' AND sub.owner_id=o.id AND sub.status='active' AND p.is_archived=false ORDER BY sub.created_at DESC LIMIT 1), '')
 		FROM organization_members om JOIN organizations o ON o.id = om.organization_id

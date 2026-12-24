@@ -138,7 +138,8 @@ func (s *Service) DeleteWikiSource(ctx context.Context, userID, instanceID, sour
 		  AND a.instance_id = $1
 		  AND a.wiki_source_id = $2
 		  AND m.id = a.instance_id
-		  AND m.user_id = $3`,
+		  AND m.user_id = $3
+		  AND f.user_id = $3`,
 		instanceID, sourceID, userID)
 	_, _ = s.pool.Exec(ctx, `
 		UPDATE memory_stored_files

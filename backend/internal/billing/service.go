@@ -823,9 +823,9 @@ func (s *Service) loadOwnerBalance(ctx context.Context, owner Owner, summary *Su
 func (s *Service) loadOwnerStorage(ctx context.Context, owner Owner, summary *Summary) error {
 	return s.pool.QueryRow(ctx, `
 		SELECT COALESCE(SUM(f.byte_size), 0)::bigint
-		FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id
-		WHERE ro.owner_type = $1 AND ($1 <> 'user' OR ro.owner_user_id = $2)
-		  AND ($1 <> 'organization' OR ro.owner_organization_id = $2)`, string(owner.Type), owner.ID).Scan(&summary.StorageUsedBytes)
+		FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
+		WHERE ro.owner_type = $1 AND (($1 = 'user' AND ro.owner_user_id = $2)
+		  OR ($1 = 'organization' AND ro.owner_organization_id = $2))`, string(owner.Type), owner.ID).Scan(&summary.StorageUsedBytes)
 }
 
 func (s *Service) OrganizationExists(ctx context.Context, organizationID uuid.UUID) error {
@@ -870,7 +870,7 @@ func (s *Service) AdminOrganizationBilling(ctx context.Context, organizationID u
 		SELECT o.id, o.name, o.status, o.created_by, COALESCE(u.email, ''),
 		       (SELECT COUNT(*)::int FROM organization_members om WHERE om.organization_id = o.id),
 		       (SELECT COUNT(*)::int FROM resource_ownership ro JOIN memory_instances mi ON mi.id = ro.resource_id WHERE ro.resource_type = 'memory_instance' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id AND mi.status = 'active'),
-		       (SELECT COUNT(*)::bigint FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id WHERE ro.owner_type = 'organization' AND ro.owner_organization_id = o.id)
+	       (SELECT COUNT(*)::bigint FROM resource_ownership ro WHERE ro.resource_type = 'stored_file' AND ro.owner_type = 'organization' AND ro.owner_organization_id = o.id)
 		FROM organizations o LEFT JOIN users u ON u.id = o.created_by WHERE o.id = $1`, organizationID).
 		Scan(&details.OrganizationID, &details.OrganizationName, &details.Status, &details.OwnerID, &details.OwnerEmail, &details.MemberCount, &details.ActiveInstances, &details.StorageFiles)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -948,11 +948,11 @@ func (s *Service) withStorageCapacity(ctx context.Context, userID uuid.UUID, obj
 	}
 	var usedBytes int64
 	err = tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(CASE WHEN f.instance_id IS NULL THEN 0 ELSE f.byte_size END), 0)::bigint
+		SELECT COALESCE(SUM(f.byte_size), 0)::bigint
 		FROM memory_stored_files f
-		LEFT JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id
-		WHERE ($1 = 'user' AND f.user_id = $2 AND (f.instance_id IS NULL OR (ro.owner_type = 'user' AND ro.owner_user_id = $2)))
-		   OR ($1 = 'organization' AND ro.owner_type = 'organization' AND ro.owner_organization_id = $2)`, string(owner.Type), owner.ID).Scan(&usedBytes)
+		JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
+		WHERE f.user_id = ro.service_owner_id AND ro.owner_type = $1 AND (($1 = 'user' AND ro.owner_user_id = $2)
+		   OR ($1 = 'organization' AND ro.owner_organization_id = $2))`, string(owner.Type), owner.ID).Scan(&usedBytes)
 	if err != nil {
 		return err
 	}
@@ -961,16 +961,15 @@ func (s *Service) withStorageCapacity(ctx context.Context, userID uuid.UUID, obj
 		if err := tx.QueryRow(ctx, `
 			SELECT COALESCE(SUM(f.byte_size), 0)::bigint
 			FROM memory_stored_files f
-			LEFT JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = f.instance_id
-			WHERE f.object_key = $3 AND f.instance_id IS NOT NULL AND (
-			  ($1 = 'user' AND f.user_id = $2 AND ro.owner_type = 'user' AND ro.owner_user_id = $2)
-			  OR ($1 = 'organization' AND ro.owner_type = 'organization' AND ro.owner_organization_id = $2))`,
+			JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
+			WHERE f.object_key = $3 AND f.user_id = ro.service_owner_id AND ro.owner_type = $1 AND (($1 = 'user' AND ro.owner_user_id = $2)
+			  OR ($1 = 'organization' AND ro.owner_organization_id = $2))`,
 			string(owner.Type), owner.ID, objectKey).Scan(&alreadyCountedBytes); err != nil {
 			return err
 		}
 		// Replacing an already-accounted object only consumes the increase in
-		// size. Existing library objects without an owned instance are charged
-		// in full when they are first persisted to this workspace.
+		// size. Unregistered uploads are not in usedBytes yet, so their declared
+		// size remains reserved until completion persists the object.
 		additionalBytes -= alreadyCountedBytes
 		if additionalBytes < 0 {
 			additionalBytes = 0

@@ -44,12 +44,23 @@ function scopedAgentsInit(init?: RequestInit): RequestInit | undefined {
   return { ...init, headers };
 }
 
+function scopedFilesInit(init?: RequestInit): RequestInit | undefined {
+  const organizationID = workspaceOrganizationID();
+  if (!organizationID) return init;
+  const headers = new Headers(init?.headers);
+  headers.set("X-Organization-ID", organizationID);
+  return { ...init, headers };
+}
+
 // Apply the active workspace to every shared Instances API operation, including
 // nested memory panels and requests using XMLHttpRequest for upload progress.
 const fetch: typeof globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
   if (url.startsWith(`${API_BASE}/billing/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
+  if (url.startsWith(`${API_BASE}/files`) && (url.length === `${API_BASE}/files`.length || url[`${API_BASE}/files`.length] === "/" || url[`${API_BASE}/files`.length] === "?")) {
+    return globalThis.fetch(input, scopedFilesInit(init));
+  }
   if (url.startsWith(`${API_BASE}/agents/`) || url === `${API_BASE}/agents`) return globalThis.fetch(input, scopedAgentsInit(init));
   if (url.startsWith(`${API_BASE}/snapshots/`)) return globalThis.fetch(input, scopedAgentsInit(init));
   return globalThis.fetch(input, init);
@@ -2082,13 +2093,24 @@ export type MemoryWorkspaceDTO = {
   plan_slug?: string;
   current_period_end?: string;
   plan_name?: string;
-  plan?: Pick<PlanDTO, "name" | "max_instances" | "allowed_memory_types" | "gardener_enabled" | "reflective_enabled" | "bi_temporal_enabled">;
+  plan?: Pick<PlanDTO, "name" | "max_instances" | "max_storage_mb" | "allowed_memory_types" | "gardener_enabled" | "reflective_enabled" | "bi_temporal_enabled">;
 };
 
 let lastMemoryWorkspace: MemoryWorkspaceDTO | null = null;
 
 export function getLastMemoryWorkspace(): MemoryWorkspaceDTO | null {
   return lastMemoryWorkspace;
+}
+
+export function getMemoryWorkspace(organizationID?: string): MemoryWorkspaceDTO | null {
+  if (organizationID && lastMemoryWorkspace?.type === "organization" && lastMemoryWorkspace.id === organizationID) {
+    return lastMemoryWorkspace;
+  }
+  return null;
+}
+
+export function setLastMemoryWorkspace(workspace: MemoryWorkspaceDTO | null): void {
+  lastMemoryWorkspace = workspace;
 }
 
 export function isOrganizationMemoryWorkspace(): boolean {
@@ -3367,6 +3389,7 @@ export type FileIngestTaskDTO = {
   stage: string;
   error_message?: string;
   user_id?: string | null;
+  uploaded_by?: string | null;
   created_at: string;
   started_at?: string | null;
   completed_at?: string | null;
@@ -3446,6 +3469,25 @@ export async function getFileIngestTaskRequest(token: string, taskId: string): P
     throw new Error("Invalid ingest task response");
   }
   return row;
+}
+
+export async function deleteOrganizationStoredFileRequest(token: string, fileId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/files/${encodeURIComponent(fileId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok && res.status !== 204) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not delete file");
+  }
+}
+
+export async function deleteStoredFileInWorkspaceRequest(token: string, fileId: string, organizationId?: string): Promise<void> {
+  if (organizationId) {
+    await deleteOrganizationStoredFileRequest(token, fileId);
+    return;
+  }
+  await deleteStoredFileRequest(token, fileId);
 }
 
 export async function listActiveFileIngestTasksRequest(token: string): Promise<FileIngestTaskDTO[]> {
@@ -3904,6 +3946,10 @@ export type StoredFilesOverviewDTO = {
   total_bytes: number;
   instance_count: number;
   object_storage_enabled: boolean;
+  workspace_type?: "user" | "organization";
+  workspace_id?: string;
+  can_manage?: boolean;
+  actor_id?: string;
   by_type: { category: string; bytes: number }[];
   by_instance: { instance_id: string; instance_name: string; memory_type: string; bytes: number }[];
 };
@@ -3918,6 +3964,7 @@ export type StoredFileDTO = {
   format: string;
   byte_size: number;
   object_key: string;
+  uploaded_by?: string | null;
   rag_source_id: string | null;
   wiki_source_id: string | null;
   primary_source_id: string;

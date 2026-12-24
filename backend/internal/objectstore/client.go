@@ -294,6 +294,18 @@ func BuildUserObjectKey(userID uuid.UUID, filename string) string {
 	return fmt.Sprintf("memory-uploads/%s/library/%s/%s", userID.String(), uuid.New().String(), sanitizeFilename(filename))
 }
 
+// BuildOrganizationObjectKey returns a unique object key scoped to an
+// organization-owned file library.
+func BuildOrganizationObjectKey(organizationID uuid.UUID, filename string) string {
+	return fmt.Sprintf("memory-uploads/organizations/%s/library/%s/%s", organizationID.String(), uuid.New().String(), sanitizeFilename(filename))
+}
+
+// ObjectKeyBelongsToOrganization verifies a client-supplied organization key.
+func ObjectKeyBelongsToOrganization(organizationID uuid.UUID, objectKey string) bool {
+	prefix := fmt.Sprintf("memory-uploads/organizations/%s/", organizationID.String())
+	return strings.HasPrefix(strings.TrimSpace(objectKey), prefix)
+}
+
 // ObjectKeyBelongsTo verifies client-supplied key matches ownership prefix.
 func ObjectKeyBelongsTo(userID, instanceID uuid.UUID, objectKey string) bool {
 	prefix := fmt.Sprintf("memory-uploads/%s/%s/", userID.String(), instanceID.String())

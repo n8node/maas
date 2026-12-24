@@ -59,7 +59,12 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 					return
 				}
 				err = pool.QueryRow(r.Context(), `
-					SELECT om.role, COALESCE(o.created_by, om.user_id)
+					SELECT om.role, COALESCE(
+						(SELECT ro.service_owner_id FROM resource_ownership ro
+						 WHERE ro.owner_type='organization' AND ro.owner_organization_id=o.id
+						   AND ro.resource_type IN ('memory_instance','stored_file','agent')
+						 ORDER BY CASE ro.resource_type WHEN 'memory_instance' THEN 0 WHEN 'stored_file' THEN 1 ELSE 2 END, ro.created_at
+						 LIMIT 1), o.created_by, om.user_id)
 					FROM organization_members om
 				JOIN organizations o ON o.id = om.organization_id AND o.status = 'active'
 					WHERE om.organization_id = $1 AND om.user_id = $2`, orgID, principal.UserID).Scan(&scope.Role, &scope.ServiceOwnerID)
@@ -71,7 +76,7 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				scope.OwnerID = orgID
 			}
 
-			if scope.OwnerType == resource.OwnerOrganization && !hasInstanceID && r.Method == http.MethodPost && scope.Role != "owner" && scope.Role != "admin" {
+			if scope.OwnerType == resource.OwnerOrganization && !hasInstanceID && isOrganizationMemoryCreate(r.Method, r.URL.Path) && (scope.Role == "viewer" || scope.Role == "read_only") {
 				writeJSONErr(w, http.StatusForbidden, "FORBIDDEN", "owner or admin permission is required to create organization memory")
 				return
 			}
@@ -116,6 +121,14 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
+}
+
+func isOrganizationMemoryCreate(method, path string) bool {
+	if method != http.MethodPost {
+		return false
+	}
+	path = strings.TrimRight(path, "/")
+	return strings.HasSuffix(path, "/instances") || strings.HasSuffix(path, "/files/upload/presign") || strings.HasSuffix(path, "/files/upload/complete") || strings.Contains(path, "/files/") && strings.HasSuffix(path, "/attach")
 }
 
 // BillingWorkspaceScope applies workspace ownership and finance permissions to
@@ -229,6 +242,9 @@ func requiresOrganizationBilling(method, path string) bool {
 		return false
 	}
 	path = strings.TrimRight(path, "/")
+	if strings.HasPrefix(path, "/api/v1/files/") {
+		return method == http.MethodPost && strings.Contains(path, "/upload/")
+	}
 	for _, suffix := range []string{
 		"/query", "/ingest-file", "/ingest-file/presign", "/ingest-file/complete",
 		"/sources/sync", "/graph/traverse", "/wiki/gardener/triage", "/wiki/gardener/repair",

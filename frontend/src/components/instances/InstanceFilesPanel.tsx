@@ -26,6 +26,7 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
   const token = getToken() ?? "";
   const organizationWorkspace = isOrganizationMemoryWorkspace();
   const [canManage, setCanManage] = useState(!organizationWorkspace);
+  const [canUpload, setCanUpload] = useState(!organizationWorkspace);
   const [sources, setSources] = useState<RAGSourceDTO[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -38,7 +39,9 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
     try {
       if (organizationWorkspace) {
         await listInstances(token);
-        setCanManage(getLastMemoryWorkspace()?.can_manage === true);
+        const workspace = getLastMemoryWorkspace();
+        setCanManage(workspace?.can_manage === true);
+        setCanUpload(["owner", "admin", "member"].includes(workspace?.role ?? ""));
       }
       const list = await listSources(token, instanceId);
       setSources(list);
@@ -56,7 +59,7 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
   async function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = "";
-    if (!file || !token || organizationWorkspace) return;
+    if (!file || !token) return;
     setUploadBusy(true);
     setUploadMsg(null);
     try {
@@ -94,13 +97,11 @@ export function InstanceFilesPanel({ instanceId, instanceName }: Props) {
             Instance · <span className="text-ink">{instanceName}</span>. {INGEST_FORMATS_SUMMARY}
           </p>
         </div>
-        {!organizationWorkspace ? <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
+        {!organizationWorkspace || canUpload ? <label className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-border bg-bg px-4 py-2 text-[12px] font-medium text-ink hover:bg-bg2 disabled:opacity-50">
           <input type="file" className="sr-only" accept={INGEST_ACCEPT} onChange={onPickFile} disabled={uploadBusy} />
           {uploadBusy ? "Uploading…" : "Upload file"}
         </label> : null}
       </div>
-
-      {organizationWorkspace ? <p className="mb-4 rounded-lg border border-[#e8c9a0] bg-[#faeeda] px-3 py-2 text-[12px] text-[#633806]">Organization billing is unavailable; file uploads are disabled so no personal token balance can be charged.</p> : null}
 
       {uploadMsg ? (
         <p className={clsx("mb-4 text-[12px]", uploadMsg.includes("chunk") ? "text-success-text" : "text-error")}>{uploadMsg}</p>

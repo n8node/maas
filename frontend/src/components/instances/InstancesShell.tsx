@@ -47,12 +47,8 @@ export function InstancesShell({ user, onLogout, title, headerRight, omitHeader,
   }, [token, pathname]);
 
   useEffect(() => {
-    if (isOrganizationMemoryWorkspace() || organizationWorkspace) {
-      setStoredFilesCount(null);
-      return;
-    }
     if (!token) return;
-        storedFilesOverviewRequest(token)
+    storedFilesOverviewRequest(token)
       .then((o) => setStoredFilesCount(typeof o.total_files === "number" ? o.total_files : null))
       .catch(() => setStoredFilesCount(null));
   }, [token, pathname, organizationWorkspace]);

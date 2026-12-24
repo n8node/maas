@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 
-import { billingMeRequest, isOrganizationMemoryWorkspace, listAgents, listInstances, organizationIncomingInvitations, organizationsList, type OrganizationDTO } from "@/lib/api";
+import { billingMeRequest, isOrganizationMemoryWorkspace, listAgents, listInstances, organizationIncomingInvitations, organizationsList, storedFilesOverviewRequest, type OrganizationDTO } from "@/lib/api";
 import { listUserSupportTickets, type SupportTicketDTO } from "@/lib/support-api";
 import { getToken } from "@/lib/token";
 
@@ -132,7 +132,9 @@ export function DashboardSidebar({
   const organizationAgentsPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/agents` : null;
   const agentsActive = pathname === "/agents" || pathname.startsWith("/agents/") ||
     (organizationAgentsPath != null && (pathname === organizationAgentsPath || pathname.startsWith(`${organizationAgentsPath}/`)));
-  const filesActive = pathname === "/files" || pathname.startsWith("/files/");
+  const organizationFilesPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/files` : null;
+  const filesActive = pathname === "/files" || pathname.startsWith("/files/") ||
+    (organizationFilesPath != null && (pathname === organizationFilesPath || pathname.startsWith(`${organizationFilesPath}/`)));
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
   const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
   const apiKeysActive = pathname === "/api-keys";
@@ -150,6 +152,7 @@ export function DashboardSidebar({
     subtitle: string;
     href: string;
   } | null>(null);
+  const [workspaceFilesCount, setWorkspaceFilesCount] = useState<number | null>(null);
   const [organizations, setOrganizations] = useState<OrganizationDTO[]>([]);
   const [workspaceCounts, setWorkspaceCounts] = useState<{ organizationID: string; instances: number; agents: number } | null>(null);
   const [pendingInvitations, setPendingInvitations] = useState(0);
@@ -293,6 +296,16 @@ export function DashboardSidebar({
     };
   }, [organizationRouteID]);
 
+  useEffect(() => {
+    const token = getToken();
+    if (!token) return;
+    let canceled = false;
+    storedFilesOverviewRequest(token)
+      .then((overview) => { if (!canceled) setWorkspaceFilesCount(overview.total_files); })
+      .catch(() => { if (!canceled) setWorkspaceFilesCount(null); });
+    return () => { canceled = true; };
+  }, [organizationRouteID, pathname]);
+
   const visibleInstanceCount = organizationRouteID && workspaceCounts?.organizationID === organizationRouteID
     ? workspaceCounts.instances
     : instanceCount;
@@ -369,7 +382,7 @@ export function DashboardSidebar({
           <span className={clsx("ml-auto flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[10px] font-semibold", agentsActive ? "bg-accent-bg text-accent" : "bg-bg2 text-muted")}>{visibleAgentCount}</span>
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
-        <Link href={organizationWorkspaceActive ? "#organization-files-unavailable" : "/files"} aria-disabled={organizationWorkspaceActive} onClick={organizationWorkspaceActive ? (event) => event.preventDefault() : undefined} title={organizationWorkspaceActive ? organizationUnavailableTitle : undefined} className={clsx(organizationWorkspaceActive ? organizationUnavailableClass : "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", !organizationWorkspaceActive && filesActive && "bg-bg2 font-medium text-ink")}>Files{organizationWorkspaceActive ? <span className="ml-auto text-[10px] text-subtle">Unavailable</span> : <span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">{storedFilesCount ?? "—"}</span>}</Link>
+        <Link href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/files` : "/files"} className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", filesActive && "bg-bg2 font-medium text-ink")}>Files<span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">{organizationWorkspaceActive ? workspaceFilesCount ?? "—" : storedFilesCount ?? "—"}</span></Link>
         {organizationWorkspaceActive ? <span title="Tasks are account-scoped and are not available in organization workspaces." className={`${organizationUnavailableClass} mt-1`}>Tasks<span className="ml-auto text-[10px] text-subtle">Unavailable</span></span> : <Link href="/tasks" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", tasksActive && "bg-bg2 font-medium text-ink")}>Tasks</Link>}
         {organizationWorkspaceActive ? <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Organization</div> : null}
         {organizationWorkspaceActive && activeOrganization ? <>

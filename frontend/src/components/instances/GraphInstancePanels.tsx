@@ -196,11 +196,6 @@ export function GraphInstancePanels({
 
   const loadDocuments = useCallback(async () => {
     if (!token || !instanceId) return;
-    if (organizationWorkspace) {
-      setDocuments([]);
-      setDocumentsErr(null);
-      return;
-    }
     setDocumentsLoading(true);
     setDocumentsErr(null);
     try {
@@ -704,12 +699,12 @@ export function GraphInstancePanels({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                {!organizationWorkspace ? <Link
-                  href="/files"
+                <Link
+                  href={instanceWorkspacePath("/files")}
                   className="rounded-lg border border-border2 bg-bg px-3 py-1.5 text-[12px] font-medium text-ink hover:bg-bg2"
                 >
                   Open Files hub
-                </Link> : null}
+                </Link>
                 <button
                   type="button"
                   onClick={() => void loadDocuments()}

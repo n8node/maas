@@ -298,7 +298,7 @@ func New(opts Options) http.Handler {
 			r.Post("/{id}/query", instH.Query)
 		})
 
-		r.With(authRoute).Route("/files", func(r chi.Router) {
+		r.With(authRoute, appmw.FileWorkspaceScope(opts.Pool)).Route("/files", func(r chi.Router) {
 			r.Get("/overview", storedFilesH.Overview)
 			r.Post("/upload/presign", storedFilesH.UploadPresign)
 			r.Post("/upload/complete", storedFilesH.UploadComplete)

@@ -73,7 +73,7 @@ func (h *Instances) List(w http.ResponseWriter, r *http.Request) {
 		"role":              scope.Role,
 		"can_manage":        canManage,
 		"can_create":        canManage,
-		"billing_available": scope.OwnerType != resource.OwnerOrganization || canManage,
+		"billing_available": scope.OwnerType != resource.OwnerOrganization,
 	}
 	if scope.OwnerType == resource.OwnerOrganization {
 		plan, planErr := h.svc.WorkspacePlan(r.Context(), scope.ServiceOwnerID)
@@ -81,13 +81,17 @@ func (h *Instances) List(w http.ResponseWriter, r *http.Request) {
 			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load organization plan entitlements")
 			return
 		}
+		if planErr == nil && plan != nil {
+			workspace["billing_available"] = true
+		}
 		if errors.Is(planErr, billing.ErrOrganizationBillingUnavailable) {
-			workspace["billing_available"] = canManage
+			workspace["billing_available"] = false
 			workspace["can_create"] = false
 		}
 		if plan != nil {
 			workspace["plan"] = map[string]any{
 				"name": plan.Name, "max_instances": plan.MaxInstances,
+				"max_storage_mb":       plan.MaxStorageMB,
 				"allowed_memory_types": plan.AllowedMemoryTypes,
 				"gardener_enabled":     plan.GardenerEnabled,
 				"reflective_enabled":   plan.ReflectiveEnabled,

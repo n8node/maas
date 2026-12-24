@@ -142,6 +142,7 @@ func storedFileToJSON(f memory.StoredFile) map[string]any {
 		"format":            memory.FormatStoredFileKind(f.MimeType, f.Filename),
 		"byte_size":         f.ByteSize,
 		"object_key":        f.ObjectKey,
+		"uploaded_by":       nullableUUID(f.UploadedBy),
 		"rag_source_id":     nullableUUID(f.RagSourceID),
 		"wiki_source_id":    nullableUUID(f.WikiSourceID),
 		"primary_source_id": sourceShort,
@@ -269,7 +270,7 @@ func (h *StoredFiles) Attach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scope, ok := resource.ScopeFromContext(r.Context()); ok && scope.OwnerType == resource.OwnerOrganization {
-		if err := h.svc.AuthorizeOrganizationInstance(r.Context(), p.UserID, instID, true); err != nil {
+		if err := h.svc.AuthorizeOrganizationInstance(r.Context(), p.UserID, instID, false); err != nil {
 			if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
 				writeOrganizationPermissionError(w, err)
 			} else if errors.Is(err, memory.ErrNotFound) {
@@ -324,7 +325,10 @@ func (h *StoredFiles) Delete(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid id")
 		return
 	}
-	if err := h.svc.DeleteStoredFile(r.Context(), p.UserID, id); errors.Is(err, memory.ErrNotFound) {
+	if err := h.svc.DeleteStoredFile(r.Context(), p.UserID, id); errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+		return
+	} else if errors.Is(err, memory.ErrNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "file not found")
 		return
 	} else if err != nil {
@@ -396,6 +400,9 @@ func (h *StoredFiles) BulkDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := h.svc.DeleteStoredFile(r.Context(), p.UserID, id); err == nil {
 			deleted++
+		} else if errors.Is(err, memory.ErrOrganizationPermissionDenied) {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+			return
 		} else if firstErr == "" && !errors.Is(err, memory.ErrNotFound) {
 			firstErr = err.Error()
 		}
@@ -413,6 +420,7 @@ func fileIngestTaskToJSON(t memory.FileIngestTask) map[string]any {
 		"instance_name": t.InstanceName,
 		"memory_type":   t.MemoryType,
 		"object_key":    t.ObjectKey,
+		"uploaded_by":   t.ActorID.String(),
 		"filename":      t.Filename,
 		"mime_type":     t.MimeType,
 		"byte_size":     t.ByteSize,

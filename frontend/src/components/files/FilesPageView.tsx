@@ -14,6 +14,10 @@ import {
   listStoredFilesRequest,
   listActiveFileIngestTasksRequest,
   getFileIngestTaskRequest,
+  getMemoryWorkspace,
+  getLastMemoryWorkspace,
+  instanceWorkspacePath,
+  isOrganizationMemoryWorkspace,
   resolvePageHelp,
   storedFileDownloadUrlRequest,
   type FileIngestTaskDTO,
@@ -21,7 +25,8 @@ import {
   type StoredFileDTO,
   type StoredFilesOverviewDTO,
   bulkDeleteStoredFilesRequest,
-  deleteStoredFileRequest,
+  deleteOrganizationStoredFileRequest,
+  deleteStoredFileInWorkspaceRequest,
   storedFilesOverviewRequest,
   uploadFileToLibrary,
 } from "@/lib/api";
@@ -130,7 +135,7 @@ function embedLinkCell(row: StoredFileDTO): ReactNode {
   if (row.instance_id && row.memory_type === "rag" && row.rag_source_id) {
     return (
       <Link
-        href={`/instances/${row.instance_id}/files/${row.rag_source_id}`}
+        href={instanceWorkspacePath(`/${encodeURIComponent(row.instance_id)}/files/${encodeURIComponent(row.rag_source_id)}`)}
         className="text-[12px] font-medium text-[#185fa5] hover:underline"
         onClick={(e) => e.stopPropagation()}
       >
@@ -141,7 +146,7 @@ function embedLinkCell(row: StoredFileDTO): ReactNode {
   if (row.instance_id && row.memory_type === "wiki" && row.wiki_source_id) {
     return (
       <Link
-        href={`/instances/${row.instance_id}`}
+        href={instanceWorkspacePath(`/${encodeURIComponent(row.instance_id)}`)}
         className="text-[12px] font-medium text-[#185fa5] hover:underline"
         onClick={(e) => e.stopPropagation()}
       >
@@ -247,10 +252,18 @@ function newLocalId(file: File, index: number): string {
 export function FilesPageView() {
   const token = getToken() ?? "";
   const pathname = usePathname();
+  const organizationWorkspace = isOrganizationMemoryWorkspace();
+  const organizationID = organizationWorkspace ? pathname?.match(/^\/organizations\/([^/]+)/)?.[1] : undefined;
+  const routeWorkspace = getMemoryWorkspace(organizationID);
+  const workspaceMatchesRoute = !organizationWorkspace || routeWorkspace?.id === organizationID;
+  const canUploadFiles = !organizationWorkspace || (workspaceMatchesRoute && ["owner", "admin", "member"].includes(routeWorkspace?.role ?? ""));
+  const canAttachFiles = !organizationWorkspace || (workspaceMatchesRoute && ["owner", "admin", "member"].includes(routeWorkspace?.role ?? ""));
+  const instanceHref = (instanceId: string, suffix = "") => instanceWorkspacePath(`/${encodeURIComponent(instanceId)}${suffix}`);
 
   const [overview, setOverview] = useState<StoredFilesOverviewDTO | null>(null);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [planMaxBytes, setPlanMaxBytes] = useState<number | null>(null);
+  const [canManageFiles, setCanManageFiles] = useState(!organizationWorkspace);
 
   const [files, setFiles] = useState<StoredFileDTO[]>([]);
   const [listMeta, setListMeta] = useState({ total: 0, page: 1, per_page: PER_PAGE });
@@ -313,15 +326,28 @@ export function FilesPageView() {
     setPage(1);
   }, [searchDebounced, instanceFilter, sort, tab]);
 
+  useEffect(() => {
+    setFiles([]);
+    setOverview(null);
+    setSelected({});
+    setMasterChecked(false);
+    setPage(1);
+    setBgIngestTasks([]);
+    setUploadSession(null);
+    setPanelFile(null);
+    setPanelOpen(false);
+  }, [pathname]);
+
   const loadOverview = useCallback(async () => {
     if (!token) return;
     try {
       const o = await storedFilesOverviewRequest(token);
       setOverview(o);
+      if (organizationWorkspace) setCanManageFiles(o.can_manage === true);
     } catch {
       setOverview(null);
     }
-  }, [token]);
+  }, [token, organizationWorkspace]);
 
   const loadBilling = useCallback(async () => {
     if (!token) return;
@@ -343,10 +369,23 @@ export function FilesPageView() {
     try {
       const list = await listInstances(token);
       setInstances(list);
+      const workspace = getMemoryWorkspace(organizationID);
+      if (organizationWorkspace && !workspace) {
+        setCanManageFiles(false);
+      } else {
+        setCanManageFiles(workspace?.can_manage === true || !organizationWorkspace);
+      }
+      if (organizationWorkspace && workspace) {
+        setPlanMaxBytes(null);
+        void billingMeRequest(token)
+          .then((billing) => setPlanMaxBytes((billing.plan?.max_storage_mb ?? 0) * 1024 * 1024 || null))
+          .catch(() => setPlanMaxBytes(null));
+      }
     } catch {
       setInstances([]);
+      setCanManageFiles(!organizationWorkspace);
     }
-  }, [token]);
+  }, [token, organizationWorkspace, organizationID, pathname]);
 
   useEffect(() => {
     if (instances.length === 0) {
@@ -400,7 +439,7 @@ export function FilesPageView() {
     } finally {
       setListLoading(false);
     }
-  }, [token, page, searchDebounced, sort, instanceFilter, categoryParam]);
+  }, [token, page, searchDebounced, sort, instanceFilter, categoryParam, pathname]);
 
   useEffect(() => {
     void loadOverview();
@@ -432,7 +471,7 @@ export function FilesPageView() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [token]);
+  }, [token, pathname]);
 
   const selectedCount = useMemo(() => Object.values(selected).filter(Boolean).length, [selected]);
 
@@ -532,7 +571,11 @@ export function FilesPageView() {
       .filter(([, v]) => v)
       .map(([k]) => k);
     try {
-      await bulkDeleteStoredFilesRequest(token, ids);
+      if (organizationWorkspace) {
+        for (const id of ids) await deleteOrganizationStoredFileRequest(token, id);
+      } else {
+        await bulkDeleteStoredFilesRequest(token, ids);
+      }
       clearSel();
       await refreshAll();
     } catch (e) {
@@ -788,7 +831,7 @@ export function FilesPageView() {
       uploadAbortRef.current = null;
       await refreshAll();
     },
-    [token, uploadInstanceId, refreshAll],
+    [token, uploadInstanceId, refreshAll, pathname],
   );
 
   const onUploadInputChange = useCallback(
@@ -820,7 +863,7 @@ export function FilesPageView() {
       <div className="mnq-files-main">
         <div className="topbar">
           <div className="breadcrumb">
-            <span>Dashboard</span>
+            <span>{organizationWorkspace ? "Organization workspace" : "Dashboard"}</span>
             <span>›</span>
             <span className="bc-cur">Files</span>
           </div>
@@ -830,12 +873,12 @@ export function FilesPageView() {
               <span>What is this?</span>
               {hasHelpForPage ? <span className="h-2 w-2 rounded-full bg-[#639922]" aria-hidden /> : null}
             </button>
-            <button type="button" className="btn-xs" onClick={() => setDropOpen((v) => !v)}>
+            {canUploadFiles ? <button type="button" className="btn-xs" onClick={() => setDropOpen((v) => !v)}>
               Upload files
-            </button>
-            <button type="button" className="btn-xs dark" onClick={() => setDropOpen((v) => !v)}>
+            </button> : null}
+            {canUploadFiles ? <button type="button" className="btn-xs dark" onClick={() => setDropOpen(true)}>
               Ingest to instance
-            </button>
+            </button> : null}
           </div>
         </div>
 
@@ -914,8 +957,8 @@ export function FilesPageView() {
             <div className="sv">{overview?.total_files ?? "—"}</div>
             <div className="sk">Total files</div>
             <div className="ss">
-              {overview != null
-                ? `across ${overview.instance_count} instance${overview.instance_count === 1 ? "" : "s"}`
+                  {overview != null
+                ? `across ${overview.instance_count} attached instance${overview.instance_count === 1 ? "" : "s"}`
                 : "—"}
             </div>
           </div>
@@ -1144,9 +1187,9 @@ export function FilesPageView() {
             >
               {bulkAttachBusy ? "Attaching..." : "Attach selected"}
             </button>
-            <button type="button" className="btn-xs danger" onClick={() => void onBulkDelete()}>
+              {canManageFiles ? <button type="button" className="btn-xs danger" onClick={() => void onBulkDelete()}>
               Delete
-            </button>
+            </button> : null}
             <div style={{ flex: 1 }} />
             <button type="button" className="btn-xs" onClick={clearSel}>
               Clear
@@ -1173,15 +1216,15 @@ export function FilesPageView() {
                       : "Upload and ingest from this page, or use an instance playground. Files listed here are originals tracked in object storage after ingest."}
                   </p>
                   <div className="files-empty-actions">
-                    <button type="button" className="btn-xs dark" onClick={() => setDropOpen(true)}>
+                    {canUploadFiles ? <button type="button" className="btn-xs dark" onClick={() => setDropOpen(true)}>
                       Upload files
-                    </button>
+                    </button> : null}
                     {instances.length > 0 ? (
-                      <Link href={`/instances/${instances[0]!.id}`} className="btn-xs">
+                      <Link href={instanceHref(instances[0]!.id)} className="btn-xs">
                         Open an instance
                       </Link>
                     ) : (
-                      <Link href="/instances/new" className="btn-xs">
+                      <Link href={organizationWorkspace ? instanceWorkspacePath("/new") : "/instances/new"} className="btn-xs">
                         Create instance
                       </Link>
                     )}
@@ -1448,7 +1491,7 @@ export function FilesPageView() {
                       <span className="lc-label">In instance</span>
                       <span className="lc-val">
                         <Link
-                          href={`/instances/${panelFile.instance_id}`}
+                          href={instanceHref(panelFile.instance_id)}
                           className="text-accent underline"
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -1469,7 +1512,7 @@ export function FilesPageView() {
                       <span className="lc-label">RAG source</span>
                       <span className="lc-val">
                         <Link
-                          href={`/instances/${panelFile.instance_id}/files/${panelFile.rag_source_id}`}
+                          href={instanceHref(panelFile.instance_id, `/files/${panelFile.rag_source_id}`)}
                           className="text-accent underline"
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -1505,7 +1548,7 @@ export function FilesPageView() {
                       </option>
                     ))}
                   </select>
-                  <button
+                  {canAttachFiles ? <button
                     type="button"
                     className="btn-xs"
                     disabled={attachBusy || !attachInstanceId}
@@ -1529,7 +1572,7 @@ export function FilesPageView() {
                     }}
                   >
                     {attachBusy ? "Attaching..." : "Attach to instance"}
-                  </button>
+                  </button> : null}
                 </div>
               ) : null}
               {attachMsg ? <div className="w-full text-[11px] text-[var(--text2)]">{attachMsg}</div> : null}
@@ -1550,7 +1593,7 @@ export function FilesPageView() {
               </button>
               {panelFile.instance_id ? (
                 <Link
-                  href={`/instances/${panelFile.instance_id}`}
+                      href={instanceHref(panelFile.instance_id)}
                   className="btn-xs"
                   style={{
                     flex: 1,
@@ -1563,13 +1606,13 @@ export function FilesPageView() {
                   View in instance
                 </Link>
               ) : null}
-              <button
+              {canManageFiles ? <button
                 type="button"
                 className="btn-xs danger"
                 onClick={async () => {
                   if (!token || !panelFile) return;
                   try {
-                    await deleteStoredFileRequest(token, panelFile.id);
+                    await deleteStoredFileInWorkspaceRequest(token, panelFile.id, organizationWorkspace ? organizationID : undefined);
                     closePanel();
                     await refreshAll();
                   } catch (e) {
@@ -1578,7 +1621,7 @@ export function FilesPageView() {
                 }}
               >
                 Delete
-              </button>
+              </button> : null}
             </div>
           </>
         ) : null}

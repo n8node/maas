@@ -1,6 +1,9 @@
 package middleware
 
-import "testing"
+import (
+	"net/http/httptest"
+	"testing"
+)
 
 func TestCanOperateOnInstanceRoles(t *testing.T) {
 	tests := []struct {
@@ -34,6 +37,69 @@ func TestCanOperateOnInstanceRoles(t *testing.T) {
 	}
 }
 
+func TestCanOperateOnOrganizationFileRoles(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, role string
+		want                     bool
+	}{
+		{"member can view files", "GET", "/api/v1/files/", "member", true},
+		{"member can presign library upload", "POST", "/api/v1/files/upload/presign", "member", true},
+		{"member can complete library upload", "POST", "/api/v1/files/upload/complete", "member", true},
+		{"member can attach library file", "POST", "/api/v1/files/file-id/attach", "member", true},
+		{"member can retry own task", "POST", "/api/v1/files/ingest-tasks/task-id/retry", "member", true},
+		{"member cannot delete shared file", "DELETE", "/api/v1/files/file-id", "member", false},
+		{"viewer cannot upload", "POST", "/api/v1/files/upload/presign", "viewer", false},
+		{"admin can delete", "DELETE", "/api/v1/files/file-id", "admin", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(tc.method, tc.path, nil)
+			if got := canOperateOnOrganizationFile(r, tc.role); got != tc.want {
+				t.Fatalf("canOperateOnOrganizationFile(%q, %q) = %v, want %v", tc.method, tc.role, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFileWorkspaceRolePermissions(t *testing.T) {
+	tests := []struct {
+		method, path, role string
+		want               bool
+	}{
+		{"GET", "/api/v1/files/", "member", true},
+		{"POST", "/api/v1/files/upload/presign", "member", true},
+		{"POST", "/api/v1/files/upload/complete", "member", true},
+		{"POST", "/api/v1/files/file-id/attach", "member", true},
+		{"POST", "/api/v1/files/ingest-tasks/task-id/retry", "member", true},
+		{"DELETE", "/api/v1/files/file-id", "member", false},
+		{"POST", "/api/v1/files/upload/presign", "viewer", false},
+		{"DELETE", "/api/v1/files/file-id", "admin", true},
+	}
+	for _, tc := range tests {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		if got := canOperateOnOrganizationFile(r, tc.role); got != tc.want {
+			t.Errorf("canOperateOnOrganizationFile(%s %s as %s)=%v, want %v", tc.method, tc.path, tc.role, got, tc.want)
+		}
+	}
+}
+
+func TestIsOrganizationMemoryCreate(t *testing.T) {
+	for _, tc := range []struct {
+		method, path string
+		want         bool
+	}{
+		{"POST", "/api/v1/instances", true},
+		{"POST", "/api/v1/files/upload/presign", true},
+		{"POST", "/api/v1/files/upload/complete", true},
+		{"POST", "/api/v1/files/file-id/attach", true},
+		{"POST", "/api/v1/files/ingest-tasks/task-id/cancel", false},
+		{"GET", "/api/v1/instances", false},
+	} {
+		if got := isOrganizationMemoryCreate(tc.method, tc.path); got != tc.want {
+			t.Errorf("isOrganizationMemoryCreate(%s %s) = %v, want %v", tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestRequiresOrganizationBilling(t *testing.T) {
 	tests := []struct {
 		method, path string
@@ -42,6 +108,9 @@ func TestRequiresOrganizationBilling(t *testing.T) {
 		{"POST", "/api/v1/instances/id/ingest", true},
 		{"POST", "/api/v1/instances/id/query", true},
 		{"POST", "/api/v1/instances/id/ingest-file/presign", true},
+		{"POST", "/api/v1/files/upload/complete", true},
+		{"POST", "/api/v1/files/upload/presign", true},
+		{"POST", "/api/v1/files/file-id/attach", false},
 		{"POST", "/api/v1/instances/id/graph/traverse", true},
 		{"POST", "/api/v1/instances/id/wiki/gardener/triage", true},
 		{"POST", "/api/v1/instances/id/wiki/gardener/proposals/p/approve", true},
