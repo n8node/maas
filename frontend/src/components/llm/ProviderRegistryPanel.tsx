@@ -37,13 +37,25 @@ export function ProviderRegistryPanel({ scopeType = "user", scopeID, apiPrefix =
     const suffix = `?scope_type=${scopeType}${scopeID ? `&scope_id=${encodeURIComponent(scopeID)}` : ""}`;
     try {
       const [p, r, proxyList] = await Promise.all([request<Provider[]>(token, `${endpoint("/providers")}${suffix}`), request<Route[]>(token, `${endpoint("/routes")}${suffix}`), request<Proxy[]>(token, `${endpoint("/proxies")}${suffix}`)]);
-      setProviders(p); setRoutes(r); setProxies(proxyList);
-      if (proxyList[0]) setProxyID((current) => current || proxyList[0].id);
-      if (p[0]) { setSelectedProvider((current) => current || p[0].id); setModels(await request<Model[]>(token, `${endpoint(`/providers/${p[0].id}/models`)}`)); }
+      const safeProviders = Array.isArray(p) ? p : [];
+      const safeRoutes = Array.isArray(r) ? r : [];
+      const safeProxies = Array.isArray(proxyList) ? proxyList : [];
+      setProviders(safeProviders); setRoutes(safeRoutes); setProxies(safeProxies);
+      if (safeProxies[0]) setProxyID((current) => current || safeProxies[0].id);
+      if (safeProviders[0]) {
+        setSelectedProvider((current) => current || safeProviders[0].id);
+        const loaded = await request<Model[]>(token, `${endpoint(`/providers/${safeProviders[0].id}/models`)}`);
+        setModels((Array.isArray(loaded) ? loaded : []).map((model) => ({ ...model, capabilities: Array.isArray(model.capabilities) ? model.capabilities : [] })));
+      }
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not load provider settings"); }
   }, [scopeID, scopeType, token]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (!selectedProvider || !token) return; void request<Model[]>(token, `${endpoint(`/providers/${selectedProvider}/models`)}`).then(setModels).catch(() => setModels([])); }, [selectedProvider, token]);
+  useEffect(() => {
+    if (!selectedProvider || !token) return;
+    void request<Model[]>(token, `${endpoint(`/providers/${selectedProvider}/models`)}`)
+      .then((loaded) => setModels((Array.isArray(loaded) ? loaded : []).map((model) => ({ ...model, capabilities: Array.isArray(model.capabilities) ? model.capabilities : [] }))))
+      .catch(() => setModels([]));
+  }, [endpoint, selectedProvider, token]);
 
   async function saveRoute(operation: string, modelID: string) {
     const provider = providers.find((item) => item.id === selectedProvider);

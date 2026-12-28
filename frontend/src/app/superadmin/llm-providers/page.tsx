@@ -42,8 +42,10 @@ export default function SuperadminLLMProvidersPage() {
   const load = useCallback(async () => {
     if (!token) return;
     const [providerRes, proxyRes] = await Promise.all([fetch(`${API_BASE}/admin/llm/providers?scope_type=platform`, { headers: { Authorization: `Bearer ${token}` } }), fetch(`${API_BASE}/admin/llm/proxies?scope_type=platform`, { headers: { Authorization: `Bearer ${token}` } })]);
-    setProviders(await json<Provider[]>(providerRes));
-    setProxies(await json<Proxy[]>(proxyRes));
+    const loadedProviders = await json<Provider[]>(providerRes);
+    const loadedProxies = await json<Proxy[]>(proxyRes);
+    setProviders(Array.isArray(loadedProviders) ? loadedProviders : []);
+    setProxies(Array.isArray(loadedProxies) ? loadedProxies : []);
   }, [token]);
   useEffect(() => { void load(); }, [load]);
 
@@ -102,7 +104,7 @@ export default function SuperadminLLMProvidersPage() {
     try {
       const res = await fetch(`${API_BASE}/admin/llm/providers/${provider.id}/models`, { headers: { Authorization: `Bearer ${token}` } });
       const loaded = await json<Model[]>(res);
-      setModels(loaded.map((model) => ({ ...model, capabilities: Array.isArray(model.capabilities) ? model.capabilities : [] })));
+      setModels((Array.isArray(loaded) ? loaded : []).map((model) => ({ ...model, capabilities: Array.isArray(model.capabilities) ? model.capabilities : [] })));
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not load models"); }
   }
 
