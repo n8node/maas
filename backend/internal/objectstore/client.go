@@ -259,7 +259,9 @@ func (c *Client) PresignPut(ctx context.Context, objectKey, contentType string, 
 	}
 	h := make(map[string]string)
 	for k, v := range out.SignedHeader {
-		if len(v) == 0 {
+		// Browsers control Host and derive it from the presigned URL. Returning
+		// it as a required header makes XHR reject setRequestHeader("Host", ...).
+		if len(v) == 0 || strings.EqualFold(k, "host") {
 			continue
 		}
 		h[k] = v[0]

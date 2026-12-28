@@ -3750,6 +3750,8 @@ function putFileXHR(
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
     for (const [k, v] of headerPairs) {
+      // Host is browser-controlled and must be derived from the request URL.
+      if (k.toLowerCase() === "host" || k.toLowerCase() === "content-length") continue;
       xhr.setRequestHeader(k, v);
     }
     xhr.upload.onprogress = (ev) => {
