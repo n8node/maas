@@ -1264,7 +1264,7 @@ func (s *Service) AdminUpdatePlan(ctx context.Context, id uuid.UUID, in PlanUpse
 			updated_at = now()
 		WHERE id = $1`,
 		id, in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,
-		in.AllowedMemoryTypes, in.GardenerEnabled, in.OrganizationsEnabled, in.MaxOrganizations, in.MaxMembersPerOrganization, in.SortOrder, in.IsPublic, in.IsArchived,
+		in.AllowedMemoryTypes, in.GardenerEnabled, in.PersonalProxyEnabled, in.OrganizationsEnabled, in.MaxOrganizations, in.MaxMembersPerOrganization, in.SortOrder, in.IsPublic, in.IsArchived,
 	)
 	return err
 }

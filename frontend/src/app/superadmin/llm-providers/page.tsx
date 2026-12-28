@@ -7,6 +7,7 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
 type Provider = { id: string; display_name: string; provider_type: string; base_url: string; enabled: boolean; has_credentials: boolean; scope_type: string; last_check_ok?: boolean | null; last_check_message?: string; last_check_latency_ms?: number | null; last_checked_at?: string | null };
 type Model = { id: string; model_id: string; display_name: string; capabilities: string[]; embedding_dimensions?: number; enabled: boolean; manual: boolean };
+type Proxy = { id: string; display_name: string; protocol: string; host: string; port: number; enabled: boolean; last_check_ok?: boolean | null; last_check_message?: string; last_checked_at?: string | null };
 
 async function json<T>(res: Response): Promise<T> {
   const body = (await res.json()) as { data?: T; error?: { message?: string } };
@@ -29,13 +30,25 @@ export default function SuperadminLLMProvidersPage() {
   const [checking, setChecking] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [providerStatus, setProviderStatus] = useState<Record<string, { ok: boolean; message: string; latency_ms: number }>>({});
+  const [proxies, setProxies] = useState<Proxy[]>([]);
+  const [proxyName, setProxyName] = useState("");
+  const [proxyProtocol, setProxyProtocol] = useState("http");
+  const [proxyHost, setProxyHost] = useState("");
+  const [proxyPort, setProxyPort] = useState("8080");
+  const [proxyUser, setProxyUser] = useState("");
+  const [proxyPassword, setProxyPassword] = useState("");
 
   const load = useCallback(async () => {
     if (!token) return;
-    const res = await fetch(`${API_BASE}/admin/llm/providers?scope_type=platform`, { headers: { Authorization: `Bearer ${token}` } });
-    setProviders(await json<Provider[]>(res));
+    const [providerRes, proxyRes] = await Promise.all([fetch(`${API_BASE}/admin/llm/providers?scope_type=platform`, { headers: { Authorization: `Bearer ${token}` } }), fetch(`${API_BASE}/admin/llm/proxies?scope_type=platform`, { headers: { Authorization: `Bearer ${token}` } })]);
+    setProviders(await json<Provider[]>(providerRes));
+    setProxies(await json<Proxy[]>(proxyRes));
   }, [token]);
   useEffect(() => { void load(); }, [load]);
+
+  async function createProxy() {
+    try { const res = await fetch(`${API_BASE}/admin/llm/proxies`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ scope_type: "platform", display_name: proxyName, protocol: proxyProtocol, host: proxyHost, port: Number(proxyPort), username: proxyUser, password: proxyPassword }) }); await json<Proxy>(res); setProxyName(""); setProxyHost(""); setProxyUser(""); setProxyPassword(""); await load(); setMessage("Proxy saved."); } catch (e) { setMessage(e instanceof Error ? e.message : "Could not save proxy"); }
+  }
 
   async function createProvider() {
     setMessage(null);
@@ -114,6 +127,10 @@ export default function SuperadminLLMProvidersPage() {
         <input className="mt-2 w-full rounded border border-border2 bg-bg px-3 py-2 font-mono text-xs" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL" />
         <input className="mt-2 w-full rounded border border-border2 bg-bg px-3 py-2 font-mono text-xs" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API key" />
         <button className="mt-3 rounded bg-[#1a1a1a] px-3 py-2 text-white" onClick={() => void createProvider()}>Save provider</button>
+      </section>
+      <section className="rounded-xl border border-border bg-bg p-5">
+        <h2 className="font-medium text-text">System proxies</h2>
+        <div className="mt-3 grid gap-2"><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={proxyName} onChange={(e) => setProxyName(e.target.value)} placeholder="Proxy name" /><div className="grid grid-cols-[auto_1fr_90px] gap-2"><select className="rounded border border-border2 bg-bg px-2 py-2 text-xs" value={proxyProtocol} onChange={(e) => setProxyProtocol(e.target.value)}><option value="http">HTTP</option><option value="https">HTTPS</option></select><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={proxyHost} onChange={(e) => setProxyHost(e.target.value)} placeholder="Host" /><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={proxyPort} onChange={(e) => setProxyPort(e.target.value)} placeholder="Port" /></div><div className="grid grid-cols-2 gap-2"><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={proxyUser} onChange={(e) => setProxyUser(e.target.value)} placeholder="Username (optional)" /><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" type="password" value={proxyPassword} onChange={(e) => setProxyPassword(e.target.value)} placeholder="Password (optional)" /></div><button className="w-fit rounded bg-[#1a1a1a] px-3 py-2 text-xs text-white" onClick={() => void createProxy()}>Add proxy</button></div><div className="mt-4 space-y-2">{proxies.map((proxy) => <div key={proxy.id} className="flex items-center justify-between rounded border border-border2 px-3 py-2 text-xs"><div><span className="font-medium">{proxy.display_name}</span><span className="ml-2 text-subtle">{proxy.protocol}://{proxy.host}:{proxy.port}</span><span className={`ml-2 inline-block h-2 w-2 rounded-full ${proxy.last_check_ok === true ? "bg-green-500" : proxy.last_check_ok === false ? "bg-red-500" : "bg-gray-300"}`} /></div><button className="rounded border border-border2 px-2 py-1" onClick={() => void checkProxy(proxy.id)}>Test proxy</button></div>)}</div>
       </section>
       <section className="rounded-xl border border-border bg-bg p-5">
         <h2 className="font-medium text-text">Providers</h2>
