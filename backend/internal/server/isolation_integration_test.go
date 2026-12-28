@@ -122,6 +122,16 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 		case http.MethodHead:
 			objectHeadCalls.Add(1)
 		case http.MethodGet:
+		case http.MethodPost:
+			if _, ok := r.URL.Query()["delete"]; ok {
+				objectMu.Unlock()
+				w.Header().Set("Content-Type", "application/xml")
+				_, _ = w.Write([]byte("<DeleteResult></DeleteResult>"))
+				return
+			}
+			objectMu.Unlock()
+			http.Error(w, "unsupported method", http.StatusMethodNotAllowed)
+			return
 		default:
 			objectMu.Unlock()
 			http.Error(w, "unsupported method", http.StatusMethodNotAllowed)
@@ -511,7 +521,8 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	objects[fileKey] = []byte("synthetic downloadable private document")
 	objectMu.Unlock()
 	wikiInstance := instancesByType["wiki"]
-	presignBefore := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+wikiInstance+"/ingest-file/presign", tokenA, nil, map[string]any{"filename": "upload.txt", "content_type": "text/plain", "byte_size": 32})
+	instanceUploadBody := "Synthetic presigned document body"
+	presignBefore := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+wikiInstance+"/ingest-file/presign", tokenA, nil, map[string]any{"filename": "upload.txt", "content_type": "text/plain", "byte_size": len(instanceUploadBody)})
 	assertStatus(t, presignBefore, http.StatusOK)
 	var presigned struct {
 		Data struct {
@@ -523,10 +534,11 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	if err := json.Unmarshal(presignBefore.body, &presigned); err != nil || !objectstore.ObjectKeyBelongsTo(userA.ID, uuid.MustParse(wikiInstance), presigned.Data.ObjectKey) {
 		t.Fatalf("invalid owner presigned upload: %s err=%v", presignBefore.body, err)
 	}
-	putRequest, err := http.NewRequest(http.MethodPut, presigned.Data.UploadURL, strings.NewReader("Synthetic presigned document body"))
+	putRequest, err := http.NewRequest(http.MethodPut, httpServer.URL+presigned.Data.UploadURL, strings.NewReader(instanceUploadBody))
 	if err != nil {
 		t.Fatalf("create synthetic presigned PUT: %v", err)
 	}
+	putRequest.Header.Set("Authorization", "Bearer "+tokenA)
 	for name, value := range presigned.Data.Headers {
 		putRequest.Header.Set(name, value)
 	}
@@ -535,7 +547,7 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 		t.Fatalf("perform synthetic presigned PUT: %v", err)
 	}
 	putResponse.Body.Close()
-	if putResponse.StatusCode != http.StatusOK {
+	if putResponse.StatusCode != http.StatusNoContent {
 		t.Fatalf("synthetic presigned PUT status=%d", putResponse.StatusCode)
 	}
 	assertStatus(t, requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/instances/"+wikiInstance+"/ingest-file/complete", tokenB, nil, map[string]any{"object_key": presigned.Data.ObjectKey, "filename": "upload.txt", "mime_type": "text/plain"}), http.StatusNotFound)
@@ -613,8 +625,9 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 
 	// Shared Files API: organization ownership, object keys, uploader identity,
 	// cross-workspace isolation, storage accounting, and post-removal access.
+	organizationUploadBody := "Synthetic organization file"
 	orgLibraryPresign := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/presign", tokenB, orgAHeader, map[string]any{
-		"filename": "organization-library.txt", "content_type": "text/plain", "byte_size": 28,
+		"filename": "organization-library.txt", "content_type": "text/plain", "byte_size": len(organizationUploadBody),
 	})
 	assertStatus(t, orgLibraryPresign, http.StatusOK)
 	var orgUpload struct {
@@ -627,10 +640,12 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	if err := json.Unmarshal(orgLibraryPresign.body, &orgUpload); err != nil || !objectstore.ObjectKeyBelongsToOrganization(organizationA, orgUpload.Data.ObjectKey) {
 		t.Fatalf("organization upload did not receive an organization object key: %s err=%v", orgLibraryPresign.body, err)
 	}
-	orgPut, err := http.NewRequest(http.MethodPut, orgUpload.Data.UploadURL, strings.NewReader("Synthetic organization file"))
+	orgPut, err := http.NewRequest(http.MethodPut, httpServer.URL+orgUpload.Data.UploadURL, strings.NewReader(organizationUploadBody))
 	if err != nil {
 		t.Fatalf("create organization library PUT: %v", err)
 	}
+	orgPut.Header.Set("Authorization", "Bearer "+tokenB)
+	orgPut.Header.Set("X-Organization-ID", organizationA.String())
 	for name, value := range orgUpload.Data.Headers {
 		orgPut.Header.Set(name, value)
 	}
@@ -639,7 +654,7 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 		t.Fatalf("upload organization library file: %v", err)
 	}
 	orgPutResponse.Body.Close()
-	if orgPutResponse.StatusCode != http.StatusOK {
+	if orgPutResponse.StatusCode != http.StatusNoContent {
 		t.Fatalf("organization library PUT status=%d", orgPutResponse.StatusCode)
 	}
 	orgLibraryComplete := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/files/upload/complete", tokenB, orgAHeader, map[string]any{

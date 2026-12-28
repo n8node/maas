@@ -207,6 +207,9 @@ func canOperateOnInstance(method, path, role string) bool {
 	if method == http.MethodPut && strings.Contains(path, "/working/sessions/") && strings.Contains(path, "/keys/") {
 		return true
 	}
+	if method == http.MethodPut && strings.HasSuffix(path, "/ingest-file/upload") {
+		return true
+	}
 	if method == http.MethodPost && strings.Contains(path, "/ingest-file") {
 		return true
 	}

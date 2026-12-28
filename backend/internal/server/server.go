@@ -251,6 +251,7 @@ func New(opts Options) http.Handler {
 			r.Get("/", instH.List)
 			r.Post("/", instH.Create)
 			r.Post("/{id}/ingest-file/presign", instH.IngestFilePresign)
+			r.Put("/{id}/ingest-file/upload", instH.IngestFileUpload)
 			r.Post("/{id}/ingest-file/complete", instH.IngestFileComplete)
 			r.Post("/{id}/ingest-file", instH.IngestFile)
 			r.Get("/{id}/sources/{sourceId}/chunks", instH.ListSourceChunks)
@@ -301,6 +302,7 @@ func New(opts Options) http.Handler {
 		r.With(authRoute, appmw.FileWorkspaceScope(opts.Pool)).Route("/files", func(r chi.Router) {
 			r.Get("/overview", storedFilesH.Overview)
 			r.Post("/upload/presign", storedFilesH.UploadPresign)
+			r.Put("/upload/relay", storedFilesH.UploadRelay)
 			r.Post("/upload/complete", storedFilesH.UploadComplete)
 			r.Get("/ingest-tasks", storedFilesH.IngestTasksList)
 			r.Get("/ingest-tasks/{taskId}", storedFilesH.IngestTaskGet)

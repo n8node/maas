@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,8 @@ import (
 )
 
 const embedBatchSize = 32
+
+var ErrInvalidUploadSize = errors.New("uploaded file size does not match the authorized size")
 
 type FileIngestResult struct {
 	SourceID           uuid.UUID
@@ -128,6 +131,95 @@ func objectKeyAllowedForWorkspace(ctx context.Context, userID, instanceID uuid.U
 		return false
 	}
 	return objectstore.ObjectKeyBelongsTo(userID, instanceID, key) || objectstore.ObjectKeyBelongsToUser(userID, key)
+}
+
+func workspaceUploadTicket(ctx context.Context, userID, instanceID uuid.UUID, purpose, objectKey, filename, contentType string, size int64) objectstore.UploadTicket {
+	t := objectstore.UploadTicket{
+		UserID: userID.String(), ActorID: userID.String(),
+		OwnerType: string(resource.OwnerUser), OwnerID: userID.String(), ServiceOwner: userID.String(),
+		ObjectKey: objectKey, Filename: filename, ContentType: contentType, ByteSize: size, Purpose: purpose,
+	}
+	if instanceID != uuid.Nil {
+		t.InstanceID = instanceID.String()
+	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok {
+		t.ActorID = scope.ActorID.String()
+		t.OwnerType = string(scope.OwnerType)
+		t.OwnerID = scope.OwnerID.String()
+		t.ServiceOwner = scope.ServiceOwnerID.String()
+	}
+	return t
+}
+
+// UploadFileWithTicket streams a browser upload through the application server
+// to object storage after validating its short-lived workspace-bound ticket.
+func (s *Service) UploadFileWithTicket(ctx context.Context, userID uuid.UUID, rawTicket, purpose string, instanceID uuid.UUID, body io.Reader, contentLength int64) error {
+	if s.obj == nil || !s.obj.IsActive(ctx) {
+		return ErrObjectStorageUnavailable
+	}
+	ticket, err := s.obj.ParseUploadTicket(rawTicket)
+	if err != nil {
+		return objectstore.ErrInvalidUploadTicket
+	}
+	scope := resource.Scope{OwnerType: resource.OwnerUser, OwnerID: userID, ActorID: userID, ServiceOwnerID: userID}
+	if activeScope, ok := resource.ScopeFromContext(ctx); ok {
+		scope = activeScope
+	}
+	if ticket.Purpose != purpose || ticket.UserID != userID.String() || ticket.OwnerType != string(scope.OwnerType) ||
+		ticket.OwnerID != scope.OwnerID.String() || ticket.ActorID != scope.ActorID.String() || ticket.ServiceOwner != scope.ServiceOwnerID.String() ||
+		ticket.InstanceID != instanceIDString(instanceID) || ticket.ByteSize < 1 || ticket.ByteSize > objectstore.MaxIngestFileBytes {
+		return objectstore.ErrInvalidUploadTicket
+	}
+	if contentLength >= 0 && contentLength != ticket.ByteSize {
+		return ErrInvalidUploadSize
+	}
+	if instanceID != uuid.Nil {
+		if scope.OwnerType == resource.OwnerOrganization {
+			if !objectstore.ObjectKeyBelongsToOrganization(scope.OwnerID, ticket.ObjectKey) {
+				return objectstore.ErrInvalidUploadTicket
+			}
+		} else if !objectstore.ObjectKeyBelongsTo(userID, instanceID, ticket.ObjectKey) {
+			return objectstore.ErrInvalidUploadTicket
+		}
+	} else if scope.OwnerType == resource.OwnerOrganization {
+		if !objectstore.ObjectKeyBelongsToOrganization(scope.OwnerID, ticket.ObjectKey) {
+			return objectstore.ErrInvalidUploadTicket
+		}
+	} else if !objectstore.ObjectKeyBelongsToUser(userID, ticket.ObjectKey) {
+		return objectstore.ErrInvalidUploadTicket
+	}
+	if body == nil {
+		return ErrInvalidUploadSize
+	}
+	limited := &io.LimitedReader{R: body, N: ticket.ByteSize}
+	if err := s.obj.PutReader(ctx, ticket.ObjectKey, ticket.ContentType, ticket.ByteSize, limited); err != nil {
+		return err
+	}
+	removeUploadedObject := func() {
+		_ = s.obj.DeleteKeys(ctx, []string{ticket.ObjectKey})
+	}
+	if limited.N != 0 {
+		removeUploadedObject()
+		return ErrInvalidUploadSize
+	}
+	var extra [1]byte
+	n, readErr := io.ReadFull(body, extra[:])
+	if n > 0 {
+		removeUploadedObject()
+		return ErrInvalidUploadSize
+	}
+	if readErr != io.EOF {
+		removeUploadedObject()
+		return readErr
+	}
+	return nil
+}
+
+func instanceIDString(id uuid.UUID) string {
+	if id == uuid.Nil {
+		return ""
+	}
+	return id.String()
 }
 
 func (s *Service) linkStoredFileToInstanceTx(ctx context.Context, tx pgx.Tx, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) error {
@@ -681,8 +773,8 @@ func (s *Service) DeleteChunk(ctx context.Context, userID, instanceID, chunkID u
 	return tx.Commit(ctx)
 }
 
-// IngestFilePresign issues a temporary PUT URL for browser-direct uploads when object storage is enabled.
-func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
+// IngestFilePresign issues a short-lived server-relay ticket for an instance upload.
+func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, ticket string, signedHeaders map[string]string, err error) {
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		return "", "", nil, ErrObjectStorageUnavailable
 	}
@@ -707,11 +799,11 @@ func (s *Service) IngestFilePresign(ctx context.Context, userID, instanceID uuid
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	u, h, err := s.obj.PresignPut(ctx, key, ct, 15*time.Minute)
+	issued, err := s.obj.SignUploadTicket(workspaceUploadTicket(ctx, userID, instanceID, "instance_file", key, name, ct, declaredSize))
 	if err != nil {
 		return "", "", nil, err
 	}
-	return key, u, h, nil
+	return key, issued, map[string]string{"Content-Type": ct}, nil
 }
 
 func organizationUploadKey(ctx context.Context, userID, instanceID uuid.UUID, filename string) string {

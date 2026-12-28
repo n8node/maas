@@ -15,7 +15,6 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
-	"github.com/aws/aws-sdk-go-v2/feature/s3/manager"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
@@ -119,20 +118,29 @@ func (c *Client) HeadBucket(ctx context.Context) error {
 
 // Put uploads an object (memory ingest original file).
 func (c *Client) Put(ctx context.Context, objectKey, contentType string, body []byte) error {
+	return c.PutReader(ctx, objectKey, contentType, int64(len(body)), bytes.NewReader(body))
+}
+
+// PutReader streams a bounded browser upload to S3 without buffering the whole
+// file in application memory.
+func (c *Client) PutReader(ctx context.Context, objectKey, contentType string, size int64, body io.Reader) error {
+	if size < 1 || size > MaxIngestFileBytes || body == nil {
+		return fmt.Errorf("invalid upload size")
+	}
 	cli, r, err := c.s3Client(ctx)
 	if err != nil {
 		return err
 	}
-	uploader := manager.NewUploader(cli)
 	ct := strings.TrimSpace(contentType)
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	_, err = uploader.Upload(ctx, &s3.PutObjectInput{
-		Bucket:      aws.String(r.Bucket),
-		Key:         aws.String(objectKey),
-		Body:        bytes.NewReader(body),
-		ContentType: aws.String(ct),
+	_, err = cli.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:        aws.String(r.Bucket),
+		Key:           aws.String(objectKey),
+		Body:          io.NopCloser(body),
+		ContentLength: aws.Int64(size),
+		ContentType:   aws.String(ct),
 	})
 	return err
 }
@@ -163,12 +171,15 @@ func (c *Client) DeleteKeys(ctx context.Context, keys []string) error {
 		if len(objs) == 0 {
 			continue
 		}
-		_, err := cli.DeleteObjects(ctx, &s3.DeleteObjectsInput{
+		out, err := cli.DeleteObjects(ctx, &s3.DeleteObjectsInput{
 			Bucket: aws.String(r.Bucket),
 			Delete: &s3types.Delete{Objects: objs, Quiet: aws.Bool(true)},
 		})
 		if err != nil {
 			return err
+		}
+		if out != nil && len(out.Errors) > 0 {
+			return fmt.Errorf("object storage rejected deletion of %d object(s)", len(out.Errors))
 		}
 	}
 	return nil

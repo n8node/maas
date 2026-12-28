@@ -3780,6 +3780,18 @@ function putFileXHR(
   });
 }
 
+function uploadRelayURL(path: string): string {
+  const base = API_BASE.startsWith("http") ? API_BASE : window.location.origin;
+  return new URL(path, base).toString();
+}
+
+function uploadRelayHeaders(token: string): [string, string][] {
+  const headers: [string, string][] = [["Authorization", `Bearer ${token}`]];
+  const organizationID = workspaceOrganizationID();
+  if (organizationID) headers.push(["X-Organization-ID", organizationID]);
+  return headers;
+}
+
 export async function ingestInstanceFile(
   token: string,
   instanceId: string,
@@ -3827,11 +3839,12 @@ export async function ingestInstanceFile(
     putHeaders.forEach((v, k) => {
       headerPairs.push([k, v]);
     });
+    headerPairs.push(...uploadRelayHeaders(token));
 
     if (onUploadProgress && file.size > 0) {
       onUploadProgress(0, file.size);
     }
-    await putFileXHR(upload_url, file, headerPairs, {
+    await putFileXHR(uploadRelayURL(upload_url), file, headerPairs, {
       signal,
       onProgress: onUploadProgress,
     });
@@ -3930,8 +3943,9 @@ export async function uploadFileToLibrary(
   }
   const headerPairs: [string, string][] = [];
   putHeaders.forEach((v, k) => headerPairs.push([k, v]));
+  headerPairs.push(...uploadRelayHeaders(token));
   if (onUploadProgress && file.size > 0) onUploadProgress(0, file.size);
-  await putFileXHR(prep.upload_url, file, headerPairs, {
+  await putFileXHR(uploadRelayURL(prep.upload_url), file, headerPairs, {
     signal,
     onProgress: onUploadProgress,
   });

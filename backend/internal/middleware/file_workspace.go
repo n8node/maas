@@ -73,10 +73,16 @@ func canOperateOnOrganizationFile(r *http.Request, role string) bool {
 	if role == "owner" || role == "admin" || r.Method == http.MethodGet {
 		return true
 	}
-	if role != "member" || r.Method != http.MethodPost {
+	if role != "member" {
 		return false
 	}
 	path := strings.TrimRight(r.URL.Path, "/")
+	if r.Method == http.MethodPut {
+		return strings.HasSuffix(path, "/files/upload/relay")
+	}
+	if r.Method != http.MethodPost {
+		return false
+	}
 	return strings.Contains(path, "/upload/") || strings.HasSuffix(path, "/attach") ||
 		strings.HasSuffix(path, "/cancel") || strings.HasSuffix(path, "/retry")
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/memory"
+	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/resource"
 )
 
@@ -168,6 +169,15 @@ type libraryUploadPresignBody struct {
 	ByteSize    int64  `json:"byte_size"`
 }
 
+func mergeUploadHeaders(headers map[string]string, name, value string) map[string]string {
+	out := make(map[string]string, len(headers)+1)
+	for key, headerValue := range headers {
+		out[key] = headerValue
+	}
+	out[name] = value
+	return out
+}
+
 // UploadPresign is POST /files/upload/presign for library-only uploads.
 func (h *StoredFiles) UploadPresign(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -184,7 +194,7 @@ func (h *StoredFiles) UploadPresign(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "INVALID_JSON", "invalid json body")
 		return
 	}
-	key, rawURL, hdr, err := h.svc.LibraryUploadPresign(r.Context(), p.UserID, body.Filename, body.ContentType, body.ByteSize)
+	key, uploadTicket, hdr, err := h.svc.LibraryUploadPresign(r.Context(), p.UserID, body.Filename, body.ContentType, body.ByteSize)
 	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
 		WriteError(w, http.StatusBadRequest, "STORAGE_NOT_CONFIGURED", "direct browser upload is unavailable; ask the operator to configure object storage")
 		return
@@ -195,10 +205,45 @@ func (h *StoredFiles) UploadPresign(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
 		"object_key":  key,
-		"upload_url":  rawURL,
-		"headers":     hdr,
+		"upload_url":  "/api/v1/files/upload/relay",
+		"headers":     mergeUploadHeaders(hdr, "X-Upload-Ticket", uploadTicket),
 		"expires_sec": 900,
 	}})
+}
+
+func (h *StoredFiles) UploadRelay(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	if r.ContentLength < 1 || r.ContentLength > int64(objectstore.MaxIngestFileBytes) {
+		WriteError(w, http.StatusRequestEntityTooLarge, "UPLOAD_SIZE_INVALID", "file must be between 1 byte and 32 MiB")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, int64(objectstore.MaxIngestFileBytes))
+	err := h.svc.UploadFileWithTicket(r.Context(), p.UserID, r.Header.Get("X-Upload-Ticket"), "library_file", uuid.Nil, r.Body, r.ContentLength)
+	if errors.Is(err, memory.ErrInvalidUploadSize) {
+		WriteError(w, http.StatusBadRequest, "UPLOAD_SIZE_INVALID", err.Error())
+		return
+	}
+	if errors.Is(err, objectstore.ErrInvalidUploadTicket) {
+		WriteError(w, http.StatusForbidden, "UPLOAD_NOT_AUTHORIZED", "upload ticket is invalid, expired, or belongs to another workspace")
+		return
+	}
+	if errors.Is(err, memory.ErrObjectStorageUnavailable) {
+		WriteError(w, http.StatusServiceUnavailable, "STORAGE_NOT_CONFIGURED", "object storage is unavailable")
+		return
+	}
+	if err != nil {
+		WriteError(w, http.StatusBadGateway, "STORAGE_UPLOAD_FAILED", "could not upload file to object storage")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type libraryUploadCompleteBody struct {
