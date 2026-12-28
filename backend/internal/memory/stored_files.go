@@ -484,11 +484,13 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 	if _, err := tx.Exec(ctx, `DELETE FROM resource_ownership WHERE resource_type = 'stored_file' AND resource_id = $1::uuid`, fileID); err != nil {
 		return err
 	}
+	if s.obj != nil && strings.TrimSpace(objectKey) != "" && objectKeyAllowedForWorkspace(ctx, userID, uuid.Nil, objectKey) {
+		if err := s.obj.DeleteKey(ctx, objectKey); err != nil {
+			return fmt.Errorf("object storage deletion failed: %w", err)
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
-	}
-	if s.obj != nil && strings.TrimSpace(objectKey) != "" && objectKeyAllowedForWorkspace(ctx, userID, uuid.Nil, objectKey) {
-		_ = s.obj.DeleteKeys(ctx, []string{strings.TrimSpace(objectKey)})
 	}
 	return nil
 }

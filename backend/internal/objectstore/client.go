@@ -145,9 +145,30 @@ func (c *Client) PutReader(ctx context.Context, objectKey, contentType string, s
 	return err
 }
 
+// DeleteKey removes one object using the single-object S3 API. Some S3-compatible
+// providers implement DeleteObject more reliably than multi-object deletion.
+func (c *Client) DeleteKey(ctx context.Context, key string) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil
+	}
+	cli, r, err := c.s3Client(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = cli.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(r.Bucket),
+		Key:    aws.String(key),
+	})
+	return err
+}
+
 func (c *Client) DeleteKeys(ctx context.Context, keys []string) error {
 	if len(keys) == 0 {
 		return nil
+	}
+	if len(keys) == 1 {
+		return c.DeleteKey(ctx, keys[0])
 	}
 	cli, r, err := c.s3Client(ctx)
 	if err != nil {
