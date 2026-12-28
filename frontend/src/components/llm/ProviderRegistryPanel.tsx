@@ -22,8 +22,9 @@ const operations = [
   ["search_indexing", "Search, indexing & storage"], ["reranking", "Reranking"],
 ] as const;
 
-export function ProviderRegistryPanel({ scopeType = "user", scopeID }: { scopeType?: "user" | "organization" | "platform"; scopeID?: string }) {
+export function ProviderRegistryPanel({ scopeType = "user", scopeID, apiPrefix = "/llm" }: { scopeType?: "user" | "organization" | "platform"; scopeID?: string; apiPrefix?: string }) {
   const token = getToken() ?? "";
+  const endpoint = useCallback((path: string) => `${apiPrefix}${path}`, [apiPrefix]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [models, setModels] = useState<Model[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
@@ -35,19 +36,19 @@ export function ProviderRegistryPanel({ scopeType = "user", scopeID }: { scopeTy
     if (!token) return;
     const suffix = `?scope_type=${scopeType}${scopeID ? `&scope_id=${encodeURIComponent(scopeID)}` : ""}`;
     try {
-      const [p, r, proxyList] = await Promise.all([request<Provider[]>(token, `/llm/providers${suffix}`), request<Route[]>(token, `/llm/routes${suffix}`), request<Proxy[]>(token, `/llm/proxies${suffix}`)]);
+      const [p, r, proxyList] = await Promise.all([request<Provider[]>(token, `${endpoint("/providers")}${suffix}`), request<Route[]>(token, `${endpoint("/routes")}${suffix}`), request<Proxy[]>(token, `${endpoint("/proxies")}${suffix}`)]);
       setProviders(p); setRoutes(r); setProxies(proxyList);
       if (proxyList[0]) setProxyID((current) => current || proxyList[0].id);
-      if (p[0]) { setSelectedProvider((current) => current || p[0].id); setModels(await request<Model[]>(token, `/llm/providers/${p[0].id}/models`)); }
+      if (p[0]) { setSelectedProvider((current) => current || p[0].id); setModels(await request<Model[]>(token, `${endpoint(`/providers/${p[0].id}/models`)}`)); }
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not load provider settings"); }
   }, [scopeID, scopeType, token]);
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (!selectedProvider || !token) return; void request<Model[]>(token, `/llm/providers/${selectedProvider}/models`).then(setModels).catch(() => setModels([])); }, [selectedProvider, token]);
+  useEffect(() => { if (!selectedProvider || !token) return; void request<Model[]>(token, `${endpoint(`/providers/${selectedProvider}/models`)}`).then(setModels).catch(() => setModels([])); }, [selectedProvider, token]);
 
   async function saveRoute(operation: string, modelID: string) {
     const provider = providers.find((item) => item.id === selectedProvider);
     if (!provider || !modelID) return;
-    try { await request(token, "/llm/routes", { method: "PUT", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeID, operation, provider_id: provider.id, model_id: modelID, proxy_id: proxyID || undefined }) }); setMessage(`${operation} routing saved.`); await load(); }
+    try { await request(token, endpoint("/routes"), { method: "PUT", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeID, operation, provider_id: provider.id, model_id: modelID, proxy_id: proxyID || undefined }) }); setMessage(`${operation} routing saved.`); await load(); }
     catch (e) { setMessage(e instanceof Error ? e.message : "Could not save routing"); }
   }
 
