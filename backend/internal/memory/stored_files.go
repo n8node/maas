@@ -412,7 +412,7 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 		SELECT f.object_key
 		FROM memory_stored_files f
 		JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
-		WHERE f.id = $2 AND f.user_id = $1 AND f.user_id=ro.service_owner_id AND `+ownerPredicate, ownerArgs...).Scan(&objectKey)
+		WHERE f.id = $2::uuid AND f.user_id = $1::uuid AND f.user_id=ro.service_owner_id AND `+ownerPredicate, ownerArgs...).Scan(&objectKey)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -432,7 +432,7 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 		JOIN resource_ownership io ON io.resource_type = 'memory_instance' AND io.resource_id = m.id
 		JOIN memory_stored_files af ON af.id=a.file_id AND af.user_id=m.user_id
 		JOIN resource_ownership afo ON afo.resource_type='stored_file' AND afo.resource_id=af.id
-		WHERE a.file_id = $2 AND m.user_id = io.service_owner_id AND `+storedInstanceOwnerPredicate(ctx, "io", "$3")+` AND `+storedFileOwnerPredicate(ctx, "afo", "$3"), ownerArgs...)
+		WHERE a.file_id = $2::uuid AND m.user_id = io.service_owner_id AND `+storedInstanceOwnerPredicate(ctx, "io", "$3")+` AND `+storedFileOwnerPredicate(ctx, "afo", "$3"), ownerArgs...)
 	if err != nil {
 		return err
 	}
@@ -463,20 +463,20 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 			_, _ = tx.Exec(ctx, `DELETE FROM wiki_sources WHERE id = $1 AND instance_id = $2`, *a.WikiID, a.InstanceID)
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE user_id = $1 AND file_id = $2`, userID, fileID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE user_id = $1::uuid AND file_id = $2::uuid`, userID, fileID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE file_id=$1`, fileID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE file_id=$1::uuid`, fileID); err != nil {
 		return err
 	}
-	ct, err := tx.Exec(ctx, `DELETE FROM memory_stored_files f USING resource_ownership ro WHERE f.id = $2 AND f.user_id = $1 AND f.user_id=ro.service_owner_id AND ro.resource_type = 'stored_file' AND ro.resource_id = f.id AND `+storedFileOwnerPredicate(ctx, "ro", "$3"), ownerArgs...)
+	ct, err := tx.Exec(ctx, `DELETE FROM memory_stored_files f USING resource_ownership ro WHERE f.id = $2::uuid AND f.user_id = $1::uuid AND f.user_id=ro.service_owner_id AND ro.resource_type = 'stored_file' AND ro.resource_id = f.id AND `+storedFileOwnerPredicate(ctx, "ro", "$3"), ownerArgs...)
 	if err != nil {
 		return err
 	}
 	if ct.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM resource_ownership WHERE resource_type = 'stored_file' AND resource_id = $1`, fileID); err != nil {
+	if _, err := tx.Exec(ctx, `DELETE FROM resource_ownership WHERE resource_type = 'stored_file' AND resource_id = $1::uuid`, fileID); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
