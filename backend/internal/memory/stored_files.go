@@ -142,12 +142,25 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 		owner = billing.Owner{Type: resource.OwnerOrganization, ID: scope.OwnerID, ActorID: scope.ActorID}
 	}
 	usage, err := s.bill.LoadOwnerStorageUsage(ctx, owner)
-	if err != nil {
-		return out, err
+	if err == nil {
+		out.OriginalBytes = usage.OriginalBytes
+		out.DerivedBytes = usage.DerivedBytes
+		out.TotalBytes = usage.TotalBytes
+	} else {
+		// Keep the Files overview usable if an optional derived-storage query
+		// cannot be evaluated on an older database schema. The billing endpoint
+		// remains the authoritative source for the full storage quota usage.
+		var originalBytes int64
+		if err := s.pool.QueryRow(ctx, `
+			SELECT COALESCE(SUM(f.byte_size), 0)::bigint
+			FROM memory_stored_files f
+			JOIN resource_ownership fo ON fo.resource_type = 'stored_file' AND fo.resource_id = f.id
+			WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&originalBytes); err != nil {
+			return out, err
+		}
+		out.OriginalBytes = originalBytes
+		out.TotalBytes = originalBytes
 	}
-	out.OriginalBytes = usage.OriginalBytes
-	out.DerivedBytes = usage.DerivedBytes
-	out.TotalBytes = usage.TotalBytes
 
 	// By MIME category (single scan)
 	rows, err := s.pool.Query(ctx, `
