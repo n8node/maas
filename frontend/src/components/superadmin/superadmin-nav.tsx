@@ -117,6 +117,7 @@ export function getSuperadminNav(): SuperadminNavSection[] {
         },
         { href: "/superadmin/llm-costs", label: "LLM costs", icon: ico(Activity) },
         { href: "/superadmin/llm-platform", label: "LLM gateway", icon: ico(Sparkles) },
+        { href: "/superadmin/llm-providers", label: "LLM Providers", icon: ico(Sparkles) },
         { href: "/superadmin/email-settings", label: "Email settings", icon: ico(Mail) },
       ],
     },

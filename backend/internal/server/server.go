@@ -70,6 +70,7 @@ func New(opts Options) http.Handler {
 	billH := handler.NewBilling(bill)
 	llmUserRepo := repository.NewUserLLMSettingsRepo(opts.Pool)
 	platformLLMRepo := repository.NewPlatformLLMSettingsRepo(opts.Pool)
+	llmProviderRepo := repository.NewLLMProviderRegistryRepo(opts.Pool)
 	var llmCipher *usersecrets.Cipher
 	llmSecretsDedicated := false
 	if k := strings.TrimSpace(opts.Config.UserLLMSecretsKey); k != "" {
@@ -106,6 +107,7 @@ func New(opts Options) http.Handler {
 		}
 	}
 	userLLMH := handler.NewUserLLMSettings(llmUserRepo, llmCipher, llmSecretsDedicated)
+	llmProvidersH := handler.NewLLMProviders(llmProviderRepo, llmCipher)
 	emailProviderRepo := repository.NewEmailProviderRepo(opts.Pool)
 	mailSender := email.NewDynamicSender(emailProviderRepo, llmCipher, opts.Config)
 	authH.SetEmailVerification(email.NewVerificationService(opts.Pool, mailSender, opts.Config.PublicAppURL))
@@ -179,6 +181,14 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Patch("/user/llm-settings", userLLMH.Patch)
 		r.With(authRoute).Post("/user/llm-settings/test", userLLMH.TestConnection)
 		r.With(authRoute).Get("/user/llm-settings/models", userLLMH.ListModels)
+		r.With(authRoute).Get("/llm/providers", llmProvidersH.List)
+		r.With(authRoute).Post("/llm/providers", llmProvidersH.Create)
+		r.With(authRoute).Get("/llm/providers/{providerId}/models", llmProvidersH.Models)
+		r.With(authRoute).Post("/llm/providers/{providerId}/models", llmProvidersH.AddModel)
+		r.With(authRoute).Post("/llm/providers/{providerId}/check", llmProvidersH.Check)
+		r.With(authRoute).Post("/llm/providers/{providerId}/fetch-models", llmProvidersH.FetchModels)
+		r.With(authRoute).Get("/llm/proxies", llmProvidersH.ListProxies)
+		r.With(authRoute).Post("/llm/proxies", llmProvidersH.CreateProxy)
 
 		r.With(authRoute, appmw.BillingWorkspaceScope(opts.Pool)).Get("/billing/me", billH.Me)
 		r.With(authRoute, appmw.BillingWorkspaceScope(opts.Pool)).Post("/billing/subscribe", billH.Subscribe)
@@ -383,6 +393,14 @@ func New(opts Options) http.Handler {
 			r.Patch("/llm-platform", platformLLMAdm.Patch)
 			r.Post("/llm-platform/test", platformLLMAdm.TestConnection)
 			r.Get("/llm-platform/models", platformLLMAdm.Models)
+			r.Get("/llm/providers", llmProvidersH.List)
+			r.Post("/llm/providers", llmProvidersH.Create)
+			r.Get("/llm/providers/{providerId}/models", llmProvidersH.Models)
+			r.Post("/llm/providers/{providerId}/models", llmProvidersH.AddModel)
+			r.Post("/llm/providers/{providerId}/check", llmProvidersH.Check)
+			r.Post("/llm/providers/{providerId}/fetch-models", llmProvidersH.FetchModels)
+			r.Get("/llm/proxies", llmProvidersH.ListProxies)
+			r.Post("/llm/proxies", llmProvidersH.CreateProxy)
 
 			r.Get("/overview", adm.Overview)
 			r.Get("/users", adm.UsersList)

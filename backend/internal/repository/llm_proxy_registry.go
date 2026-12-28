@@ -1,0 +1,91 @@
+package repository
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/n8node/maas/backend/internal/llm"
+)
+
+type LLMProxySecret struct {
+	Username []byte
+	Password []byte
+}
+
+func (r *LLMProviderRegistryRepo) CreateProxy(ctx context.Context, scopeType string, scopeID *uuid.UUID, displayName, protocol, host string, port int, usernameEnc, passwordEnc []byte) (*LLMProxy, error) {
+	var item LLMProxy
+	err := r.pool.QueryRow(ctx, `INSERT INTO llm_proxies(scope_type, scope_id, display_name, protocol, host, port, username_enc, password_enc) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, scope_type, scope_id, display_name, protocol, host, port, enabled, last_check_ok, last_check_message, last_checked_at`, scopeType, scopeID, displayName, protocol, host, port, usernameEnc, passwordEnc).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (r *LLMProviderRegistryRepo) ListProxies(ctx context.Context, scopeType string, scopeID *uuid.UUID) ([]LLMProxy, error) {
+	rows, err := r.pool.Query(ctx, `SELECT id, scope_type, scope_id, display_name, protocol, host, port, enabled, last_check_ok, last_check_message, last_checked_at FROM llm_proxies WHERE scope_type=$1 AND scope_id IS NOT DISTINCT FROM $2 ORDER BY display_name, id`, scopeType, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LLMProxy, 0)
+	for rows.Next() {
+		var item LLMProxy
+		if err := rows.Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *LLMProviderRegistryRepo) GetProxy(ctx context.Context, id uuid.UUID) (*LLMProxy, LLMProxySecret, error) {
+	var item LLMProxy
+	var secret LLMProxySecret
+	err := r.pool.QueryRow(ctx, `SELECT id, scope_type, scope_id, display_name, protocol, host, port, username_enc, password_enc, enabled, last_check_ok, last_check_message, last_checked_at FROM llm_proxies WHERE id=$1`, id).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &secret.Username, &secret.Password, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, secret, nil
+	}
+	return &item, secret, err
+}
+
+func (r *LLMProviderRegistryRepo) SaveDiscoveredModels(ctx context.Context, providerID uuid.UUID, modelIDs []string, capabilities []llm.Capability) error {
+	raw, err := json.Marshal(capabilities)
+	if err != nil {
+		return err
+	}
+	for _, modelID := range modelIDs {
+		modelID = strings.TrimSpace(modelID)
+		if modelID == "" {
+			continue
+		}
+		if _, err := r.pool.Exec(ctx, `INSERT INTO llm_models(provider_id, model_id, display_name, capabilities, manual, updated_at) VALUES($1,$2,$2,$3,false,now()) ON CONFLICT(provider_id,model_id) DO UPDATE SET capabilities=EXCLUDED.capabilities, manual=false, updated_at=now()`, providerID, modelID, raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *LLMProviderRegistryRepo) CanAccessProxy(ctx context.Context, proxyID, userID uuid.UUID, role string) bool {
+	var scopeType string
+	var scopeID *uuid.UUID
+	if err := r.pool.QueryRow(ctx, `SELECT scope_type, scope_id FROM llm_proxies WHERE id=$1`, proxyID).Scan(&scopeType, &scopeID); err != nil {
+		return false
+	}
+	if scopeType == "platform" {
+		return role == "superadmin"
+	}
+	if scopeType == "user" {
+		return scopeID != nil && *scopeID == userID
+	}
+	return scopeID != nil && (role == "superadmin" || r.IsOrganizationAdmin(ctx, *scopeID, userID))
+}
+
+func (r *LLMProviderRegistryRepo) DeleteProvider(ctx context.Context, id uuid.UUID) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM llm_provider_configs WHERE id=$1`, id)
+	return err
+}
