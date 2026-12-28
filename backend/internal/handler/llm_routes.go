@@ -27,6 +27,7 @@ type routeRequest struct {
 	ModelID            uuid.UUID  `json:"model_id"`
 	FallbackProviderID *uuid.UUID `json:"fallback_provider_id"`
 	FallbackModelID    *uuid.UUID `json:"fallback_model_id"`
+	ProxyID            *uuid.UUID `json:"proxy_id"`
 }
 
 func (h *LLMRoutes) List(w http.ResponseWriter, r *http.Request) {
@@ -88,7 +89,7 @@ func (h *LLMRoutes) Save(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
 		return
 	}
-	if err := h.repo.SaveRoute(r.Context(), repository.LLMRouteInput{ScopeType: scopeType, ScopeID: scopeID, Operation: body.Operation, ProviderID: body.ProviderID, ModelID: body.ModelID, FallbackProviderID: body.FallbackProviderID, FallbackModelID: body.FallbackModelID}); err != nil {
+	if err := h.repo.SaveRoute(r.Context(), repository.LLMRouteInput{ScopeType: scopeType, ScopeID: scopeID, Operation: body.Operation, ProviderID: body.ProviderID, ModelID: body.ModelID, FallbackProviderID: body.FallbackProviderID, FallbackModelID: body.FallbackModelID, ProxyID: body.ProxyID}); err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
