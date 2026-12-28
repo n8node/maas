@@ -210,10 +210,11 @@ func (s *Service) GardenerEnabledForUser(ctx context.Context, userID uuid.UUID) 
 
 // UsageLedger is appended to usage_events inside the same transaction as token debiting.
 type UsageLedger struct {
-	Operation  string     // stable code, e.g. ingest, query, synthesis
-	InstanceID *uuid.UUID // nullable for non-instance drains
-	MemoryType string     // rag, wiki, episodic, ...
-	ActorID    *uuid.UUID // authenticated user who initiated organization usage
+	Operation   string         // stable code, e.g. ingest, query, synthesis
+	InstanceID  *uuid.UUID     // nullable for non-instance drains
+	MemoryType  string         // rag, wiki, episodic, ...
+	ActorID     *uuid.UUID     // authenticated user who initiated organization usage
+	LLMMetadata map[string]any // provider/model/proxy attribution; secrets are forbidden
 }
 
 // UsageSplitLine attributes part of a single debit to an operation (for dashboards / breakdown).

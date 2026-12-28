@@ -27,6 +27,18 @@ func (s *Service) registryRoute(ctx context.Context, userID uuid.UUID, operation
 	return route, err == nil && route != nil
 }
 
+func (s *Service) registryFallbackRoute(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*repository.ResolvedLLMRoute, bool) {
+	if s.llmProviderRepo == nil {
+		return nil, false
+	}
+	var organizationID *uuid.UUID
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		organizationID = &scope.OwnerID
+	}
+	route, err := s.llmProviderRepo.ResolveExplicitFallback(ctx, userID, organizationID, string(operation))
+	return route, err == nil && route != nil
+}
+
 func registryCredentials(ciphertext []byte, cipher interface{ Decrypt([]byte) ([]byte, error) }) (map[string]string, bool) {
 	if cipher == nil || len(ciphertext) == 0 {
 		return nil, false
