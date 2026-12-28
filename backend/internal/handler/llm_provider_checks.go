@@ -165,6 +165,7 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		message = sanitizeProviderError(err)
+		_ = h.repo.SaveProviderCheck(r.Context(), provider.ID, false, message, int(latency))
 		WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: false, Message: message, LatencyMS: latency}})
 		return
 	}
@@ -172,6 +173,7 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 	if fetchModels {
 		message = fmt.Sprintf("loaded %d models", len(models))
 	}
+	_ = h.repo.SaveProviderCheck(r.Context(), provider.ID, true, message, int(latency))
 	WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: true, Message: message, LatencyMS: latency, Models: models}})
 }
 

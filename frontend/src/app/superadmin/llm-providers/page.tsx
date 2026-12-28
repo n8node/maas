@@ -5,7 +5,7 @@ import { getToken } from "@/lib/token";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 
-type Provider = { id: string; display_name: string; provider_type: string; base_url: string; enabled: boolean; has_credentials: boolean; scope_type: string };
+type Provider = { id: string; display_name: string; provider_type: string; base_url: string; enabled: boolean; has_credentials: boolean; scope_type: string; last_check_ok?: boolean | null; last_check_message?: string; last_check_latency_ms?: number | null; last_checked_at?: string | null };
 type Model = { id: string; model_id: string; display_name: string; capabilities: string[]; embedding_dimensions?: number; enabled: boolean; manual: boolean };
 
 async function json<T>(res: Response): Promise<T> {
@@ -27,6 +27,8 @@ export default function SuperadminLLMProvidersPage() {
   const [capabilities, setCapabilities] = useState("chat");
   const [message, setMessage] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [providerStatus, setProviderStatus] = useState<Record<string, { ok: boolean; message: string; latency_ms: number }>>({});
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -58,10 +60,18 @@ export default function SuperadminLLMProvidersPage() {
     setChecking(true);
     try {
       const res = await fetch(`${API_BASE}/admin/llm/providers/${provider.id}/${fetchModels ? "fetch-models" : "check"}`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
-      const result = await json<{ ok: boolean; message: string; models?: string[] }>(res);
+      const result = await json<{ ok: boolean; message: string; latency_ms: number; models?: string[] }>(res);
+      setProviderStatus((current) => ({ ...current, [provider.id]: { ok: result.ok, message: result.message, latency_ms: result.latency_ms ?? 0 } }));
       setMessage(result.message);
       if (fetchModels && result.models) setModels(result.models.map((id) => ({ id, model_id: id, display_name: id, capabilities: [], enabled: true, manual: false })));
     } catch (e) { setMessage(e instanceof Error ? e.message : "Provider check failed"); } finally { setChecking(false); }
+  }
+
+  async function deleteProvider(provider: Provider) {
+    if (!window.confirm(`Delete provider “${provider.display_name}”? Models and routes referencing it may block deletion.`)) return;
+    setDeleting(provider.id); setMessage(null);
+    try { const res = await fetch(`${API_BASE}/admin/llm/providers/${provider.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }); await json<{ deleted: boolean }>(res); if (selected?.id === provider.id) { setSelected(null); setModels([]); } await load(); setMessage("Provider deleted."); }
+    catch (e) { setMessage(e instanceof Error ? e.message : "Could not delete provider"); } finally { setDeleting(null); }
   }
 
   async function toggleModel(model: Model) {
@@ -107,7 +117,7 @@ export default function SuperadminLLMProvidersPage() {
       </section>
       <section className="rounded-xl border border-border bg-bg p-5">
         <h2 className="font-medium text-text">Providers</h2>
-        <div className="mt-3 space-y-2">{providers.map((provider) => <div key={provider.id} className="rounded border border-border2 px-3 py-2"><button className="text-left" onClick={() => void loadModels(provider)}><span className="font-medium">{provider.display_name}</span><span className="ml-2 text-subtle">{provider.provider_type}</span><span className="ml-2 text-xs text-subtle">{provider.has_credentials ? "credentials saved" : "no credentials"}</span></button><div className="mt-2 flex gap-2"><button className="rounded border border-border2 px-2 py-1 text-xs" disabled={checking} onClick={() => void checkProvider(provider, false)}>Test connection</button><button className="rounded border border-border2 px-2 py-1 text-xs" disabled={checking} onClick={() => void checkProvider(provider, true)}>Fetch models</button></div></div>)}</div>
+        <div className="mt-3 space-y-3">{providers.map((provider) => { const status = providerStatus[provider.id]; const ok = status?.ok ?? provider.last_check_ok; return <div key={provider.id} className="rounded-xl border border-border2 bg-bg p-3"><div className="flex items-start justify-between gap-3"><button className="min-w-0 text-left" onClick={() => void loadModels(provider)}><div className="flex items-center gap-2"><span className="font-medium text-text">{provider.display_name}</span><span className="rounded bg-bg2 px-1.5 py-0.5 text-[10px] text-subtle">{provider.provider_type}</span><span className={`h-2.5 w-2.5 rounded-full ${ok === true ? "bg-green-500" : ok === false ? "bg-red-500" : "bg-gray-300"}`} title={ok === true ? "Connection successful" : ok === false ? "Connection failed" : "Not checked"} /></div><div className="mt-1 text-xs text-subtle">{provider.base_url} · {provider.has_credentials ? "credentials saved" : "credentials missing"}</div></button><button className="rounded border border-red-200 px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:opacity-50" disabled={deleting === provider.id} onClick={() => void deleteProvider(provider)}>Delete</button></div><div className="mt-2 flex flex-wrap items-center gap-2"><button className="rounded border border-border2 px-2 py-1 text-xs" disabled={checking} onClick={() => void checkProvider(provider, false)}>Test connection</button><button className="rounded border border-border2 px-2 py-1 text-xs" disabled={checking} onClick={() => void checkProvider(provider, true)}>Fetch models</button>{status ? <span className={status.ok ? "text-xs text-green-700" : "text-xs text-red-700"}>{status.ok ? "Connected" : "Failed"} · {status.message}{status.latency_ms ? ` · ${status.latency_ms} ms` : ""}</span> : provider.last_check_message ? <span className={provider.last_check_ok ? "text-xs text-green-700" : "text-xs text-red-700"}>{provider.last_check_message}</span> : <span className="text-xs text-subtle">Not checked yet</span>}</div></div>; })}</div>
       </section>
     </div>
     {selected ? <section className="mt-4 rounded-xl border border-border bg-bg p-5"><h2 className="font-medium text-text">Models: {selected.display_name}</h2><div className="mt-3 space-y-2">{models.map((model) => <div key={model.id} className="flex items-center justify-between rounded border border-border2 px-3 py-2"><div><span className="font-mono">{model.model_id}</span><span className="ml-3 text-subtle">{model.capabilities.join(", ") || "capabilities not set"}</span>{model.manual ? <span className="ml-2 text-xs text-subtle">manual</span> : null}</div><button className="rounded border border-border2 px-2 py-1 text-xs" onClick={() => void toggleModel(model)}>{model.enabled ? "Disable" : "Enable"}</button></div>)}</div><div className="mt-4 grid gap-2 md:grid-cols-[1fr_1fr_auto]"><input className="rounded border border-border2 bg-bg px-3 py-2 font-mono text-xs" value={modelID} onChange={(e) => setModelID(e.target.value)} placeholder="Manual model ID" /><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={capabilities} onChange={(e) => setCapabilities(e.target.value)} placeholder="chat, embeddings" /><button className="rounded border border-border2 px-3 py-2" onClick={() => void addManualModel()}>Add model</button></div></section> : null}
