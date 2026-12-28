@@ -23,6 +23,7 @@ type Plan struct {
 	BiTemporalEnabled         bool
 	CustomModels              bool
 	PriorityWorkers           bool
+	PersonalProxyEnabled      bool
 	SupportLevel              string
 	OrganizationsEnabled      bool
 	MaxOrganizations          int

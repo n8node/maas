@@ -289,6 +289,17 @@ func (h *LLMProviders) Create(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
 		return
 	}
+	if scopeType == "user" && body.ProxyID != nil {
+		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+		if entitlementErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+			return
+		}
+		if !allowed {
+			WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+			return
+		}
+	}
 	if scopeType != "platform" && strings.TrimSpace(body.APIKey) == "" && len(body.AuthConfig) == 0 {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "credentials are required when creating a provider")
 		return

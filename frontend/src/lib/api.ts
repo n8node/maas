@@ -168,6 +168,7 @@ export type PlanDTO = {
   bi_temporal_enabled: boolean;
   custom_models: boolean;
   priority_workers: boolean;
+  personal_proxy_enabled: boolean;
   support_level: string;
   organizations_enabled: boolean;
   max_organizations: number;

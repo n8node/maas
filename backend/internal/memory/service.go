@@ -179,7 +179,7 @@ func (s *Service) workspacePlan(ctx context.Context, userID uuid.UUID) (*models.
 			SELECT p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
 			       p.api_requests_per_day, p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
 			       p.gardener_enabled, p.reflective_enabled, p.bi_temporal_enabled,
-			       p.custom_models, p.priority_workers, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
+			       p.custom_models, p.priority_workers, p.personal_proxy_enabled, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
 			       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
 			FROM organizations o
 			JOIN subscriptions s ON s.owner_type = 'organization' AND s.owner_id = o.id AND s.status = 'active'
@@ -189,7 +189,7 @@ func (s *Service) workspacePlan(ctx context.Context, userID uuid.UUID) (*models.
 			&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
 			&plan.APIRequestsPerDay, &plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
 			&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
-			&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations, &plan.MaxMembersPerOrganization,
+			&plan.CustomModels, &plan.PriorityWorkers, &plan.PersonalProxyEnabled, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations, &plan.MaxMembersPerOrganization,
 			&plan.IsPublic, &plan.IsArchived, &plan.SortOrder, &plan.CreatedAt, &plan.UpdatedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {

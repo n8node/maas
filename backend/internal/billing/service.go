@@ -812,7 +812,7 @@ func (s *Service) GetOwnerSummary(ctx context.Context, owner Owner) (*Summary, e
 		       p.id, p.name, p.slug, p.price_monthly_rub, p.price_yearly_rub, p.max_instances, p.max_agents,
 		       p.api_requests_per_day, p.monthly_tokens, p.max_storage_mb, p.allowed_memory_types,
 		       p.gardener_enabled, p.reflective_enabled, p.bi_temporal_enabled,
-	       p.custom_models, p.priority_workers, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
+	       p.custom_models, p.priority_workers, p.personal_proxy_enabled, p.support_level, p.organizations_enabled, p.max_organizations, p.max_members_per_organization,
 		       p.is_public, p.is_archived, p.sort_order, p.created_at, p.updated_at
 		FROM subscriptions s
 		JOIN plans p ON p.id = s.plan_id
@@ -823,7 +823,7 @@ func (s *Service) GetOwnerSummary(ctx context.Context, owner Owner) (*Summary, e
 		&plan.ID, &plan.Name, &plan.Slug, &plan.PriceMonthlyUSD, &plan.PriceYearlyUSD, &plan.MaxInstances, &plan.MaxAgents,
 		&plan.APIRequestsPerDay, &plan.MonthlyTokens, &plan.MaxStorageMB, &plan.AllowedMemoryTypes,
 		&plan.GardenerEnabled, &plan.ReflectiveEnabled, &plan.BiTemporalEnabled,
-		&plan.CustomModels, &plan.PriorityWorkers, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations, &plan.MaxMembersPerOrganization,
+		&plan.CustomModels, &plan.PriorityWorkers, &plan.PersonalProxyEnabled, &plan.SupportLevel, &plan.OrganizationsEnabled, &plan.MaxOrganizations, &plan.MaxMembersPerOrganization,
 		&plan.IsPublic, &plan.IsArchived, &plan.SortOrder, &plan.CreatedAt, &plan.UpdatedAt,
 	)
 	if err != nil {
@@ -1164,7 +1164,7 @@ func (s *Service) ListPlansPublic(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
-	       custom_models, priority_workers, support_level, organizations_enabled, max_organizations, max_members_per_organization, is_public, is_archived, sort_order, created_at, updated_at
+	       custom_models, priority_workers, personal_proxy_enabled, support_level, organizations_enabled, max_organizations, max_members_per_organization, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans WHERE is_public = true AND is_archived = false ORDER BY sort_order ASC, name ASC`)
 	if err != nil {
 		return nil, err
@@ -1177,7 +1177,7 @@ func (s *Service) ListPlansAdmin(ctx context.Context) ([]models.Plan, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
 		       allowed_memory_types, gardener_enabled, reflective_enabled, bi_temporal_enabled,
-	       custom_models, priority_workers, support_level, organizations_enabled, max_organizations, max_members_per_organization, is_public, is_archived, sort_order, created_at, updated_at
+	       custom_models, priority_workers, personal_proxy_enabled, support_level, organizations_enabled, max_organizations, max_members_per_organization, is_public, is_archived, sort_order, created_at, updated_at
 		FROM plans ORDER BY sort_order ASC, name ASC`)
 	if err != nil {
 		return nil, err
@@ -1194,7 +1194,7 @@ func scanPlans(rows pgx.Rows) ([]models.Plan, error) {
 			&p.ID, &p.Name, &p.Slug, &p.PriceMonthlyUSD, &p.PriceYearlyUSD, &p.MaxInstances, &p.MaxAgents,
 			&p.APIRequestsPerDay, &p.MonthlyTokens, &p.MaxStorageMB, &p.AllowedMemoryTypes,
 			&p.GardenerEnabled, &p.ReflectiveEnabled, &p.BiTemporalEnabled,
-			&p.CustomModels, &p.PriorityWorkers, &p.SupportLevel, &p.OrganizationsEnabled, &p.MaxOrganizations, &p.MaxMembersPerOrganization,
+			&p.CustomModels, &p.PriorityWorkers, &p.PersonalProxyEnabled, &p.SupportLevel, &p.OrganizationsEnabled, &p.MaxOrganizations, &p.MaxMembersPerOrganization,
 			&p.IsPublic, &p.IsArchived, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -1667,6 +1667,7 @@ func PlanToJSON(p models.Plan) map[string]any {
 		"bi_temporal_enabled":          p.BiTemporalEnabled,
 		"custom_models":                p.CustomModels,
 		"priority_workers":             p.PriorityWorkers,
+		"personal_proxy_enabled":       p.PersonalProxyEnabled,
 		"support_level":                p.SupportLevel,
 		"organizations_enabled":        p.OrganizationsEnabled,
 		"max_organizations":            p.MaxOrganizations,
