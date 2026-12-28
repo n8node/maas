@@ -19,7 +19,7 @@ const ragSynthMaxPassageRunes = 1200
 // Returns ("", 0, nil) when chat is not configured or passages are empty.
 // Returns ("", 0, err) on LLM failure; if the model returns only whitespace, returns ("", tok, nil) with tok billed.
 func (s *Service) ragSynthesizeAnswer(ctx context.Context, userID, instanceID uuid.UUID, question string, cites []Citation, ledgerMemoryType string) (string, int64, error) {
-	chat := s.chatForUser(ctx, userID)
+	chat := s.chatForRole(ctx, userID, "synthesis")
 	if chat == nil || len(cites) == 0 {
 		return "", 0, nil
 	}

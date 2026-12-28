@@ -23,7 +23,7 @@ type AgentSynthLayer struct {
 
 // AgentSynthesizeUnifiedAnswer merges layer excerpts into one answer via chat when configured.
 func (s *Service) AgentSynthesizeUnifiedAnswer(ctx context.Context, userID uuid.UUID, question string, layers []AgentSynthLayer, model string) (string, int64, error) {
-	chat := s.chatForUser(ctx, userID)
+	chat := s.chatForRole(ctx, userID, "synthesis")
 	if chat == nil || len(layers) == 0 {
 		return "", 0, nil
 	}

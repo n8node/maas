@@ -75,6 +75,7 @@ type Service struct {
 	obj                   *objectstore.Client
 	events                EventPublisher
 	platformLLMRepo       *repository.PlatformLLMSettingsRepo
+	llmProviderRepo       *repository.LLMProviderRegistryRepo
 	platformMu            sync.Mutex
 	platformCached        *platformLLMResolved
 }

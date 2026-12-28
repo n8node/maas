@@ -118,6 +118,7 @@ func New(opts Options) http.Handler {
 	memOpts = append(memOpts, memory.WithObjectStore(objStore))
 	memOpts = append(memOpts, memory.WithUserLLMSettings(llmUserRepo, llmCipher))
 	memOpts = append(memOpts, memory.WithPlatformLLMSuperadmin(platformLLMRepo))
+	memOpts = append(memOpts, memory.WithLLMProviderRegistry(llmProviderRepo))
 	memOpts = append(memOpts, memory.WithEventPublisher(webhookDispatcher))
 	if strings.TrimSpace(opts.Config.OpenRouterAPIKey) != "" {
 		memOpts = append(memOpts, memory.WithEmbedder(openrouter.NewEmbeddingClient(opts.Config)))

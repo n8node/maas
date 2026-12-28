@@ -214,7 +214,7 @@ func parseExtractedConceptsJSON(raw string) ([]extractedConceptLite, error) {
 
 // wikiLLMExtractCandidates calls the chat model; does not write DB or bill tokens.
 func (s *Service) wikiLLMExtractCandidates(ctx context.Context, userID uuid.UUID, inst *models.MemoryInstance, sourceID uuid.UUID, plainText string) ([]extractedConceptLite, int64, error) {
-	chat := s.chatForUser(ctx, userID)
+	chat := s.chatForRole(ctx, userID, "extraction")
 	if chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return nil, 0, fmt.Errorf("chat not configured")
 	}

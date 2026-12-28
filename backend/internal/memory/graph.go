@@ -153,7 +153,7 @@ func normGraphRelationType(s string) string {
 
 func (s *Service) graphLLMExtract(ctx context.Context, userID uuid.UUID, plainText string, system string) (graphLLMOut, int64, error) {
 	var empty graphLLMOut
-	chat := s.chatForUser(ctx, userID)
+	chat := s.chatForRole(ctx, userID, "extraction")
 	if chat == nil || len(strings.TrimSpace(plainText)) == 0 {
 		return empty, 0, fmt.Errorf("chat not configured")
 	}

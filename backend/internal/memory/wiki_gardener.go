@@ -163,7 +163,7 @@ func (s *Service) wikiCountConceptsInInstance(ctx context.Context, instanceID uu
 }
 
 func (s *Service) wikiGardenerLLMTriage(ctx context.Context, userID, instanceID uuid.UUID) (added int, tokens int64, err error) {
-	ch := s.chatForUser(ctx, userID)
+	ch := s.chatForRole(ctx, userID, "gardener")
 	if ch == nil {
 		return 0, 0, nil
 	}
@@ -394,7 +394,7 @@ func (s *Service) RunWikiGardenerTriage(ctx context.Context, userID, instanceID 
 	}
 	llmAdded := 0
 	var tok int64
-	if s.chatForUser(ctx, userID) != nil {
+	if s.chatForRole(ctx, userID, "gardener") != nil {
 		a, t, err := s.wikiGardenerLLMTriage(ctx, userID, instanceID)
 		if err != nil {
 			if errors.Is(err, billing.ErrTokensExhausted) {
@@ -441,7 +441,7 @@ func (s *Service) ListWikiRepairConcepts(ctx context.Context, userID, instanceID
 }
 
 func (s *Service) wikiSynthesizeMergedDescription(ctx context.Context, userID, instanceID, keeper uuid.UUID, keeperTitle string, texts []string) error {
-	ch := s.chatForUser(ctx, userID)
+	ch := s.chatForRole(ctx, userID, "gardener")
 	if ch == nil || len(texts) == 0 {
 		return nil
 	}

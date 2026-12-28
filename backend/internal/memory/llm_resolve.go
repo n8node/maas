@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/n8node/maas/backend/internal/billing"
+	"github.com/n8node/maas/backend/internal/llm"
 	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
 	"github.com/n8node/maas/backend/internal/resource"
@@ -49,6 +50,9 @@ func (s *Service) userUsesBYOK(ctx context.Context, userID uuid.UUID) bool {
 
 // chatForUser returns the chat client for this user (BYOK when configured and valid, else platform DB or env).
 func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter.ChatClient {
+	if client, _, ok := s.registryChatForUser(ctx, userID, llm.OperationSynthesis); ok {
+		return client
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		if p := s.resolvePlatformLLM(ctx); p.useDB {
 			chatModel := strings.TrimSpace(p.chatModel)
@@ -75,6 +79,9 @@ func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter
 
 // embedForUser returns the embedding client for this user.
 func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openrouter.EmbeddingClient {
+	if client, ok := s.registryEmbedForUser(ctx, userID); ok {
+		return client
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		if p := s.resolvePlatformLLM(ctx); p.useDB {
 			emb := strings.TrimSpace(p.embeddingModel)

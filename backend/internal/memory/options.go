@@ -51,6 +51,14 @@ func WithPlatformLLMSuperadmin(repo *repository.PlatformLLMSettingsRepo) Service
 	}
 }
 
+// WithLLMProviderRegistry enables registry-based routes. Legacy platform and
+// BYOK settings remain the compatibility fallback when no route is configured.
+func WithLLMProviderRegistry(repo *repository.LLMProviderRegistryRepo) ServiceOption {
+	return func(s *Service) {
+		s.llmProviderRepo = repo
+	}
+}
+
 // WithEventPublisher wires webhook/event dispatch for memory lifecycle notifications.
 func WithEventPublisher(pub EventPublisher) ServiceOption {
 	return func(s *Service) {

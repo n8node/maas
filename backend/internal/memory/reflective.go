@@ -316,7 +316,7 @@ func fallbackReflectiveSummary(sig reflectiveSignals) string {
 }
 
 func (s *Service) rewriteReflectiveSummary(ctx context.Context, userID uuid.UUID, text string, sig reflectiveSignals) (string, int64, error) {
-	chat := s.chatForUser(ctx, userID)
+	chat := s.chatForRole(ctx, userID, "synthesis")
 	if chat == nil {
 		return fallbackReflectiveSummary(sig), 0, nil
 	}
