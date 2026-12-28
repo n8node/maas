@@ -711,6 +711,12 @@ type Summary struct {
 	StorageUsedBytes int64                `json:"storage_used_bytes"`
 }
 
+type StorageUsage struct {
+	OriginalBytes int64
+	DerivedBytes  int64
+	TotalBytes    int64
+}
+
 type BucketSummary struct {
 	ID              uuid.UUID  `json:"id"`
 	BucketType      string     `json:"bucket_type"`
@@ -820,12 +826,59 @@ func (s *Service) loadOwnerBalance(ctx context.Context, owner Owner, summary *Su
 	return nil
 }
 
+func (s *Service) LoadOwnerStorageUsage(ctx context.Context, owner Owner) (StorageUsage, error) {
+	var usage StorageUsage
+	err := s.pool.QueryRow(ctx, `
+		WITH owned_files AS (
+			SELECT f.id, f.byte_size
+			FROM memory_stored_files f
+			JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
+			WHERE f.user_id = ro.service_owner_id
+			  AND ro.owner_type = $1
+			  AND (($1 = 'user' AND ro.owner_user_id = $2)
+			    OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+		),
+		derived AS (
+			SELECT COALESCE(SUM(octet_length(c.content) + 6144), 0)::bigint AS bytes
+			FROM rag_chunks c
+			JOIN memory_instances mi ON mi.id = c.instance_id
+			JOIN resource_ownership io ON io.resource_type = 'memory_instance' AND io.resource_id = mi.id
+			JOIN memory_file_attachments a ON a.instance_id = c.instance_id AND a.rag_source_id = c.source_id
+			JOIN owned_files f ON f.id = a.file_id
+			WHERE io.owner_type = $1
+			  AND (($1 = 'user' AND io.owner_user_id = $2)
+			    OR ($1 = 'organization' AND io.owner_organization_id = $2))
+		),
+		wiki_derived AS (
+			SELECT COALESCE(SUM(octet_length(ws.title) + octet_length(seg.content) + 4096), 0)::bigint AS bytes
+			FROM wiki_sources ws
+			JOIN wiki_segments seg ON seg.source_id = ws.id
+			JOIN memory_instances mi ON mi.id = ws.instance_id
+			JOIN resource_ownership io ON io.resource_type = 'memory_instance' AND io.resource_id = mi.id
+			JOIN memory_file_attachments a ON a.instance_id = ws.instance_id AND a.wiki_source_id = ws.id
+			JOIN owned_files f ON f.id = a.file_id
+			WHERE io.owner_type = $1
+			  AND (($1 = 'user' AND io.owner_user_id = $2)
+			    OR ($1 = 'organization' AND io.owner_organization_id = $2))
+		)
+		SELECT
+			COALESCE((SELECT SUM(byte_size) FROM owned_files), 0)::bigint,
+			(COALESCE((SELECT bytes FROM derived), 0) + COALESCE((SELECT bytes FROM wiki_derived), 0))::bigint`,
+		string(owner.Type), owner.ID).Scan(&usage.OriginalBytes, &usage.DerivedBytes)
+	if err != nil {
+		return usage, err
+	}
+	usage.TotalBytes = usage.OriginalBytes + usage.DerivedBytes
+	return usage, nil
+}
+
 func (s *Service) loadOwnerStorage(ctx context.Context, owner Owner, summary *Summary) error {
-	return s.pool.QueryRow(ctx, `
-		SELECT COALESCE(SUM(f.byte_size), 0)::bigint
-		FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
-		WHERE ro.owner_type = $1 AND (($1 = 'user' AND ro.owner_user_id = $2)
-		  OR ($1 = 'organization' AND ro.owner_organization_id = $2))`, string(owner.Type), owner.ID).Scan(&summary.StorageUsedBytes)
+	usage, err := s.LoadOwnerStorageUsage(ctx, owner)
+	if err != nil {
+		return err
+	}
+	summary.StorageUsedBytes = usage.TotalBytes
+	return nil
 }
 
 func (s *Service) OrganizationExists(ctx context.Context, organizationID uuid.UUID) error {
@@ -948,11 +1001,45 @@ func (s *Service) withStorageCapacity(ctx context.Context, userID uuid.UUID, obj
 	}
 	var usedBytes int64
 	err = tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(f.byte_size), 0)::bigint
-		FROM memory_stored_files f
-		JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
-		WHERE f.user_id = ro.service_owner_id AND ro.owner_type = $1 AND (($1 = 'user' AND ro.owner_user_id = $2)
-		   OR ($1 = 'organization' AND ro.owner_organization_id = $2))`, string(owner.Type), owner.ID).Scan(&usedBytes)
+		WITH owned_files AS (
+			SELECT f.id, f.byte_size
+			FROM memory_stored_files f
+			JOIN resource_ownership ro ON ro.resource_type = 'stored_file' AND ro.resource_id = f.id
+			WHERE f.user_id = ro.service_owner_id AND ro.owner_type = $1
+			  AND (($1 = 'user' AND ro.owner_user_id = $2)
+			    OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+		),
+		rag_sources_owned AS (
+			SELECT DISTINCT rs.id
+			FROM rag_sources rs
+			JOIN memory_file_attachments a ON a.instance_id = rs.instance_id AND a.rag_source_id = rs.id
+			JOIN owned_files f ON f.id = a.file_id
+		),
+		wiki_sources_owned AS (
+			SELECT DISTINCT ws.id
+			FROM wiki_sources ws
+			JOIN memory_file_attachments a ON a.instance_id = ws.instance_id AND a.wiki_source_id = ws.id
+			JOIN owned_files f ON f.id = a.file_id
+		),
+		derived AS (
+			SELECT COALESCE(SUM(pg_column_size(c)::bigint + 256), 0)::bigint AS bytes
+			FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id
+			UNION ALL
+			SELECT COALESCE(SUM(pg_column_size(rs)::bigint + 256), 0)::bigint
+			FROM rag_sources rs JOIN rag_sources_owned owned ON owned.id = rs.id
+			UNION ALL
+			SELECT COALESCE(SUM(pg_column_size(c.embedding)::bigint), 0)::bigint
+			FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id
+			UNION ALL
+			SELECT COALESCE(SUM(pg_column_size(seg)::bigint + 256), 0)::bigint
+			FROM wiki_segments seg JOIN wiki_sources_owned ws ON ws.id = seg.source_id
+			UNION ALL
+			SELECT COALESCE(SUM(pg_column_size(ws)::bigint + 256), 0)::bigint
+			FROM wiki_sources ws JOIN wiki_sources_owned owned ON owned.id = ws.id
+		)
+		SELECT (COALESCE((SELECT SUM(byte_size) FROM owned_files), 0)
+			+ COALESCE((SELECT SUM(bytes) FROM derived), 0))::bigint`,
+		string(owner.Type), owner.ID).Scan(&usedBytes)
 	if err != nil {
 		return err
 	}

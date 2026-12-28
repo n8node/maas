@@ -964,6 +964,8 @@ export function FilesPageView() {
   );
 
   const totalBytes = overview?.total_bytes ?? 0;
+  const originalBytes = overview?.original_bytes ?? totalBytes;
+  const derivedBytes = overview?.derived_bytes ?? 0;
   const typeTotal = useMemo(
     () => (overview?.by_type ?? []).reduce((s, x) => s + x.bytes, 0),
     [overview],
@@ -1108,8 +1110,9 @@ export function FilesPageView() {
             <div className="ss">
               {planMaxBytes != null
                 ? `of ${formatBytes(planMaxBytes)} · ${storageCapPct}%`
-                : "originals tracked in your plan storage pool"}
+                : "originals and indexes tracked in your plan storage pool"}
             </div>
+            <div className="ss">Originals {formatBytes(originalBytes)} · Indexes {formatBytes(derivedBytes)}</div>
           </div>
           <div className="stat-cell">
             <div className="sv">{overview?.object_storage_enabled ? "Yes" : "No"}</div>

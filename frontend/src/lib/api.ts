@@ -3963,6 +3963,8 @@ export async function uploadFileToLibrary(
 export type StoredFilesOverviewDTO = {
   total_files: number;
   total_bytes: number;
+  original_bytes?: number;
+  derived_bytes?: number;
   instance_count: number;
   object_storage_enabled: boolean;
   workspace_type?: "user" | "organization";

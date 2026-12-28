@@ -47,6 +47,8 @@ type StoredFileAttachment struct {
 type StoredFilesOverview struct {
 	TotalFiles           int                    `json:"total_files"`
 	TotalBytes           int64                  `json:"total_bytes"`
+	OriginalBytes        int64                  `json:"original_bytes"`
+	DerivedBytes         int64                  `json:"derived_bytes"`
 	InstanceCount        int                    `json:"instance_count"`
 	ObjectStorageEnabled bool                   `json:"object_storage_enabled"`
 	WorkspaceType        string                 `json:"workspace_type"`
@@ -120,9 +122,7 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 	}
 
 	err := s.pool.QueryRow(ctx, `
-		SELECT
-		  COUNT(*)::int,
-		  COALESCE(SUM(f.byte_size), 0)::bigint,
+		SELECT COUNT(*)::int, COALESCE(SUM(f.byte_size), 0)::bigint,
 		  COALESCE((SELECT COUNT(DISTINCT a.instance_id)::int
 		            FROM memory_file_attachments a
 		            JOIN memory_instances m ON m.id = a.instance_id
@@ -132,7 +132,59 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 			WHERE m.user_id = io.service_owner_id AND `+instanceOwner+` AND `+attachmentFileOwner+attachmentObjectKeyFilter+`), 0)::int
 		FROM memory_stored_files f
 		JOIN resource_ownership fo ON fo.resource_type = 'stored_file' AND fo.resource_id = f.id
-		WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&out.TotalFiles, &out.TotalBytes, &out.InstanceCount)
+		WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&out.TotalFiles, &out.OriginalBytes, &out.InstanceCount)
+	if err != nil {
+		return out, err
+	}
+	derivedRows, err := s.pool.Query(ctx, `
+		WITH owned_files AS (
+			SELECT f.id FROM memory_stored_files f
+			JOIN resource_ownership fo ON fo.resource_type = 'stored_file' AND fo.resource_id = f.id
+			WHERE f.user_id = fo.service_owner_id AND `+fileOwner+`
+		),
+		rag_sources_owned AS (
+			SELECT DISTINCT rs.id
+			FROM rag_sources rs
+			JOIN memory_file_attachments a ON a.instance_id = rs.instance_id AND a.rag_source_id = rs.id
+			JOIN owned_files f ON f.id = a.file_id
+		),
+		wiki_sources_owned AS (
+			SELECT DISTINCT ws.id
+			FROM wiki_sources ws
+			JOIN memory_file_attachments a ON a.instance_id = ws.instance_id AND a.wiki_source_id = ws.id
+			JOIN owned_files f ON f.id = a.file_id
+		)
+		SELECT COALESCE(SUM(pg_column_size(c)::bigint + 256), 0)::bigint
+		FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id
+		UNION ALL
+		SELECT COALESCE(SUM(pg_column_size(rs)::bigint + 256), 0)::bigint
+		FROM rag_sources rs JOIN rag_sources_owned owned ON owned.id = rs.id
+		UNION ALL
+		SELECT COALESCE(SUM(pg_column_size(c.embedding)::bigint), 0)::bigint
+		FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id
+		UNION ALL
+		SELECT COALESCE(SUM(pg_column_size(seg)::bigint + 256), 0)::bigint
+		FROM wiki_segments seg JOIN wiki_sources_owned ws ON ws.id = seg.source_id
+		UNION ALL
+		SELECT COALESCE(SUM(pg_column_size(ws)::bigint + 256), 0)::bigint
+		FROM wiki_sources ws JOIN wiki_sources_owned owned ON owned.id = ws.id`, ownerArgs...)
+	if err != nil {
+		return out, err
+	}
+	for derivedRows.Next() {
+		var bytes int64
+		if err := derivedRows.Scan(&bytes); err != nil {
+			derivedRows.Close()
+			return out, err
+		}
+		out.DerivedBytes += bytes
+	}
+	if err := derivedRows.Err(); err != nil {
+		derivedRows.Close()
+		return out, err
+	}
+	derivedRows.Close()
+	out.TotalBytes = out.OriginalBytes + out.DerivedBytes
 	if err != nil {
 		return out, err
 	}
