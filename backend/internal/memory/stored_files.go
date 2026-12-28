@@ -402,7 +402,7 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 	if err := requireOrganizationManagement(ctx); err != nil {
 		return err
 	}
-	ownerPredicate := storedFileOwnerPredicate(ctx, "ro", "$3")
+	ownerPredicate := storedFileOwnerPredicate(ctx, "ro", "$3::uuid")
 	ownerArgs := []any{userID, fileID, workspaceOwnerID(ctx, userID)}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		ownerArgs[2] = scope.OwnerID
@@ -425,6 +425,10 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 		RagID      *uuid.UUID
 		WikiID     *uuid.UUID
 	}
+	attachmentArgs := []any{fileID, workspaceOwnerID(ctx, userID)}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		attachmentArgs[1] = scope.OwnerID
+	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT a.instance_id, a.rag_source_id, a.wiki_source_id
 		FROM memory_file_attachments a
@@ -432,7 +436,7 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 		JOIN resource_ownership io ON io.resource_type = 'memory_instance' AND io.resource_id = m.id
 		JOIN memory_stored_files af ON af.id=a.file_id AND af.user_id=m.user_id
 		JOIN resource_ownership afo ON afo.resource_type='stored_file' AND afo.resource_id=af.id
-		WHERE a.file_id = $2::uuid AND m.user_id = io.service_owner_id AND `+storedInstanceOwnerPredicate(ctx, "io", "$3")+` AND `+storedFileOwnerPredicate(ctx, "afo", "$3"), ownerArgs...)
+		WHERE a.file_id = $1::uuid AND m.user_id = io.service_owner_id AND `+storedInstanceOwnerPredicate(ctx, "io", "$2")+` AND `+storedFileOwnerPredicate(ctx, "afo", "$2"), attachmentArgs...)
 	if err != nil {
 		return err
 	}
@@ -457,10 +461,10 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 	defer tx.Rollback(ctx)
 	for _, a := range atts {
 		if a.RagID != nil && *a.RagID != uuid.Nil {
-			_, _ = tx.Exec(ctx, `DELETE FROM rag_sources WHERE id = $1 AND instance_id = $2`, *a.RagID, a.InstanceID)
+			_, _ = tx.Exec(ctx, `DELETE FROM rag_sources WHERE id = $1::uuid AND instance_id = $2::uuid`, *a.RagID, a.InstanceID)
 		}
 		if a.WikiID != nil && *a.WikiID != uuid.Nil {
-			_, _ = tx.Exec(ctx, `DELETE FROM wiki_sources WHERE id = $1 AND instance_id = $2`, *a.WikiID, a.InstanceID)
+			_, _ = tx.Exec(ctx, `DELETE FROM wiki_sources WHERE id = $1::uuid AND instance_id = $2::uuid`, *a.WikiID, a.InstanceID)
 		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE user_id = $1::uuid AND file_id = $2::uuid`, userID, fileID); err != nil {
@@ -469,7 +473,8 @@ func (s *Service) DeleteStoredFile(ctx context.Context, userID, fileID uuid.UUID
 	if _, err := tx.Exec(ctx, `DELETE FROM memory_file_attachments WHERE file_id=$1::uuid`, fileID); err != nil {
 		return err
 	}
-	ct, err := tx.Exec(ctx, `DELETE FROM memory_stored_files f USING resource_ownership ro WHERE f.id = $2::uuid AND f.user_id = $1::uuid AND f.user_id=ro.service_owner_id AND ro.resource_type = 'stored_file' AND ro.resource_id = f.id AND `+storedFileOwnerPredicate(ctx, "ro", "$3"), ownerArgs...)
+	deleteOwnerPredicate := storedFileOwnerPredicate(ctx, "ro", "$3::uuid")
+	ct, err := tx.Exec(ctx, `DELETE FROM memory_stored_files f USING resource_ownership ro WHERE f.id = $2::uuid AND f.user_id = $1::uuid AND f.user_id=ro.service_owner_id AND ro.resource_type = 'stored_file' AND ro.resource_id = f.id AND `+deleteOwnerPredicate, ownerArgs...)
 	if err != nil {
 		return err
 	}
