@@ -195,11 +195,12 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 	if embedder == nil {
 		return nil, ErrEmbeddingsDisabled
 	}
+	s.updateIngestTaskStage(ctx, in.IngestTaskID, "chunking")
 	chunks := splitChunksWithConfig(text, effectiveChunkingConfig(inst.Config))
 	if len(chunks) == 0 {
 		return nil, ErrEmptyContent
 	}
-	s.updateIngestTaskProgress(ctx, in.IngestTaskID, "chunk", 0.1)
+	s.updateIngestTaskStage(ctx, in.IngestTaskID, "embedding")
 
 	var totalTok int64
 	for _, c := range chunks {
@@ -271,9 +272,6 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 		if j > len(chunks) {
 			j = len(chunks)
 		}
-		prog := float32(0.12 + 0.85*float32(batchIdx)/float32(nBatches))
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "embedding", prog)
-		batchIdx++
 		batch := chunks[i:j]
 		vecs, err := embedder.Embed(ctx, batch)
 		if err != nil {
@@ -292,8 +290,11 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 			}
 			inserted = append(inserted, cid)
 		}
+		batchIdx++
+		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "embedding", ingestBatchProgress(batchIdx, nBatches))
 	}
 
+	s.updateIngestTaskStage(ctx, in.IngestTaskID, "saving")
 	_, err = tx.Exec(ctx, `
 		UPDATE rag_sources
 		SET tokens_total = $2,
@@ -307,6 +308,7 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 		return nil, err
 	}
 
+	s.updateIngestTaskStage(ctx, in.IngestTaskID, "finalizing")
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}

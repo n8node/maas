@@ -3452,6 +3452,9 @@ async function pollFileIngestTaskUntilDone(
     if (task.status === "failed") {
       throw new Error(task.error_message?.trim() || "File ingest failed");
     }
+    if (task.status === "cancelled") {
+      throw new DOMException("File processing was cancelled", "AbortError");
+    }
     await sleepMs(interval);
   }
 }

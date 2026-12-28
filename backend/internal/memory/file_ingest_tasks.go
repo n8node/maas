@@ -168,6 +168,27 @@ func (s *Service) updateIngestTaskProgress(ctx context.Context, taskID *uuid.UUI
 	}
 }
 
+func (s *Service) updateIngestTaskStage(ctx context.Context, taskID *uuid.UUID, stage string) {
+	if taskID == nil || *taskID == uuid.Nil {
+		return
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE memory_file_ingest_tasks SET stage = $2 WHERE id = $1 AND status = 'processing'`, *taskID, stage)
+	if err != nil {
+		slog.Debug("memory: ingest task stage update skipped", "err", err)
+	}
+}
+
+func ingestBatchProgress(completed, total int) float32 {
+	if total <= 0 || completed <= 0 {
+		return 0
+	}
+	if completed >= total {
+		return 1
+	}
+	return float32(completed) / float32(total)
+}
+
 // GetFileIngestTask returns one task for the user (or ErrNotFound).
 func (s *Service) GetFileIngestTask(ctx context.Context, userID, taskID uuid.UUID) (FileIngestTask, error) {
 	var t FileIngestTask
@@ -314,18 +335,27 @@ var fileIngestWg sync.WaitGroup
 var fileIngestCancel sync.Map
 
 func (s *Service) scheduleFileIngestTask(taskID uuid.UUID) {
+	queueCtx, cancel := context.WithCancel(context.Background())
+	if _, loaded := fileIngestCancel.LoadOrStore(taskID, cancel); loaded {
+		cancel()
+		return
+	}
 	fileIngestWg.Add(1)
 	go func() {
 		defer fileIngestWg.Done()
-		fileIngestSem <- struct{}{}
-		defer func() { <-fileIngestSem }()
-		ctx, cancel := context.WithTimeout(context.Background(), fileIngestWorkerTimeout)
-		fileIngestCancel.Store(taskID, cancel)
 		defer func() {
 			fileIngestCancel.Delete(taskID)
 			cancel()
 		}()
-		s.runFileIngestTask(ctx, taskID)
+		select {
+		case fileIngestSem <- struct{}{}:
+		case <-queueCtx.Done():
+			return
+		}
+		defer func() { <-fileIngestSem }()
+		workerCtx, workerCancel := context.WithTimeout(queueCtx, fileIngestWorkerTimeout)
+		defer workerCancel()
+		s.runFileIngestTask(workerCtx, taskID)
 	}()
 }
 
@@ -348,13 +378,13 @@ func (s *Service) CancelFileIngestTask(ctx context.Context, userID, taskID uuid.
 	ct, err := s.pool.Exec(ctx, `
 		UPDATE memory_file_ingest_tasks
 		SET status = 'cancelled', stage = 'cancelled', completed_at = now(), error_message = 'cancelled by user'
-		WHERE id = $1 AND ($3 = 'organization' OR user_id = $2) AND owner_type = $3 AND owner_id = $4 AND status IN ('queued', 'processing') AND `+taskOwnerExists+` AND ((owner_type='organization' AND object_key LIKE 'memory-uploads/organizations/' || owner_id::text || '/%') OR (owner_type='user' AND object_key LIKE 'memory-uploads/' || user_id::text || '/%'))`+actorFilter, args...)
+		WHERE id = $1 AND ($3 = 'organization' OR user_id = $2) AND owner_type = $3 AND owner_id = $4 AND status IN ('queued', 'processing') AND NOT (status = 'processing' AND stage IN ('saving', 'finalizing')) AND `+taskOwnerExists+` AND ((owner_type='organization' AND object_key LIKE 'memory-uploads/organizations/' || owner_id::text || '/%') OR (owner_type='user' AND object_key LIKE 'memory-uploads/' || user_id::text || '/%'))`+actorFilter, args...)
 	if err != nil {
 		return err
 	}
 	if ct.RowsAffected() == 0 {
-		var status string
-		err := s.pool.QueryRow(ctx, `SELECT status FROM memory_file_ingest_tasks WHERE id = $1 AND ($3 = 'organization' OR user_id = $2) AND owner_type = $3 AND owner_id = $4 AND `+taskOwnerExists+` AND ((owner_type='organization' AND object_key LIKE 'memory-uploads/organizations/' || owner_id::text || '/%') OR (owner_type='user' AND object_key LIKE 'memory-uploads/' || user_id::text || '/%'))`+actorFilter, args...).Scan(&status)
+		var status, stage string
+		err := s.pool.QueryRow(ctx, `SELECT status, stage FROM memory_file_ingest_tasks WHERE id = $1 AND ($3 = 'organization' OR user_id = $2) AND owner_type = $3 AND owner_id = $4 AND `+taskOwnerExists+` AND ((owner_type='organization' AND object_key LIKE 'memory-uploads/organizations/' || owner_id::text || '/%') OR (owner_type='user' AND object_key LIKE 'memory-uploads/' || user_id::text || '/%'))`+actorFilter, args...).Scan(&status, &stage)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -363,6 +393,9 @@ func (s *Service) CancelFileIngestTask(ctx context.Context, userID, taskID uuid.
 		}
 		if strings.EqualFold(status, "cancelled") {
 			return nil
+		}
+		if strings.EqualFold(status, "processing") && (stage == "saving" || stage == "finalizing") {
+			return fmt.Errorf("task cannot be cancelled while saving the completed index")
 		}
 		return fmt.Errorf("task cannot be cancelled from status %s", status)
 	}
@@ -504,9 +537,12 @@ func WaitFileIngestWorkers(timeout time.Duration) bool {
 }
 
 func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
+	if ctx.Err() != nil {
+		return
+	}
 	ct, err := s.pool.Exec(ctx, `
 		UPDATE memory_file_ingest_tasks
-		SET status = 'processing', started_at = COALESCE(started_at, now()), stage = 'loading', progress = 0.02
+		SET status = 'processing', started_at = COALESCE(started_at, now()), stage = 'loading', progress = 0
 		WHERE id=$1 AND status='queued' AND EXISTS (
 			SELECT 1 FROM memory_instances m JOIN resource_ownership io ON io.resource_type='memory_instance' AND io.resource_id=m.id
 			WHERE m.id=memory_file_ingest_tasks.instance_id AND m.user_id=memory_file_ingest_tasks.user_id AND io.service_owner_id=m.user_id
@@ -522,6 +558,9 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 		return
 	}
 	if ct.RowsAffected() == 0 {
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 
@@ -579,8 +618,12 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "invalid object key")
 		return
 	}
+	s.updateIngestTaskStage(ctx, &taskID, "downloading")
 	body, err := s.obj.GetObject(ctx, objectKey)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, err.Error())
 		return
 	}
@@ -599,10 +642,14 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 		return
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, err.Error())
 		return
 	}
 
+	s.updateIngestTaskStage(ctx, &taskID, "finalizing")
 	resultObj := fileIngestResultMap(res)
 	raw, err := json.Marshal(resultObj)
 	if err != nil {
@@ -656,6 +703,9 @@ func fileIngestResultMap(res *FileIngestResult) map[string]any {
 }
 
 func (s *Service) failIngestTask(ctx context.Context, taskID uuid.UUID, msg string) {
+	if ctx.Err() != nil {
+		return
+	}
 	msg = strings.TrimSpace(msg)
 	if msg == "" {
 		msg = "ingest failed"
@@ -670,6 +720,9 @@ func (s *Service) failIngestTask(ctx context.Context, taskID uuid.UUID, msg stri
 }
 
 func (s *Service) failIngestTaskWithMeta(ctx context.Context, taskID, userID, instanceID uuid.UUID, msg string) {
+	if ctx.Err() != nil {
+		return
+	}
 	s.failIngestTask(ctx, taskID, msg)
 	s.publishEvent(ctx, EventPublishInput{
 		UserID:     userID,

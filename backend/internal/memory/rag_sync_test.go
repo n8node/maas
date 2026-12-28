@@ -48,3 +48,25 @@ func TestContentHashText_emptyAfterTrim(t *testing.T) {
 		t.Fatal("expected valid sha256 hex")
 	}
 }
+
+func TestIngestBatchProgress(t *testing.T) {
+	tests := []struct {
+		name      string
+		completed int
+		total     int
+		want      float32
+	}{
+		{name: "nothing started", completed: 0, total: 4, want: 0},
+		{name: "half complete", completed: 2, total: 4, want: 0.5},
+		{name: "complete", completed: 4, total: 4, want: 1},
+		{name: "clamped", completed: 5, total: 4, want: 1},
+		{name: "no total", completed: 1, total: 0, want: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ingestBatchProgress(tt.completed, tt.total); got != tt.want {
+				t.Fatalf("ingestBatchProgress(%d, %d) = %v, want %v", tt.completed, tt.total, got, tt.want)
+			}
+		})
+	}
+}

@@ -14,6 +14,7 @@ import {
   listStoredFilesRequest,
   listActiveFileIngestTasksRequest,
   getFileIngestTaskRequest,
+  cancelFileIngestTaskRequest,
   getMemoryWorkspace,
   getLastMemoryWorkspace,
   instanceWorkspacePath,
@@ -74,6 +75,41 @@ function instanceLabel(name: string, memoryType: string | null | undefined): str
   const mt = (memoryType ?? "").trim();
   const t = mt ? mt.charAt(0).toUpperCase() + mt.slice(1) : "Instance";
   return `${t} — ${nm}`;
+}
+
+function ingestStageLabel(task: FileIngestTaskDTO): string {
+  if (task.status === "queued") return "Waiting for worker";
+  switch (task.stage) {
+    case "loading":
+      return "Starting";
+    case "downloading":
+      return "Downloading from storage";
+    case "extracting":
+      return "Extracting text";
+    case "chunking":
+      return "Splitting into chunks";
+    case "embedding":
+      return `Creating embeddings · ${Math.round(Number(task.progress ?? 0) * 100)}%`;
+    case "saving":
+      return "Saving index";
+    case "finalizing":
+      return "Finishing up";
+    case "indexing":
+      return "Indexing content";
+    default:
+      return "Processing";
+  }
+}
+
+function ingestTaskAgeLabel(task: FileIngestTaskDTO, now = Date.now()): string {
+  const startedAt = task.started_at ? new Date(task.started_at) : null;
+  const reference = startedAt && !Number.isNaN(startedAt.getTime()) ? startedAt : new Date(task.created_at);
+  const elapsedSeconds = Math.max(0, Math.floor((now - reference.getTime()) / 1000));
+  if (task.status === "queued") return `Queued for ${elapsedSeconds}s`;
+  if (elapsedSeconds < 60) return `Running for ${elapsedSeconds}s`;
+  const elapsedMinutes = Math.floor(elapsedSeconds / 60);
+  if (elapsedMinutes < 60) return `Running for ${elapsedMinutes}m`;
+  return `Running for ${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m`;
 }
 
 function fileIcon(f: StoredFileDTO): string {
@@ -224,7 +260,7 @@ function segClassForCategory(cat: string): string {
 const PER_PAGE = 20;
 const NO_ATTACH_INSTANCE = "__none__";
 
-type UploadRowStatus = "queued" | "uploading" | "processing" | "done" | "error" | "skipped";
+type UploadRowStatus = "queued" | "uploading" | "processing" | "done" | "error" | "skipped" | "cancelled";
 
 type UploadRow = {
   id: string;
@@ -281,9 +317,14 @@ export function FilesPageView() {
   const [uploadInstanceId, setUploadInstanceId] = useState(NO_ATTACH_INSTANCE);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const [uploadSession, setUploadSession] = useState<UploadSession | null>(null);
+  const [statusNow, setStatusNow] = useState(() => Date.now());
 
   const uploadCancelRequested = useRef(false);
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadCurrentRowIdRef = useRef<string | null>(null);
+  const uploadCurrentTaskIdRef = useRef<string | null>(null);
+  const uploadStopRowIdsRef = useRef<Set<string>>(new Set());
+  const uploadStoppedRowIdsRef = useRef<Set<string>>(new Set());
 
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelFile, setPanelFile] = useState<StoredFileDTO | null>(null);
@@ -295,12 +336,18 @@ export function FilesPageView() {
 
   /** Server-side ingest jobs (queued/processing); survives page reload. */
   const [bgIngestTasks, setBgIngestTasks] = useState<FileIngestTaskDTO[]>([]);
+  const [cancelingTaskIds, setCancelingTaskIds] = useState<Record<string, boolean>>({});
   const resolvingTaskIdsRef = useRef<Set<string>>(new Set());
 
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [masterChecked, setMasterChecked] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [hasHelpForPage, setHasHelpForPage] = useState(false);
+
+  useEffect(() => {
+    const id = setInterval(() => setStatusNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setSearchDebounced(search.trim()), 300);
@@ -462,7 +509,7 @@ export function FilesPageView() {
         const tasks = await listActiveFileIngestTasksRequest(token);
         if (!cancelled) setBgIngestTasks(tasks);
       } catch {
-        if (!cancelled) setBgIngestTasks([]);
+        // Retain the last confirmed task state during transient polling failures.
       }
     };
     void tick();
@@ -516,6 +563,65 @@ export function FilesPageView() {
     await loadFiles();
   }, [loadOverview, loadFiles]);
 
+  const cancelIngestTask = useCallback(async (taskId: string) => {
+    if (!token || cancelingTaskIds[taskId]) return;
+    setCancelingTaskIds((prev) => ({ ...prev, [taskId]: true }));
+    setError(null);
+    try {
+      const task = await cancelFileIngestTaskRequest(token, taskId);
+      setBgIngestTasks((prev) => prev.filter((item) => item.id !== taskId));
+      setUploadSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              rows: prev.rows.map((row) => {
+                if (row.taskId !== taskId) return row;
+                if (task.status === "completed") return { ...row, status: "done" as const, progress: 100, detail: undefined };
+                if (task.status === "failed") return { ...row, status: "error" as const, detail: task.error_message?.trim() || "Ingest failed" };
+                return { ...row, status: "cancelled" as const, detail: "Processing stopped" };
+              }),
+            }
+          : prev,
+      );
+      if (task.status !== "cancelled" && task.status !== "completed" && task.status !== "failed") {
+        setError("The file finished processing before the stop request could be applied.");
+      }
+      void refreshAll();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not stop file processing");
+    } finally {
+      setCancelingTaskIds((prev) => {
+        const next = { ...prev };
+        delete next[taskId];
+        return next;
+      });
+    }
+  }, [token, cancelingTaskIds, refreshAll]);
+
+  const stopUploadRow = useCallback(async (rowId: string, taskId?: string) => {
+    uploadStopRowIdsRef.current.add(rowId);
+    if (uploadCurrentRowIdRef.current === rowId && !uploadCurrentTaskIdRef.current) {
+      uploadAbortRef.current?.abort();
+    }
+    if (taskId) {
+      await cancelIngestTask(taskId);
+      return;
+    }
+    uploadStoppedRowIdsRef.current.add(rowId);
+    setUploadSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            rows: prev.rows.map((row) =>
+              row.id === rowId && row.status !== "done" && row.status !== "error"
+                ? { ...row, status: "cancelled" as const, detail: "Cancelled by user" }
+                : row,
+            ),
+          }
+        : prev,
+    );
+  }, [cancelIngestTask]);
+
   useEffect(() => {
     if (!uploadSession || !token) return;
     for (const r of uploadSession.rows) {
@@ -539,7 +645,7 @@ export function FilesPageView() {
                 : prev,
             );
             void refreshAll();
-          } else if (t.status === "failed") {
+          } else if (t.status === "failed" || t.status === "cancelled") {
             setUploadSession((prev) =>
               prev
                 ? {
@@ -548,9 +654,8 @@ export function FilesPageView() {
                       row.taskId === tid
                         ? {
                             ...row,
-                            status: "error" as const,
-                            progress: 100,
-                            detail: t.error_message?.trim() || "Ingest failed",
+                            status: t.status === "cancelled" ? "cancelled" as const : "error" as const,
+                            detail: t.status === "cancelled" ? "Processing stopped" : t.error_message?.trim() || "Ingest failed",
                           }
                         : row,
                     ),
@@ -630,6 +735,10 @@ export function FilesPageView() {
       ) ?? false,
     [uploadSession],
   );
+  const uploadTransferActive = useMemo(
+    () => uploadSession?.rows.some((r) => r.status === "queued" || r.status === "uploading") ?? false,
+    [uploadSession],
+  );
 
   const uploadAggregate = useMemo(() => {
     if (!uploadSession) return null;
@@ -637,30 +746,27 @@ export function FilesPageView() {
     let total = 0;
     for (const r of uploadSession.rows) {
       total += r.size;
-      if (r.status === "done" || r.status === "error" || r.status === "skipped") {
-        loaded += r.size;
-      } else if (r.status === "uploading") {
-        loaded += r.size * (r.progress / 100);
-      } else if (r.status === "processing") {
-        const t = r.taskId ? bgIngestTasks.find((x) => x.id === r.taskId) : undefined;
-        const p = t != null ? Math.round(Number(t.progress ?? 0) * 100) : r.progress;
-        loaded += r.size * (Math.min(100, Math.max(0, p)) / 100);
-      }
+      const uploadedPct = r.status === "done" ? 100 : Math.min(100, Math.max(0, r.progress));
+      loaded += r.size * (uploadedPct / 100);
     }
     const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
     const resolved = uploadSession.rows.filter((r) =>
-      ["done", "error", "skipped"].includes(r.status),
+      ["done", "error", "skipped", "cancelled"].includes(r.status),
     ).length;
     const succeeded = uploadSession.rows.filter((r) => r.status === "done").length;
     const failed = uploadSession.rows.filter((r) => r.status === "error").length;
-    const skipped = uploadSession.rows.filter((r) => r.status === "skipped").length;
+    const skipped = uploadSession.rows.filter((r) => r.status === "skipped" || r.status === "cancelled").length;
     return { loaded, total, pct, resolved, succeeded, failed, skipped, totalCount: uploadSession.rows.length };
-  }, [uploadSession, bgIngestTasks]);
+  }, [uploadSession]);
 
   const cancelUploadBatch = useCallback(() => {
     uploadCancelRequested.current = true;
     uploadAbortRef.current?.abort();
-  }, []);
+    const taskIds = uploadSession?.rows
+      .filter((row) => row.status === "processing" && row.taskId)
+      .map((row) => row.taskId!) ?? [];
+    for (const taskId of taskIds) void cancelIngestTask(taskId);
+  }, [uploadSession, cancelIngestTask]);
 
   const dismissUploadPanel = useCallback(() => {
     setUploadSession(null);
@@ -682,7 +788,7 @@ export function FilesPageView() {
             name: file.name,
             size: file.size,
             status: "skipped" as const,
-            progress: 100,
+            progress: 0,
             detail: gate.reason,
           };
         }
@@ -697,6 +803,8 @@ export function FilesPageView() {
       });
 
       uploadCancelRequested.current = false;
+      uploadStopRowIdsRef.current.clear();
+      uploadStoppedRowIdsRef.current.clear();
       uploadAbortRef.current = null;
       setUploadSession({ instanceId: uploadInstanceId, rows });
       setDropOpen(false);
@@ -708,6 +816,7 @@ export function FilesPageView() {
         if (row.status === "skipped") {
           continue;
         }
+        if (uploadStopRowIdsRef.current.has(row.id)) continue;
         if (uploadCancelRequested.current) {
           setUploadSession((prev) =>
             prev
@@ -715,7 +824,7 @@ export function FilesPageView() {
                   ...prev,
                   rows: prev.rows.map((r) =>
                     r.status === "queued"
-                      ? { ...r, status: "skipped" as const, detail: "Cancelled", progress: 100 }
+                      ? { ...r, status: "skipped" as const, detail: "Cancelled" }
                       : r,
                   ),
                 }
@@ -725,6 +834,8 @@ export function FilesPageView() {
         }
 
         const ac = new AbortController();
+        uploadCurrentRowIdRef.current = row.id;
+        uploadCurrentTaskIdRef.current = null;
         uploadAbortRef.current = ac;
 
         setUploadSession((prev) =>
@@ -781,13 +892,14 @@ export function FilesPageView() {
               },
             });
             if ("async" in out && out.async) {
+              uploadCurrentTaskIdRef.current = out.task_id;
               setUploadSession((prev) =>
                 prev
                   ? {
                       ...prev,
                       rows: prev.rows.map((r) =>
                         r.id === row.id
-                          ? { ...r, status: "processing" as const, progress: 0, taskId: out.task_id }
+                          ? { ...r, status: "processing" as const, progress: 100, taskId: out.task_id }
                           : r,
                       ),
                     }
@@ -800,19 +912,25 @@ export function FilesPageView() {
             (e instanceof DOMException && e.name === "AbortError") ||
             (e instanceof Error && e.name === "AbortError");
           if (isAbort) {
+            const stoppedOnly = uploadStopRowIdsRef.current.has(row.id) && !uploadCancelRequested.current;
             setUploadSession((prev) =>
               prev
                 ? {
                     ...prev,
-                    rows: prev.rows.map((r) =>
-                      r.status === "queued" || r.status === "uploading"
-                        ? { ...r, status: "skipped" as const, detail: "Cancelled", progress: 100 }
-                        : r,
-                    ),
+                    rows: prev.rows.map((r) => {
+                      if (uploadStoppedRowIdsRef.current.has(r.id)) {
+                        return { ...r, status: "cancelled" as const, detail: "Cancelled by user" };
+                      }
+                      if (!stoppedOnly && (r.status === "queued" || r.status === "uploading")) {
+                        return { ...r, status: "skipped" as const, detail: "Cancelled" };
+                      }
+                      return r;
+                    }),
                   }
                 : null,
             );
-            break;
+            if (!stoppedOnly) break;
+            continue;
           }
           const msg = e instanceof Error ? e.message : "Upload failed";
           setUploadSession((prev) =>
@@ -820,7 +938,7 @@ export function FilesPageView() {
               ? {
                   ...prev,
                   rows: prev.rows.map((r) =>
-                    r.id === row.id ? { ...r, status: "error" as const, detail: msg, progress: 100 } : r,
+                    r.id === row.id ? { ...r, status: "error" as const, detail: msg } : r,
                   ),
                 }
               : null,
@@ -829,6 +947,8 @@ export function FilesPageView() {
       }
 
       uploadAbortRef.current = null;
+      uploadCurrentRowIdRef.current = null;
+      uploadCurrentTaskIdRef.current = null;
       await refreshAll();
     },
     [token, uploadInstanceId, refreshAll, pathname],
@@ -887,8 +1007,8 @@ export function FilesPageView() {
             <div className="upload-queue-head">
               <div className="upload-queue-head-text">
                 <div className="upload-queue-title">
-                  {uploadPipelineActive ? "Uploading files" : "Upload finished"} — {uploadAggregate.resolved} /{" "}
-                  {uploadAggregate.totalCount} processed
+                  {uploadTransferActive ? "Uploading files" : uploadPipelineActive ? "Processing files" : "Upload finished"} — {uploadAggregate.resolved} /{" "}
+                  {uploadAggregate.totalCount} finished
                 </div>
                 <div className="upload-queue-bytes">
                   {formatBytes(uploadAggregate.loaded)} of {formatBytes(uploadAggregate.total)}
@@ -907,7 +1027,7 @@ export function FilesPageView() {
             <div className="upload-queue-bar-track">
               <div className="upload-queue-bar-fill" style={{ width: `${uploadAggregate.pct}%` }} />
             </div>
-            <div className="upload-queue-pct">{uploadAggregate.pct}%</div>
+              <div className="upload-queue-pct">Upload bytes: {uploadAggregate.pct}%</div>
             {!uploadPipelineActive ? (
               <div className="upload-queue-summary">
                 {uploadAggregate.succeeded > 0 ? <span>{uploadAggregate.succeeded} succeeded</span> : null}
@@ -924,28 +1044,48 @@ export function FilesPageView() {
                     {r.status === "processing" ? "◑" : null}
                     {r.status === "queued" ? "○" : null}
                     {r.status === "error" ? "!" : null}
-                    {r.status === "skipped" ? "—" : null}
+                    {r.status === "skipped" || r.status === "cancelled" ? "—" : null}
                   </span>
                   <div className="upload-queue-row-main">
                     <span className="upload-queue-name" title={r.name}>
                       {r.name}
                     </span>
-                    {r.detail && (r.status === "error" || r.status === "skipped") ? (
+                    {r.detail && (r.status === "error" || r.status === "skipped" || r.status === "cancelled") ? (
                       <span className="upload-queue-detail">{r.detail}</span>
                     ) : null}
                   </div>
                   <span className="upload-queue-meta">
-                    {r.status === "uploading" ? `${r.progress}%` : null}
+                    {r.status === "uploading" ? `Uploading · ${r.progress}%` : null}
                     {r.status === "processing"
                       ? (() => {
                           const t = r.taskId ? bgIngestTasks.find((x) => x.id === r.taskId) : undefined;
-                          const pp = t != null ? Math.round(Number(t.progress ?? 0) * 100) : r.progress;
-                          const st = t?.stage ? String(t.stage) : "processing";
-                          return `${st} · ${pp}%`;
+                          return t ? `${ingestStageLabel(t)} · ${ingestTaskAgeLabel(t, statusNow)}` : "Waiting for status";
                         })()
                       : null}
+                    {r.status === "queued" ? "Waiting to upload" : null}
                     {r.status !== "uploading" && r.status !== "processing" ? formatBytes(r.size) : null}
                   </span>
+                  {r.status === "processing" && r.taskId ? (
+                    <button
+                      type="button"
+                      className="btn-xs danger upload-queue-stop"
+                      disabled={!!cancelingTaskIds[r.taskId]}
+                      onClick={() => void cancelIngestTask(r.taskId!)}
+                      aria-label={`Stop processing ${r.name}`}
+                    >
+                      {cancelingTaskIds[r.taskId] ? "Stopping…" : "Stop"}
+                    </button>
+                  ) : null}
+                  {(r.status === "queued" || r.status === "uploading") ? (
+                    <button
+                      type="button"
+                      className="btn-xs danger upload-queue-stop"
+                      onClick={() => void stopUploadRow(r.id, r.taskId)}
+                      aria-label={`Cancel upload of ${r.name}`}
+                    >
+                      {cancelingTaskIds[r.taskId ?? r.id] ? "Stopping…" : "Stop"}
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -1253,7 +1393,6 @@ export function FilesPageView() {
                   <div className="th">Uploaded</div>
                 </div>
                 {bgIngestTasks.map((t) => {
-                  const progPct = Math.round(Number(t.progress ?? 0) * 100);
                   const mt = (t.mime_type ?? "").includes("/")
                     ? (t.mime_type.split("/")[1] ?? "").slice(0, 8)
                     : "file";
@@ -1283,10 +1422,20 @@ export function FilesPageView() {
                       </div>
                       <div className="td r mono">{formatBytes(t.byte_size)}</div>
                       <div className="td">
-                        <span className="st-pill st-processing">
-                          <span className="st-dot" />
-                          {t.status === "queued" ? "Queued" : `${t.stage || "Processing"} · ${progPct}%`}
-                        </span>
+                        <div className="ingest-task-status">
+                          <span className="st-pill st-processing">
+                            <span className="st-dot" />
+                            {ingestStageLabel(t)} · {ingestTaskAgeLabel(t, statusNow)}
+                          </span>
+                          {t.stage === "embedding" ? (
+                            <div className="ingest-progress-track" aria-label={`${Math.round(Number(t.progress ?? 0) * 100)}% embeddings created`}>
+                              <div
+                                className="ingest-progress-fill"
+                                style={{ width: `${Math.min(100, Math.max(0, Math.round(Number(t.progress ?? 0) * 100)))}%` }}
+                              />
+                            </div>
+                          ) : null}
+                        </div>
                       </div>
                       <div className="td">
                         <span className="conv-cell">—</span>
@@ -1299,7 +1448,18 @@ export function FilesPageView() {
                       <div className="td">
                         <span style={{ color: "var(--text3)" }}>—</span>
                       </div>
-                      <div className="td mono">{formatUploaded(t.created_at)}</div>
+                      <div className="td mono ingest-task-actions">
+                        <span>{formatUploaded(t.created_at)}</span>
+                        <button
+                          type="button"
+                          className="btn-xs danger"
+                          disabled={!!cancelingTaskIds[t.id]}
+                          onClick={() => void cancelIngestTask(t.id)}
+                          aria-label={`Stop processing ${t.filename}`}
+                        >
+                          {cancelingTaskIds[t.id] ? "Stopping…" : "Stop"}
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

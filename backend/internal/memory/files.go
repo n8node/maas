@@ -341,6 +341,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		return nil, err
 	}
 
+	s.updateIngestTaskStage(ctx, in.IngestTaskID, "extracting")
 	extractRes, err := s.extractTextFromFile(ctx, userID, &instanceID, inst.MemoryType, name, in.Body)
 	if err != nil {
 		return nil, err
@@ -349,7 +350,6 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 	if text == "" {
 		return nil, fmt.Errorf("no extractable text from file")
 	}
-	s.updateIngestTaskProgress(ctx, in.IngestTaskID, "extract", 0.06)
 	extractTokens := extractRes.TokensConsumed
 
 	mimeType := strings.TrimSpace(in.MimeType)
@@ -359,7 +359,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 
 	switch inst.MemoryType {
 	case "wiki":
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.12)
+		s.updateIngestTaskStage(ctx, in.IngestTaskID, "indexing")
 		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
 			Text:        text,
 			SourceTitle: name,
@@ -383,7 +383,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}
 		return out, nil
 	case "rag":
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "chunk", 0.08)
+		s.updateIngestTaskStage(ctx, in.IngestTaskID, "chunking")
 		ragRes, err := s.ingestRAGDocument(ctx, userID, inst, RAGDocumentIngestInput{
 			Text:         text,
 			Filename:     name,
@@ -410,7 +410,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}
 		return fr, nil
 	case "graph":
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
+		s.updateIngestTaskStage(ctx, in.IngestTaskID, "indexing")
 		label := strings.TrimSuffix(name, filepath.Ext(name))
 		if strings.TrimSpace(label) == "" {
 			label = "upload"
@@ -432,7 +432,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}
 		return out, nil
 	case "episodic":
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
+		s.updateIngestTaskStage(ctx, in.IngestTaskID, "indexing")
 		res, err := s.Ingest(ctx, userID, instanceID, IngestInput{
 			Text:        text,
 			SourceLabel: name,
@@ -450,7 +450,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}
 		return out, nil
 	case "reflective":
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
+		s.updateIngestTaskStage(ctx, in.IngestTaskID, "indexing")
 		if reflectiveConsentRequired(inst) {
 			return nil, fmt.Errorf("reflective instance requires consent on text ingest; use POST /ingest with consent, or disable consent in settings")
 		}
@@ -475,7 +475,7 @@ func (s *Service) IngestFile(ctx context.Context, userID, instanceID uuid.UUID, 
 		}
 		return out, nil
 	case "working":
-		s.updateIngestTaskProgress(ctx, in.IngestTaskID, "ingest", 0.15)
+		s.updateIngestTaskStage(ctx, in.IngestTaskID, "indexing")
 		payload, err := json.Marshal(map[string]string{
 			"source": name,
 			"text":   text,
