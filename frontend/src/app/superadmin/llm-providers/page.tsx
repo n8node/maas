@@ -56,6 +56,14 @@ export default function SuperadminLLMProvidersPage() {
     } catch (e) { setMessage(e instanceof Error ? e.message : "Provider check failed"); } finally { setChecking(false); }
   }
 
+  async function toggleModel(model: Model) {
+    try {
+      await fetch(`${API_BASE}/admin/llm/models/${model.id}`, { method: "PATCH", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !model.enabled }) });
+      if (selected) await loadModels(selected);
+      setMessage(`${model.model_id} ${model.enabled ? "disabled" : "enabled"}.`);
+    } catch (e) { setMessage(e instanceof Error ? e.message : "Could not update model"); }
+  }
+
   async function loadModels(provider: Provider) {
     setSelected(provider);
     setMessage(null);
@@ -94,6 +102,6 @@ export default function SuperadminLLMProvidersPage() {
         <div className="mt-3 space-y-2">{providers.map((provider) => <div key={provider.id} className="rounded border border-border2 px-3 py-2"><button className="text-left" onClick={() => void loadModels(provider)}><span className="font-medium">{provider.display_name}</span><span className="ml-2 text-subtle">{provider.provider_type}</span><span className="ml-2 text-xs text-subtle">{provider.has_credentials ? "credentials saved" : "no credentials"}</span></button><div className="mt-2 flex gap-2"><button className="rounded border border-border2 px-2 py-1 text-xs" disabled={checking} onClick={() => void checkProvider(provider, false)}>Test connection</button><button className="rounded border border-border2 px-2 py-1 text-xs" disabled={checking} onClick={() => void checkProvider(provider, true)}>Fetch models</button></div></div>)}</div>
       </section>
     </div>
-    {selected ? <section className="mt-4 rounded-xl border border-border bg-bg p-5"><h2 className="font-medium text-text">Models: {selected.display_name}</h2><div className="mt-3 space-y-2">{models.map((model) => <div key={model.id} className="rounded border border-border2 px-3 py-2"><span className="font-mono">{model.model_id}</span><span className="ml-3 text-subtle">{model.capabilities.join(", ") || "capabilities not set"}</span>{model.manual ? <span className="ml-2 text-xs text-subtle">manual</span> : null}</div>)}</div><div className="mt-4 grid gap-2 md:grid-cols-[1fr_1fr_auto]"><input className="rounded border border-border2 bg-bg px-3 py-2 font-mono text-xs" value={modelID} onChange={(e) => setModelID(e.target.value)} placeholder="Manual model ID" /><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={capabilities} onChange={(e) => setCapabilities(e.target.value)} placeholder="chat, embeddings" /><button className="rounded border border-border2 px-3 py-2" onClick={() => void addManualModel()}>Add model</button></div></section> : null}
+    {selected ? <section className="mt-4 rounded-xl border border-border bg-bg p-5"><h2 className="font-medium text-text">Models: {selected.display_name}</h2><div className="mt-3 space-y-2">{models.map((model) => <div key={model.id} className="flex items-center justify-between rounded border border-border2 px-3 py-2"><div><span className="font-mono">{model.model_id}</span><span className="ml-3 text-subtle">{model.capabilities.join(", ") || "capabilities not set"}</span>{model.manual ? <span className="ml-2 text-xs text-subtle">manual</span> : null}</div><button className="rounded border border-border2 px-2 py-1 text-xs" onClick={() => void toggleModel(model)}>{model.enabled ? "Disable" : "Enable"}</button></div>)}</div><div className="mt-4 grid gap-2 md:grid-cols-[1fr_1fr_auto]"><input className="rounded border border-border2 bg-bg px-3 py-2 font-mono text-xs" value={modelID} onChange={(e) => setModelID(e.target.value)} placeholder="Manual model ID" /><input className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={capabilities} onChange={(e) => setCapabilities(e.target.value)} placeholder="chat, embeddings" /><button className="rounded border border-border2 px-3 py-2" onClick={() => void addManualModel()}>Add model</button></div></section> : null}
   </div>;
 }

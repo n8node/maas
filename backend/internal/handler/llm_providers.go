@@ -150,6 +150,113 @@ func (h *LLMProviders) CreateProxy(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, map[string]any{"data": item})
 }
 
+func (h *LLMProviders) UpdateProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	if h.cipher == nil {
+		WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "secret encryption unavailable")
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "proxyId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid proxy id")
+		return
+	}
+	if !h.repo.CanAccessProxy(r.Context(), id, p.UserID, p.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
+		return
+	}
+	var body struct {
+		DisplayName string `json:"display_name"`
+		Protocol    string `json:"protocol"`
+		Host        string `json:"host"`
+		Port        int    `json:"port"`
+		Enabled     *bool  `json:"enabled"`
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	item, secret, err := h.repo.GetProxy(r.Context(), id)
+	if err != nil || item == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
+		return
+	}
+	if body.DisplayName == "" {
+		body.DisplayName = item.DisplayName
+	}
+	if body.Protocol == "" {
+		body.Protocol = item.Protocol
+	}
+	if body.Host == "" {
+		body.Host = item.Host
+	}
+	if body.Port == 0 {
+		body.Port = item.Port
+	}
+	enabled := item.Enabled
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	var userEnc, passEnc []byte
+	if body.Username != "" {
+		userEnc, err = h.cipher.Encrypt([]byte(body.Username))
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not encrypt proxy credentials")
+			return
+		}
+	}
+	if body.Password != "" {
+		passEnc, err = h.cipher.Encrypt([]byte(body.Password))
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not encrypt proxy credentials")
+			return
+		}
+	}
+	updated, err := h.repo.UpdateProxy(r.Context(), id, body.DisplayName, strings.ToLower(body.Protocol), body.Host, body.Port, enabled, userEnc, passEnc)
+	_ = secret
+	if err != nil || updated == nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "could not update proxy")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": updated})
+}
+
+func (h *LLMProviders) DeleteProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "proxyId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid proxy id")
+		return
+	}
+	if !h.repo.CanAccessProxy(r.Context(), id, p.UserID, p.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
+		return
+	}
+	if err := h.repo.DeleteProxy(r.Context(), id); err != nil {
+		WriteError(w, http.StatusConflict, "CONFLICT", "proxy is still assigned or could not be deleted")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"deleted": true}})
+}
+
 func (h *LLMProviders) Create(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
@@ -211,6 +318,103 @@ func (h *LLMProviders) Create(w http.ResponseWriter, r *http.Request) {
 	WriteJSON(w, http.StatusCreated, map[string]any{"data": item})
 }
 
+func (h *LLMProviders) Update(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "providerId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid provider id")
+		return
+	}
+	if !h.repo.CanAccessProvider(r.Context(), id, p.UserID, p.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "provider not found")
+		return
+	}
+	var body struct {
+		DisplayName  string     `json:"display_name"`
+		ProviderType string     `json:"provider_type"`
+		BaseURL      string     `json:"base_url"`
+		Enabled      *bool      `json:"enabled"`
+		ProxyID      *uuid.UUID `json:"proxy_id"`
+		APIKey       string     `json:"api_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	item, existing, err := h.repo.GetProvider(r.Context(), id)
+	if err != nil || item == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "provider not found")
+		return
+	}
+	enabled := item.Enabled
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	authEnc := []byte(nil)
+	if strings.TrimSpace(body.APIKey) != "" {
+		if h.cipher == nil {
+			WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "secret encryption unavailable")
+			return
+		}
+		raw, _ := json.Marshal(map[string]any{"api_key": strings.TrimSpace(body.APIKey)})
+		authEnc, err = h.cipher.Encrypt(raw)
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not encrypt credentials")
+			return
+		}
+	}
+	if body.DisplayName == "" {
+		body.DisplayName = item.DisplayName
+	}
+	if body.ProviderType == "" {
+		body.ProviderType = item.ProviderType
+	}
+	if body.BaseURL == "" {
+		body.BaseURL = item.BaseURL
+	}
+	updated, err := h.repo.UpdateProvider(r.Context(), id, body.DisplayName, body.ProviderType, body.BaseURL, enabled, body.ProxyID, authEnc)
+	_ = existing
+	if err != nil || updated == nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "could not update provider")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": updated})
+}
+
+func (h *LLMProviders) Delete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "providerId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid provider id")
+		return
+	}
+	if !h.repo.CanAccessProvider(r.Context(), id, p.UserID, p.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "provider not found")
+		return
+	}
+	if err := h.repo.DeleteProvider(r.Context(), id); err != nil {
+		WriteError(w, http.StatusConflict, "CONFLICT", "provider has routing dependencies or could not be deleted")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"deleted": true}})
+}
+
 func (h *LLMProviders) Models(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
@@ -243,6 +447,40 @@ type manualModelRequest struct {
 	DisplayName         string           `json:"display_name"`
 	Capabilities        []llm.Capability `json:"capabilities"`
 	EmbeddingDimensions *int             `json:"embedding_dimensions"`
+}
+
+func (h *LLMProviders) SetModelEnabled(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPatch {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	p, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "modelId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid model id")
+		return
+	}
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Enabled == nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "enabled is required")
+		return
+	}
+	providerID, err := h.repo.ProviderIDForModel(r.Context(), id)
+	if err != nil || providerID == uuid.Nil || !h.repo.CanAccessProvider(r.Context(), providerID, p.UserID, p.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "model not found")
+		return
+	}
+	if err := h.repo.SetModelEnabled(r.Context(), id, *body.Enabled); err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update model")
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"enabled": *body.Enabled}})
 }
 
 func (h *LLMProviders) AddModel(w http.ResponseWriter, r *http.Request) {

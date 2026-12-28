@@ -104,6 +104,32 @@ func (r *LLMProviderRegistryRepo) CanAccessProvider(ctx context.Context, provide
 	return scopeID != nil && (role == "superadmin" || r.IsOrganizationAdmin(ctx, *scopeID, userID))
 }
 
+func (r *LLMProviderRegistryRepo) UpdateProvider(ctx context.Context, id uuid.UUID, displayName, providerType, baseURL string, enabled bool, proxyID *uuid.UUID, authEnc []byte) (*LLMProviderConfig, error) {
+	var item LLMProviderConfig
+	err := r.pool.QueryRow(ctx, `UPDATE llm_provider_configs SET display_name=$2, provider_type=$3, base_url=$4, enabled=$5, proxy_id=$6, auth_config_enc=COALESCE($7, auth_config_enc), updated_at=now() WHERE id=$1 RETURNING id, scope_type, scope_id, display_name, provider_type, base_url, enabled, proxy_id, (auth_config_enc IS NOT NULL), last_check_ok, last_check_message, last_check_latency_ms, last_checked_at, created_at, updated_at`, id, strings.TrimSpace(displayName), string(llm.NormalizeProviderType(providerType)), strings.TrimSpace(baseURL), enabled, proxyID, authEnc).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.ProviderType, &item.BaseURL, &item.Enabled, &item.ProxyID, &item.HasCredentials, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckLatencyMS, &item.LastCheckedAt, &item.CreatedAt, &item.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (r *LLMProviderRegistryRepo) SetModelEnabled(ctx context.Context, id uuid.UUID, enabled bool) error {
+	_, err := r.pool.Exec(ctx, `UPDATE llm_models SET enabled=$2, updated_at=now() WHERE id=$1`, id, enabled)
+	return err
+}
+
+func (r *LLMProviderRegistryRepo) ProviderIDForModel(ctx context.Context, modelID uuid.UUID) (uuid.UUID, error) {
+	var providerID uuid.UUID
+	err := r.pool.QueryRow(ctx, `SELECT provider_id FROM llm_models WHERE id=$1`, modelID).Scan(&providerID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, nil
+	}
+	return providerID, err
+}
+
 func (r *LLMProviderRegistryRepo) ListModels(ctx context.Context, providerID uuid.UUID) ([]LLMModel, error) {
 	rows, err := r.pool.Query(ctx, `SELECT id, provider_id, model_id, display_name, capabilities, context_window, embedding_dimensions, enabled, manual, last_check_ok, last_checked_at FROM llm_models WHERE provider_id=$1 ORDER BY model_id`, providerID)
 	if err != nil {

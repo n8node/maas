@@ -26,6 +26,23 @@ func (r *LLMProviderRegistryRepo) CreateProxy(ctx context.Context, scopeType str
 	return &item, nil
 }
 
+func (r *LLMProviderRegistryRepo) UpdateProxy(ctx context.Context, id uuid.UUID, displayName, protocol, host string, port int, enabled bool, usernameEnc, passwordEnc []byte) (*LLMProxy, error) {
+	var item LLMProxy
+	err := r.pool.QueryRow(ctx, `UPDATE llm_proxies SET display_name=$2, protocol=$3, host=$4, port=$5, enabled=$6, username_enc=COALESCE($7, username_enc), password_enc=COALESCE($8, password_enc), updated_at=now() WHERE id=$1 RETURNING id, scope_type, scope_id, display_name, protocol, host, port, enabled, last_check_ok, last_check_message, last_checked_at`, id, displayName, protocol, host, port, enabled, usernameEnc, passwordEnc).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
+func (r *LLMProviderRegistryRepo) DeleteProxy(ctx context.Context, id uuid.UUID) error {
+	_, err := r.pool.Exec(ctx, `DELETE FROM llm_proxies WHERE id=$1`, id)
+	return err
+}
+
 func (r *LLMProviderRegistryRepo) ListProxies(ctx context.Context, scopeType string, scopeID *uuid.UUID) ([]LLMProxy, error) {
 	rows, err := r.pool.Query(ctx, `SELECT id, scope_type, scope_id, display_name, protocol, host, port, enabled, last_check_ok, last_check_message, last_checked_at FROM llm_proxies WHERE scope_type=$1 AND scope_id IS NOT DISTINCT FROM $2 ORDER BY display_name, id`, scopeType, scopeID)
 	if err != nil {
