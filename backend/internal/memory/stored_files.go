@@ -154,20 +154,15 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 			JOIN memory_file_attachments a ON a.instance_id = ws.instance_id AND a.wiki_source_id = ws.id
 			JOIN owned_files f ON f.id = a.file_id
 		)
-		SELECT COALESCE(SUM(pg_column_size(c)::bigint + 256), 0)::bigint
-		FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id
-		UNION ALL
-		SELECT COALESCE(SUM(pg_column_size(rs)::bigint + 256), 0)::bigint
-		FROM rag_sources rs JOIN rag_sources_owned owned ON owned.id = rs.id
-		UNION ALL
-		SELECT COALESCE(SUM(pg_column_size(c.embedding)::bigint), 0)::bigint
-		FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id
-		UNION ALL
-		SELECT COALESCE(SUM(pg_column_size(seg)::bigint + 256), 0)::bigint
-		FROM wiki_segments seg JOIN wiki_sources_owned ws ON ws.id = seg.source_id
-		UNION ALL
-		SELECT COALESCE(SUM(pg_column_size(ws)::bigint + 256), 0)::bigint
-		FROM wiki_sources ws JOIN wiki_sources_owned owned ON owned.id = ws.id`, ownerArgs...)
+		SELECT
+			COALESCE((SELECT SUM(octet_length(c.content)::bigint + CASE WHEN c.embedding IS NULL THEN 0 ELSE 6144 END + 256)
+			          FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id), 0)::bigint
+			+ COALESCE((SELECT SUM(octet_length(rs.filename)::bigint + octet_length(rs.mime_type)::bigint + 256)
+			           FROM rag_sources rs JOIN rag_sources_owned owned ON owned.id = rs.id), 0)::bigint
+			+ COALESCE((SELECT SUM(octet_length(seg.content)::bigint + 256)
+			           FROM wiki_segments seg JOIN wiki_sources_owned ws ON ws.id = seg.source_id), 0)::bigint
+			+ COALESCE((SELECT SUM(octet_length(ws.title)::bigint + 256)
+			           FROM wiki_sources ws JOIN wiki_sources_owned owned ON owned.id = ws.id), 0)::bigint AS bytes`, ownerArgs...)
 	if err != nil {
 		return out, err
 	}
