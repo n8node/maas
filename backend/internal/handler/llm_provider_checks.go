@@ -22,6 +22,62 @@ type providerCheckResponse struct {
 	Models    []string `json:"models,omitempty"`
 }
 
+func (h *LLMProviders) CheckModel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	providerID, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "providerId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid provider id")
+		return
+	}
+	if !h.repo.CanAccessProvider(r.Context(), providerID, principal.UserID, principal.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "provider not found")
+		return
+	}
+	provider, authRaw, err := h.repo.GetProvider(r.Context(), providerID)
+	if err != nil || provider == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "provider not found")
+		return
+	}
+	var body struct {
+		Model string `json:"model"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	credentials, ok := h.decryptCredentials(authRaw)
+	if !ok {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "provider credentials are not saved")
+		return
+	}
+	var proxyConfig *llmproxy.Config
+	if provider.ProxyID != nil {
+		proxyConfig, err = h.proxyConfig(r, *provider.ProxyID, principal)
+	}
+	if err != nil && provider.ProxyID != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		return
+	}
+	client, err := llmproxy.NewHTTPClient(r.Context(), proxyConfig, 20*time.Second)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		return
+	}
+	start := time.Now()
+	err = llm.NewHTTPAdapter(llm.NormalizeProviderType(provider.ProviderType), provider.BaseURL, credentials, client).TestModel(r.Context(), body.Model)
+	latency := time.Since(start).Milliseconds()
+	result := providerCheckResponse{OK: err == nil, LatencyMS: latency, Message: "selected model verified"}
+	if err != nil {
+		result.Message = sanitizeProviderError(err)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+}
+
 func (h *LLMProviders) Check(w http.ResponseWriter, r *http.Request) { h.runProviderCheck(w, r, false) }
 func (h *LLMProviders) FetchModels(w http.ResponseWriter, r *http.Request) {
 	h.runProviderCheck(w, r, true)
@@ -117,6 +173,35 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 		message = fmt.Sprintf("loaded %d models", len(models))
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: true, Message: message, LatencyMS: latency, Models: models}})
+}
+
+func (h *LLMProviders) decryptCredentials(raw []byte) (llm.Credentials, bool) {
+	if h.cipher == nil || len(raw) == 0 {
+		return nil, false
+	}
+	plain, err := h.cipher.Decrypt(raw)
+	if err != nil {
+		return nil, false
+	}
+	var saved map[string]any
+	if json.Unmarshal(plain, &saved) != nil {
+		return nil, false
+	}
+	out := llm.Credentials{}
+	for key, value := range saved {
+		if key == "auth_config" {
+			if nested, ok := value.(map[string]any); ok {
+				for nestedKey, nestedValue := range nested {
+					if text, ok := nestedValue.(string); ok {
+						out[nestedKey] = text
+					}
+				}
+			}
+		} else if text, ok := value.(string); ok {
+			out[key] = text
+		}
+	}
+	return out, strings.TrimSpace(out["api_key"]) != ""
 }
 
 func (h *LLMProviders) proxyConfig(r *http.Request, proxyID uuid.UUID, principal *auth.Principal) (*llmproxy.Config, error) {

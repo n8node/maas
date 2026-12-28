@@ -28,6 +28,35 @@ func NewHTTPAdapter(provider ProviderType, baseURL string, credentials Credentia
 	return &HTTPAdapter{Provider: provider, BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"), Credentials: credentials, Client: client}
 }
 
+func (a *HTTPAdapter) TestModel(ctx context.Context, model string) error {
+	if err := ValidateCredentials(a.Provider, a.Credentials); err != nil {
+		return err
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return fmt.Errorf("model is required")
+	}
+	if a.Provider == ProviderKieAI || a.Provider == ProviderYandexGPT || a.Provider == ProviderGigaChat {
+		return fmt.Errorf("selected-model check is not implemented for %s", a.Provider)
+	}
+	body, _ := json.Marshal(map[string]any{"model": model, "messages": []map[string]string{{"role": "user", "content": "ping"}}, "max_tokens": 1})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(a.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	a.setBearer(req, a.Credentials["api_key"])
+	resp, err := a.Client.Do(req)
+	if err != nil {
+		return fmt.Errorf("selected model request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("selected model returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
 func (a *HTTPAdapter) TestConnection(ctx context.Context) error {
 	if err := ValidateCredentials(a.Provider, a.Credentials); err != nil {
 		return err

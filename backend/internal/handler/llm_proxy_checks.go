@@ -1,0 +1,73 @@
+package handler
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/n8node/maas/backend/internal/auth"
+	"github.com/n8node/maas/backend/internal/llmproxy"
+)
+
+type proxyCheckResult struct {
+	OK        bool   `json:"ok"`
+	Message   string `json:"message"`
+	LatencyMS int64  `json:"latency_ms"`
+}
+
+func (h *LLMProviders) CheckProxy(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", http.StatusText(http.StatusMethodNotAllowed))
+		return
+	}
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	id, err := uuid.Parse(strings.TrimSpace(chi.URLParam(r, "proxyId")))
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid proxy id")
+		return
+	}
+	if !h.repo.CanAccessProxy(r.Context(), id, principal.UserID, principal.Role) {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
+		return
+	}
+	item, secret, err := h.repo.GetProxy(r.Context(), id)
+	if err != nil || item == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
+		return
+	}
+	if !item.Enabled {
+		WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{Message: "proxy is disabled"}})
+		return
+	}
+	if h.cipher == nil {
+		WriteError(w, http.StatusServiceUnavailable, "UNAVAILABLE", "proxy credential encryption is unavailable")
+		return
+	}
+	username, _ := h.cipher.Decrypt(secret.Username)
+	password, _ := h.cipher.Decrypt(secret.Password)
+	proxy := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+	client, err := llmproxy.NewHTTPClient(r.Context(), proxy, 12*time.Second)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		return
+	}
+	start := time.Now()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://example.com/", nil)
+	if err == nil {
+		_, err = client.Do(req)
+	}
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{OK: false, Message: "proxy connection failed", LatencyMS: latency}})
+		return
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{OK: true, Message: fmt.Sprintf("proxy connected in %d ms", latency), LatencyMS: latency}})
+}

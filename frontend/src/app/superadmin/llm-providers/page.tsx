@@ -46,6 +46,14 @@ export default function SuperadminLLMProvidersPage() {
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not save provider"); }
   }
 
+  async function checkProxy(proxyID: string) {
+    try {
+      const res = await fetch(`${API_BASE}/admin/llm/proxies/${proxyID}/check`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      const result = await json<{ ok: boolean; message: string }>(res);
+      setMessage(result.message);
+    } catch (e) { setMessage(e instanceof Error ? e.message : "Proxy check failed"); }
+  }
+
   async function checkProvider(provider: Provider, fetchModels: boolean) {
     setChecking(true);
     try {
