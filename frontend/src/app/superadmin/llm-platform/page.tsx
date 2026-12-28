@@ -169,7 +169,7 @@ export default function SuperadminLLMPlatformPage() {
   return (
     <div className="mx-auto max-w-3xl text-[13px]">
       <p className="mb-4 text-muted">
-        Store the platform&apos;s default LLM gateway API key in the database (encrypted). When enabled, all tenant traffic that uses <strong>platform</strong> access routes here instead of{" "}
+        Compatibility settings for the legacy platform default. New providers, models, proxies and operation routing are managed in <a className="underline" href="/superadmin/llm-providers">LLM Providers &amp; routing</a>. Existing platform traffic continues to use this gateway only when no explicit registry route is configured. When enabled, platform access routes here instead of{" "}
         <code className="rounded bg-bg2 px-1 py-px text-[12px]">OPENROUTER_API_KEY</code> in environment variables. Users in <strong>BYOK</strong> mode are unchanged.
       </p>
       {cfg.env_openrouter_key_present ? (

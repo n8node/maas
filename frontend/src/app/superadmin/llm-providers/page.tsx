@@ -116,8 +116,9 @@ export default function SuperadminLLMProvidersPage() {
   }
 
   return <div className="mx-auto max-w-4xl text-[13px]">
-    <h1 className="text-lg font-medium text-text">LLM Providers</h1>
-    <p className="mt-2 text-subtle">Manage encrypted platform provider credentials, models and capabilities. Connection checks and provider-specific adapters remain server-side.</p>
+    <h1 className="text-lg font-medium text-text">LLM Providers &amp; routing</h1>
+    <p className="mt-2 text-subtle">Single control center for platform providers, models, proxies and routing. The former platform gateway is preserved as the compatibility default; new routes override it only when explicitly configured.</p>
+    <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">Configure providers here, then assign models in <strong>Model routing</strong> under user LLM settings. The legacy gateway remains available only for existing compatibility settings.</div>
     {message ? <div className="mt-3 rounded-lg border border-border bg-bg2 px-3 py-2 text-subtle">{message}</div> : null}
     <div className="mt-5 grid gap-4 md:grid-cols-[1fr_1fr]">
       <section className="rounded-xl border border-border bg-bg p-5">
