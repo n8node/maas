@@ -712,6 +712,7 @@ type Summary struct {
 }
 
 type StorageUsage struct {
+	StoredFiles   int64
 	OriginalBytes int64
 	DerivedBytes  int64
 	TotalBytes    int64
@@ -757,12 +758,13 @@ const ownerStorageUsageQuery = `
 		FROM wiki_sources ws JOIN wiki_sources_owned owned ON owned.id = ws.id
 	)
 	SELECT
+		(SELECT COUNT(*) FROM owned_files)::bigint,
 		COALESCE((SELECT SUM(byte_size) FROM owned_files), 0)::bigint,
 		COALESCE((SELECT SUM(bytes) FROM derived), 0)::bigint`
 
 func scanOwnerStorageUsage(ctx context.Context, q storageQueryRower, owner Owner) (StorageUsage, error) {
 	var usage StorageUsage
-	if err := q.QueryRow(ctx, ownerStorageUsageQuery, string(owner.Type), owner.ID).Scan(&usage.OriginalBytes, &usage.DerivedBytes); err != nil {
+	if err := q.QueryRow(ctx, ownerStorageUsageQuery, string(owner.Type), owner.ID).Scan(&usage.StoredFiles, &usage.OriginalBytes, &usage.DerivedBytes); err != nil {
 		return usage, err
 	}
 	usage.TotalBytes = usage.OriginalBytes + usage.DerivedBytes

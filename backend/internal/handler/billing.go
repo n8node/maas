@@ -122,9 +122,11 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 		}
 		recentList = append(recentList, item)
 	}
+	storageUsage, storageUsageErr := h.svc.LoadOwnerStorageUsage(r.Context(), owner)
 	data := map[string]any{
 		"tokens_remaining":   sum.TokensLeft,
 		"storage_used_bytes": sum.StorageUsedBytes,
+		"storage_files":      int64(0),
 		"buckets":            sum.Buckets,
 		"payments":           pay,
 		"usage_breakdown_recent": map[string]any{
@@ -137,6 +139,9 @@ func (h *Billing) Me(w http.ResponseWriter, r *http.Request) {
 			"since": since.Format(time.RFC3339Nano),
 			"rows":  recentList,
 		},
+	}
+	if storageUsageErr == nil {
+		data["storage_files"] = storageUsage.StoredFiles
 	}
 	if sum.Subscription != nil {
 		data["subscription"] = map[string]any{

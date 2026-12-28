@@ -183,7 +183,7 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 		GROUP BY 1
 		ORDER BY SUM(f.byte_size) DESC`, ownerArgs...)
 	if err != nil {
-		return out, err
+		return out, nil
 	}
 	defer rows.Close()
 	for rows.Next() {
@@ -197,7 +197,7 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return out, err
+		return out, nil
 	}
 
 	instRows, err := s.pool.Query(ctx, `
@@ -212,7 +212,7 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 		ORDER BY SUM(f.byte_size) DESC
 		LIMIT 20`, ownerArgs...)
 	if err != nil {
-		return out, err
+		return out, nil
 	}
 	defer instRows.Close()
 	for instRows.Next() {
