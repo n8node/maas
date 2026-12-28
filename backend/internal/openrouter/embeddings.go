@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -73,6 +74,31 @@ func (c *EmbeddingClient) effectiveDim() int {
 
 func (c *EmbeddingClient) Dim() int { return c.effectiveDim() }
 
+func embeddingEndpoint(base string) (string, error) {
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		return "", fmt.Errorf("embeddings: missing base URL")
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return "", fmt.Errorf("embeddings: invalid base URL")
+	}
+	path := strings.TrimRight(u.Path, "/")
+	lowerPath := strings.ToLower(path)
+	if strings.HasSuffix(lowerPath, "/chat/completions") {
+		return "", fmt.Errorf("embeddings: base URL points to chat completions, not an API root")
+	}
+	if strings.HasSuffix(lowerPath, "/embeddings") {
+		u.Path = path
+		return u.String(), nil
+	}
+	if strings.EqualFold(u.Host, "openrouter.ai") && (path == "" || path == "/") {
+		path = "/api/v1"
+	}
+	u.Path = strings.TrimRight(path, "/") + "/embeddings"
+	return u.String(), nil
+}
+
 type embedRequest struct {
 	Model string `json:"model"`
 	Input any    `json:"input"`
@@ -103,7 +129,11 @@ func (c *EmbeddingClient) Embed(ctx context.Context, texts []string) ([][]float3
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/embeddings", bytes.NewReader(body))
+	endpoint, err := embeddingEndpoint(c.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +151,7 @@ func (c *EmbeddingClient) Embed(ctx context.Context, texts []string) ([][]float3
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("embeddings http %d: %s", res.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("embeddings http %d at %s using model %s: %s", res.StatusCode, endpoint, c.Model, strings.TrimSpace(string(raw)))
 	}
 	var out embedResponse
 	if err := json.Unmarshal(raw, &out); err != nil {

@@ -721,7 +721,7 @@ export function FilesPageView() {
       }
     }
     if (failed > 0) {
-      setError(`Attached ${ids.length - failed}/${ids.length} files. ${failed} failed.`);
+      setError(`Attached ${ids.length - failed}/${ids.length} files. ${failed} failed. Check embedding provider settings and model access.`);
     }
     clearSel();
     await refreshAll();
