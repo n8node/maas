@@ -521,8 +521,8 @@ func (s *Service) PresignStoredFileDownload(ctx context.Context, userID, fileID 
 	return s.obj.PresignGet(ctx, key, 15*time.Minute)
 }
 
-// LibraryUploadPresign issues presigned URL for file-library uploads (without immediate instance attachment).
-func (s *Service) LibraryUploadPresign(ctx context.Context, userID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, signedURL string, signedHeaders map[string]string, err error) {
+// LibraryUploadPresign issues a short-lived server-relay ticket for library uploads.
+func (s *Service) LibraryUploadPresign(ctx context.Context, userID uuid.UUID, filename, contentType string, declaredSize int64) (objectKey, ticket string, signedHeaders map[string]string, err error) {
 	if err = ensureOrganizationBillingAvailable(ctx); err != nil {
 		return "", "", nil, err
 	}
@@ -550,11 +550,11 @@ func (s *Service) LibraryUploadPresign(ctx context.Context, userID uuid.UUID, fi
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	u, h, err := s.obj.PresignPut(ctx, key, ct, 15*time.Minute)
+	issued, err := s.obj.SignUploadTicket(workspaceUploadTicket(ctx, userID, uuid.Nil, "library_file", key, name, ct, declaredSize))
 	if err != nil {
 		return "", "", nil, err
 	}
-	return key, u, h, nil
+	return key, issued, map[string]string{"Content-Type": ct}, nil
 }
 
 // LibraryUploadComplete registers uploaded bytes in file library.
