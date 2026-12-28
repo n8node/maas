@@ -78,8 +78,11 @@ func (a *HTTPAdapter) ListModels(ctx context.Context) ([]string, error) {
 	if err := ValidateCredentials(a.Provider, a.Credentials); err != nil {
 		return nil, err
 	}
-	if a.Provider == ProviderKieAI || a.Provider == ProviderYandexGPT {
-		return nil, fmt.Errorf("%s does not expose a documented model list endpoint; add models manually", a.Provider)
+	if a.Provider == ProviderKieAI {
+		return a.listKieModels(ctx)
+	}
+	if a.Provider == ProviderYandexGPT {
+		return nil, fmt.Errorf("yandexgpt model catalog is configured manually")
 	}
 	base := a.BaseURL
 	if base == "" {
@@ -164,6 +167,41 @@ func (a *HTTPAdapter) testGigaChat(ctx context.Context) error {
 		return fmt.Errorf("gigachat authentication returned no access token")
 	}
 	return nil
+}
+
+func (a *HTTPAdapter) listKieModels(ctx context.Context) ([]string, error) {
+	if a.BaseURL == "" {
+		return nil, fmt.Errorf("base URL is required")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(a.BaseURL, "/")+"/api/v1/chat/credit", nil)
+	if err != nil {
+		return nil, err
+	}
+	a.setBearer(req, a.Credentials["api_key"])
+	resp, err := a.Client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("kie.ai model catalog request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("kie.ai returned HTTP %d", resp.StatusCode)
+	}
+	var payload struct {
+		Code int    `json:"code"`
+		Msg  string `json:"msg"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("invalid kie.ai response")
+	}
+	if payload.Code != 200 {
+		return nil, fmt.Errorf("kie.ai returned API code %d: %s", payload.Code, strings.TrimSpace(payload.Msg))
+	}
+	return kieCanonicalModels(), nil
+}
+
+func kieCanonicalModels() []string {
+	return []string{"grok-imagine/text-to-image", "grok-imagine/image-to-image", "flux-2/flex-text-to-image", "flux-2/flex-image-to-image", "flux-2/pro-text-to-image", "flux-2/pro-image-to-image", "bytedance/seedream-v4-text-to-image", "bytedance/seedream-v4-edit", "seedream/4.5-text-to-image", "seedream/4.5-edit", "seedream/5-lite-text-to-image", "seedream/5-lite-image-to-image", "google/nano-banana", "google/nano-banana-edit", "nano-banana-2", "google/imagen4-fast", "google/imagen4", "google/imagen4-ultra", "nano-banana-pro", "gpt-image/1.5-text-to-image", "gpt-image/1.5-image-to-image", "gpt-image-2-text-to-image", "gpt-image-2-image-to-image", "qwen/text-to-image", "qwen/image-to-image", "z-image/z-image", "ideogram/v3-text-to-image", "ideogram/v3-remix", "recraft/remove-background", "recraft/crisp-upscale", "topaz/image-upscale", "4o-image/generation", "flux-kontext/generation"}
 }
 
 func (a *HTTPAdapter) testKie(ctx context.Context) error {

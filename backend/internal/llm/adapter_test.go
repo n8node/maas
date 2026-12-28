@@ -22,10 +22,10 @@ func TestPriorityProviderDescriptorsAreTruthful(t *testing.T) {
 	if !ok {
 		t.Fatal("Kie.ai descriptor missing")
 	}
-	if kie.SupportsModelDiscovery {
-		t.Fatal("Kie.ai must use manual models until discovery is documented")
+	if !kie.SupportsModelDiscovery {
+		t.Fatal("Kie.ai model catalog should be available after authenticated credit check")
 	}
-	if Supports(kie.Capabilities, CapabilityEmbeddings) {
-		t.Fatal("Kie.ai must not advertise embeddings without API support")
+	if len(kie.Capabilities) != 0 {
+		t.Fatal("Kie.ai capabilities must remain operation-specific until task adapters are wired")
 	}
 }

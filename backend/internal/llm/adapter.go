@@ -22,7 +22,7 @@ func Descriptors() []ProviderDescriptor {
 	return []ProviderDescriptor{
 		{Type: ProviderYandexGPT, DisplayName: "YandexGPT", Capabilities: []Capability{CapabilityChat, CapabilityStructured}, RequiresBaseURL: true, SupportsModelDiscovery: false},
 		{Type: ProviderGigaChat, DisplayName: "GigaChat", Capabilities: []Capability{CapabilityChat, CapabilityStructured, CapabilityVision, CapabilityAudio}, RequiresBaseURL: true, SupportsModelDiscovery: true},
-		{Type: ProviderKieAI, DisplayName: "Kie.ai", Capabilities: []Capability{CapabilityChat}, RequiresBaseURL: true, SupportsModelDiscovery: false},
+		{Type: ProviderKieAI, DisplayName: "Kie.ai", Capabilities: nil, RequiresBaseURL: true, SupportsModelDiscovery: true},
 		{Type: ProviderOpenRouter, DisplayName: "OpenRouter", Capabilities: []Capability{CapabilityChat, CapabilityStructured, CapabilityEmbeddings, CapabilityVision, CapabilityAudio}, RequiresBaseURL: true, SupportsModelDiscovery: true},
 		{Type: ProviderOpenAI, DisplayName: "OpenAI", Capabilities: []Capability{CapabilityChat, CapabilityStructured, CapabilityEmbeddings, CapabilityVision, CapabilityAudio}, RequiresBaseURL: true, SupportsModelDiscovery: true},
 		{Type: ProviderAnthropic, DisplayName: "Anthropic", Capabilities: []Capability{CapabilityChat, CapabilityVision}, RequiresBaseURL: true, SupportsModelDiscovery: false},

@@ -30,9 +30,23 @@ func TestHTTPAdapterListsModelsWithoutExposingCredentials(t *testing.T) {
 	}
 }
 
-func TestKieAdapterDoesNotClaimModelDiscovery(t *testing.T) {
-	adapter := NewHTTPAdapter(ProviderKieAI, "https://api.kie.ai", Credentials{"api_key": "secret"}, http.DefaultClient)
-	if _, err := adapter.ListModels(context.Background()); err == nil || !strings.Contains(err.Error(), "manually") {
-		t.Fatalf("unexpected error %v", err)
+func TestKieModelListUsesAuthenticatedCreditEndpoint(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/chat/credit" {
+			t.Fatalf("path %s", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer secret" {
+			t.Fatalf("missing bearer")
+		}
+		_, _ = w.Write([]byte(`{"code":200,"msg":"success","data":12.5}`))
+	}))
+	defer server.Close()
+	adapter := NewHTTPAdapter(ProviderKieAI, server.URL, Credentials{"api_key": "secret"}, server.Client())
+	models, err := adapter.ListModels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) < 20 || !strings.Contains(strings.Join(models, ","), "gpt-image-2-text-to-image") {
+		t.Fatalf("unexpected model catalog: %v", models)
 	}
 }
