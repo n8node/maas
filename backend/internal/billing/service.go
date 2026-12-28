@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -272,10 +273,11 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 					continue
 				}
 				op := strings.TrimSpace(l.Operation)
+				metadata, _ := json.Marshal(map[string]any{"source": "demo"})
 				_, err := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
-					VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
-					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, instanceID, mt)
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, instanceID, mt, metadata)
 				if err != nil {
 					return err
 				}
@@ -425,17 +427,19 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
 				*ledger.InstanceID, serviceOwnerID).Scan(&demo)
 			if err == nil && demo {
+				metadata, _ := json.Marshal(ledger.LLMMetadata)
 				_, err := s.pool.Exec(ctx, `
-				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
-				VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
-					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt)
+				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
+				VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata)
 				return err
 			}
 		}
+		metadata, _ := json.Marshal(ledger.LLMMetadata)
 		_, err := s.pool.Exec(ctx, `
-			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
-			VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
-			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt)
+			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
+			VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata)
 		return err
 	}
 	if ledger != nil && ledger.InstanceID != nil {
@@ -451,10 +455,11 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			op := strings.TrimSpace(ledger.Operation)
 			if op != "" {
 				mt := strings.TrimSpace(ledger.MemoryType)
+				metadata, _ := json.Marshal(ledger.LLMMetadata)
 				_, insErr := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
-					VALUES ($1, $2, $3, $4, $5, 0, $6, $7)`,
-					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt)
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata)
 				if insErr != nil {
 					return insErr
 				}
@@ -522,10 +527,11 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		op := strings.TrimSpace(ledger.Operation)
 		if op != "" {
 			mt := strings.TrimSpace(ledger.MemoryType)
+			metadata, _ := json.Marshal(ledger.LLMMetadata)
 			_, err := tx.Exec(ctx, `
-				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-				ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, amount, ledger.InstanceID, mt)
+				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
+				ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, amount, ledger.InstanceID, mt, metadata)
 			if err != nil {
 				return err
 			}
