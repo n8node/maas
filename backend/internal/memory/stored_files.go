@@ -73,16 +73,16 @@ type StoredFilesInstSlice struct {
 
 func storedFileOwnerPredicate(ctx context.Context, alias, ownerArg string) string {
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		return alias + ".owner_type = 'organization' AND " + alias + ".owner_organization_id = " + ownerArg
+		return alias + ".owner_type = 'organization' AND " + alias + ".owner_organization_id = " + ownerArg + "::uuid"
 	}
-	return alias + ".owner_type = 'user' AND " + alias + ".owner_user_id = " + ownerArg
+	return alias + ".owner_type = 'user' AND " + alias + ".owner_user_id = " + ownerArg + "::uuid"
 }
 
 func storedInstanceOwnerPredicate(ctx context.Context, alias, ownerArg string) string {
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		return alias + ".owner_type = 'organization' AND " + alias + ".owner_organization_id = " + ownerArg
+		return alias + ".owner_type = 'organization' AND " + alias + ".owner_organization_id = " + ownerArg + "::uuid"
 	}
-	return alias + ".owner_type = 'user' AND " + alias + ".owner_user_id = " + ownerArg
+	return alias + ".owner_type = 'user' AND " + alias + ".owner_user_id = " + ownerArg + "::uuid"
 }
 
 func workspaceOwnerID(ctx context.Context, userID uuid.UUID) uuid.UUID {
@@ -114,8 +114,8 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 		fileOwner = storedFileOwnerPredicate(ctx, "fo", "$1")
 		instanceOwner = storedInstanceOwnerPredicate(ctx, "io", "$1")
 		attachmentFileOwner = storedFileOwnerPredicate(ctx, "afo", "$1")
-		attachmentObjectKeyFilter = ` AND af.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
-		instanceFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
+		attachmentObjectKeyFilter = ` AND af.object_key LIKE 'memory-uploads/organizations/' || $1::uuid::text || '/%'`
+		instanceFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::uuid::text || '/%'`
 		ownerArgs = []any{scope.OwnerID}
 	}
 
@@ -231,8 +231,8 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 		fileOwner = storedFileOwnerPredicate(ctx, "fo", "$1")
 		attachmentFileOwner = storedFileOwnerPredicate(ctx, "afo", "$1")
 		instanceOwner = storedInstanceOwnerPredicate(ctx, "io", "$1")
-		fileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
-		attachedFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::text || '/%'`
+		fileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::uuid::text || '/%'`
+		attachedFileKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $1::uuid::text || '/%'`
 		args = []any{scope.OwnerID}
 	}
 	base := `
@@ -359,7 +359,7 @@ func (s *Service) ListStoredFiles(ctx context.Context, userID uuid.UUID, instanc
 	attachmentOwnerPredicate := storedFileOwnerPredicate(ctx, "fo", "$2")
 	attachmentKeyFilter := ""
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		attachmentKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
+		attachmentKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::uuid::text || '/%'`
 	}
 	attRows, err := s.pool.Query(ctx, `
 		SELECT a.file_id, a.instance_id, m.name, m.memory_type, a.rag_source_id, a.wiki_source_id
@@ -617,7 +617,7 @@ func (s *Service) LibraryUploadComplete(ctx context.Context, userID uuid.UUID, o
 			}
 			workspaceKeyFilter := `f.object_key NOT LIKE 'memory-uploads/organizations/%'`
 			if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-				workspaceKeyFilter = `f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%'`
+				workspaceKeyFilter = `f.object_key LIKE 'memory-uploads/organizations/' || $3::uuid::text || '/%'`
 			}
 			if err := tx.QueryRow(ctx, `
 				SELECT f.id FROM memory_stored_files f
@@ -637,7 +637,7 @@ func (s *Service) LibraryUploadComplete(ctx context.Context, userID uuid.UUID, o
 		ownerID := workspaceOwnerID(ctx, userID)
 		keyFilter := `f.object_key NOT LIKE 'memory-uploads/organizations/%'`
 		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-			keyFilter = `f.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
+			keyFilter = `f.object_key LIKE 'memory-uploads/organizations/' || $2::uuid::text || '/%'`
 		}
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=ro.service_owner_id AND `+keyFilter+` AND `+storedFileOwnerPredicate(ctx, "ro", "$2")+`)`, fileID, ownerID).Scan(&belongs); err != nil {
 			return err
@@ -753,7 +753,7 @@ func (s *Service) AttachStoredFileToInstance(ctx context.Context, userID, fileID
 	if err == nil {
 		if organizationWorkspace {
 			var belongs bool
-			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%')`, fileID, userID, workspaceOwnerID(ctx, userID)).Scan(&belongs); err != nil {
+			if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::uuid::text || '/%')`, fileID, userID, workspaceOwnerID(ctx, userID)).Scan(&belongs); err != nil {
 				return nil, false, err
 			}
 			if !belongs {
@@ -776,7 +776,7 @@ func (s *Service) AttachStoredFileToInstance(ctx context.Context, userID, fileID
 	var objectKey, filename, mimeType string
 	fileWorkspaceKeyFilter := ""
 	if organizationWorkspace {
-		fileWorkspaceKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::text || '/%'`
+		fileWorkspaceKeyFilter = ` AND f.object_key LIKE 'memory-uploads/organizations/' || $2::uuid::text || '/%'`
 	}
 	err = s.pool.QueryRow(ctx, `
 		SELECT f.object_key, f.filename, f.mime_type
@@ -792,7 +792,7 @@ func (s *Service) AttachStoredFileToInstance(ctx context.Context, userID, fileID
 	}
 	if organizationWorkspace {
 		var belongs bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%')`, fileID, userID, workspaceOwnerID(ctx, userID)).Scan(&belongs); err != nil {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::uuid::text || '/%')`, fileID, userID, workspaceOwnerID(ctx, userID)).Scan(&belongs); err != nil {
 			return nil, false, err
 		}
 		if !belongs {

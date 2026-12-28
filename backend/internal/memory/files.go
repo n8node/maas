@@ -225,7 +225,7 @@ func instanceIDString(id uuid.UUID) string {
 func (s *Service) linkStoredFileToInstanceTx(ctx context.Context, tx pgx.Tx, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) error {
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		var belongs bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%')`, fileID, userID, scope.OwnerID).Scan(&belongs); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::uuid::text || '/%')`, fileID, userID, scope.OwnerID).Scan(&belongs); err != nil {
 			return err
 		}
 		if !belongs {
@@ -266,7 +266,7 @@ func (s *Service) linkStoredFileToInstanceTx(ctx context.Context, tx pgx.Tx, use
 func (s *Service) linkStoredFileToInstance(ctx context.Context, userID, fileID, instanceID uuid.UUID, ragID, wikiID *uuid.UUID) {
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		var belongs bool
-		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::text || '/%')`, fileID, userID, scope.OwnerID).Scan(&belongs); err != nil || !belongs {
+		if err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM memory_stored_files f JOIN resource_ownership ro ON ro.resource_type='stored_file' AND ro.resource_id=f.id WHERE f.id=$1 AND f.user_id=$2 AND f.user_id=ro.service_owner_id AND ro.owner_type='organization' AND ro.owner_organization_id=$3 AND f.object_key LIKE 'memory-uploads/organizations/' || $3::uuid::text || '/%')`, fileID, userID, scope.OwnerID).Scan(&belongs); err != nil || !belongs {
 			if err != nil {
 				slog.Error("memory: validate organization file ownership failed", "err", err)
 			}

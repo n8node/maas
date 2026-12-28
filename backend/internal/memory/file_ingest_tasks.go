@@ -546,7 +546,7 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 		) AND EXISTS (
 			SELECT 1 FROM memory_stored_files f JOIN resource_ownership fo ON fo.resource_type='stored_file' AND fo.resource_id=f.id
 			WHERE f.object_key=$5 AND f.user_id=$2 AND fo.service_owner_id=f.user_id AND fo.owner_type=$3
-			  AND (($3='organization' AND fo.owner_organization_id=$4 AND f.object_key LIKE 'memory-uploads/organizations/' || $4::text || '/%') OR ($3='user' AND fo.owner_user_id=$4 AND f.object_key NOT LIKE 'memory-uploads/organizations/%'))
+			  AND (($3='organization' AND fo.owner_organization_id=$4::uuid AND f.object_key LIKE 'memory-uploads/organizations/' || $4::uuid::text || '/%') OR ($3='user' AND fo.owner_user_id=$4::uuid AND f.object_key NOT LIKE 'memory-uploads/organizations/%'))
 		)`, instanceID, userID, ownerType, ownerID, objectKey).Scan(&verified); err != nil || !verified {
 		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "ingest task workspace ownership is invalid")
 		return
