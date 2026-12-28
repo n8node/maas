@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/n8node/maas/backend/internal/billing"
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/resource"
 )
@@ -122,7 +123,7 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 	}
 
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*)::int, COALESCE(SUM(f.byte_size), 0)::bigint,
+		SELECT COUNT(*)::int,
 		  COALESCE((SELECT COUNT(DISTINCT a.instance_id)::int
 		            FROM memory_file_attachments a
 		            JOIN memory_instances m ON m.id = a.instance_id
@@ -132,57 +133,21 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 			WHERE m.user_id = io.service_owner_id AND `+instanceOwner+` AND `+attachmentFileOwner+attachmentObjectKeyFilter+`), 0)::int
 		FROM memory_stored_files f
 		JOIN resource_ownership fo ON fo.resource_type = 'stored_file' AND fo.resource_id = f.id
-		WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&out.TotalFiles, &out.OriginalBytes, &out.InstanceCount)
+		WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&out.TotalFiles, &out.InstanceCount)
 	if err != nil {
 		return out, err
 	}
-	derivedRows, err := s.pool.Query(ctx, `
-		WITH owned_files AS (
-			SELECT f.id FROM memory_stored_files f
-			JOIN resource_ownership fo ON fo.resource_type = 'stored_file' AND fo.resource_id = f.id
-			WHERE f.user_id = fo.service_owner_id AND `+fileOwner+`
-		),
-		rag_sources_owned AS (
-			SELECT DISTINCT rs.id
-			FROM rag_sources rs
-			JOIN memory_file_attachments a ON a.instance_id = rs.instance_id AND a.rag_source_id = rs.id
-			JOIN owned_files f ON f.id = a.file_id
-		),
-		wiki_sources_owned AS (
-			SELECT DISTINCT ws.id
-			FROM wiki_sources ws
-			JOIN memory_file_attachments a ON a.instance_id = ws.instance_id AND a.wiki_source_id = ws.id
-			JOIN owned_files f ON f.id = a.file_id
-		)
-		SELECT
-			COALESCE((SELECT SUM(octet_length(c.content)::bigint + CASE WHEN c.embedding IS NULL THEN 0 ELSE 6144 END + 256)
-			          FROM rag_chunks c JOIN rag_sources_owned rs ON rs.id = c.source_id), 0)::bigint
-			+ COALESCE((SELECT SUM(octet_length(rs.filename)::bigint + octet_length(rs.mime_type)::bigint + 256)
-			           FROM rag_sources rs JOIN rag_sources_owned owned ON owned.id = rs.id), 0)::bigint
-			+ COALESCE((SELECT SUM(octet_length(seg.content)::bigint + 256)
-			           FROM wiki_segments seg JOIN wiki_sources_owned ws ON ws.id = seg.source_id), 0)::bigint
-			+ COALESCE((SELECT SUM(octet_length(ws.title)::bigint + 256)
-			           FROM wiki_sources ws JOIN wiki_sources_owned owned ON owned.id = ws.id), 0)::bigint AS bytes`, ownerArgs...)
+	owner := billing.Owner{Type: resource.OwnerUser, ID: userID, ActorID: userID}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		owner = billing.Owner{Type: resource.OwnerOrganization, ID: scope.OwnerID, ActorID: scope.ActorID}
+	}
+	usage, err := s.bill.LoadOwnerStorageUsage(ctx, owner)
 	if err != nil {
 		return out, err
 	}
-	for derivedRows.Next() {
-		var bytes int64
-		if err := derivedRows.Scan(&bytes); err != nil {
-			derivedRows.Close()
-			return out, err
-		}
-		out.DerivedBytes += bytes
-	}
-	if err := derivedRows.Err(); err != nil {
-		derivedRows.Close()
-		return out, err
-	}
-	derivedRows.Close()
-	out.TotalBytes = out.OriginalBytes + out.DerivedBytes
-	if err != nil {
-		return out, err
-	}
+	out.OriginalBytes = usage.OriginalBytes
+	out.DerivedBytes = usage.DerivedBytes
+	out.TotalBytes = usage.TotalBytes
 
 	// By MIME category (single scan)
 	rows, err := s.pool.Query(ctx, `
