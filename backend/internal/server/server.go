@@ -299,6 +299,8 @@ func New(opts Options) http.Handler {
 			r.Post("/{id}/wiki/gardener/proposals/{proposalId}/dismiss", wikiH.DismissProposal)
 			r.Get("/{id}/rag/stats", ragH.Stats)
 			r.Get("/{id}/rag/topics", ragH.Topics)
+			r.Get("/{id}/rag/reindex-required", ragH.ReindexRequired)
+			r.Post("/{id}/rag/sources/{sourceId}/reindex-required", ragH.MarkReindexRequired)
 			r.Get("/{id}/reflective/stats", instH.ReflectiveStats)
 			r.Get("/{id}/reflective/reactions", instH.ListReflectiveReactions)
 			r.Get("/{id}/reflective/patterns", instH.ListReflectivePatterns)

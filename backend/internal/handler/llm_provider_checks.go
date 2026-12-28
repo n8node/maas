@@ -79,7 +79,15 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 			credentials[key] = text
 		}
 	}
-	client, err := llmproxy.NewHTTPClient(r.Context(), nil, 20*time.Second)
+	var proxyConfig *llmproxy.Config
+	if provider.ProxyID != nil {
+		proxyConfig, err = h.proxyConfig(r, *provider.ProxyID, principal)
+		if err != nil {
+			WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: false, Message: err.Error()}})
+			return
+		}
+	}
+	client, err := llmproxy.NewHTTPClient(r.Context(), proxyConfig, 20*time.Second)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
@@ -109,6 +117,22 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 		message = fmt.Sprintf("loaded %d models", len(models))
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: true, Message: message, LatencyMS: latency, Models: models}})
+}
+
+func (h *LLMProviders) proxyConfig(r *http.Request, proxyID uuid.UUID, principal *auth.Principal) (*llmproxy.Config, error) {
+	if !h.repo.CanAccessProxy(r.Context(), proxyID, principal.UserID, principal.Role) {
+		return nil, fmt.Errorf("proxy is not available for this scope")
+	}
+	item, secret, err := h.repo.GetProxy(r.Context(), proxyID)
+	if err != nil || item == nil || !item.Enabled {
+		return nil, fmt.Errorf("proxy is unavailable")
+	}
+	if h.cipher == nil {
+		return nil, fmt.Errorf("proxy credential encryption is unavailable")
+	}
+	username, _ := h.cipher.Decrypt(secret.Username)
+	password, _ := h.cipher.Decrypt(secret.Password)
+	return &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}, nil
 }
 
 func sanitizeProviderError(err error) string {

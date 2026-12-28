@@ -53,12 +53,13 @@ type RAGDocumentIngestInput struct {
 }
 
 type RAGDocumentIngestResult struct {
-	SourceID       uuid.UUID
-	ChunksAdded    int
-	TokensConsumed int64
-	EmbeddingModel string
-	Action         string
-	ContentHash    string
+	SourceID            uuid.UUID
+	ChunksAdded         int
+	TokensConsumed      int64
+	EmbeddingModel      string
+	EmbeddingDimensions int
+	Action              string
+	ContentHash         string
 }
 
 type RAGSyncSourceItem struct {
@@ -182,12 +183,13 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 	}
 	if existing != nil && contentHashEqual(existing.ContentHash, contentHash) {
 		return &RAGDocumentIngestResult{
-			SourceID:       existing.ID,
-			ChunksAdded:    0,
-			TokensConsumed: 0,
-			EmbeddingModel: "",
-			Action:         RAGIngestActionSkipped,
-			ContentHash:    contentHash,
+			SourceID:            existing.ID,
+			ChunksAdded:         0,
+			TokensConsumed:      0,
+			EmbeddingModel:      "",
+			EmbeddingDimensions: 0,
+			Action:              RAGIngestActionSkipped,
+			ContentHash:         contentHash,
 		}, nil
 	}
 
@@ -235,11 +237,13 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 			    byte_size = $4,
 			    mime_type = $5,
 			    embedding_model = $6,
-			    content_hash = $7,
-			    external_key = COALESCE($8, external_key),
-			    content_updated_at = $9
+			    embedding_dimensions = $7,
+			    reindex_required = true,
+			    content_hash = $8,
+			    external_key = COALESCE($9, external_key),
+			    content_updated_at = $10
 			WHERE id = $1`,
-			srcID, RAGSyncStatusPendingReindex, name, byteSize, mime, model, contentHash, extKey, now)
+			srcID, RAGSyncStatusPendingReindex, name, byteSize, mime, model, embedder.Dim(), contentHash, extKey, now)
 		if err != nil {
 			return nil, err
 		}
@@ -250,12 +254,12 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 	} else {
 		err = tx.QueryRow(ctx, `
 			INSERT INTO rag_sources (
-				instance_id, filename, byte_size, mime_type, embedding_model,
+				instance_id, filename, byte_size, mime_type, embedding_model, embedding_dimensions,
 				tokens_total, chunk_count, content_hash, external_key,
-				sync_status, indexed_at, content_updated_at
-			) VALUES ($1, $2, $3, $4, $5, 0, 0, $6, $7, $8, NULL, $9)
+				sync_status, reindex_required, indexed_at, content_updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, $8, $9, true, NULL, $10)
 			RETURNING id`,
-			inst.ID, name, byteSize, mime, model, contentHash, extKey, RAGSyncStatusPendingReindex, now).Scan(&srcID)
+			inst.ID, name, byteSize, mime, model, embedder.Dim(), contentHash, extKey, RAGSyncStatusPendingReindex, now).Scan(&srcID)
 		if err != nil {
 			return nil, err
 		}
@@ -300,10 +304,12 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 		SET tokens_total = $2,
 		    chunk_count = $3,
 		    sync_status = $4,
-		    indexed_at = $5,
-		    content_updated_at = $5
+		    reindex_required = false,
+		    embedding_dimensions = $5,
+		    indexed_at = $6,
+		    content_updated_at = $6
 		WHERE id = $1`,
-		srcID, totalTok, len(inserted), RAGSyncStatusIndexed, now)
+		srcID, totalTok, len(inserted), RAGSyncStatusIndexed, embedder.Dim(), now)
 	if err != nil {
 		return nil, err
 	}
@@ -329,12 +335,13 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 	}
 
 	res := &RAGDocumentIngestResult{
-		SourceID:       srcID,
-		ChunksAdded:    len(inserted),
-		TokensConsumed: totalTok,
-		EmbeddingModel: model,
-		Action:         action,
-		ContentHash:    contentHash,
+		SourceID:            srcID,
+		ChunksAdded:         len(inserted),
+		TokensConsumed:      totalTok,
+		EmbeddingModel:      model,
+		EmbeddingDimensions: embedder.Dim(),
+		Action:              action,
+		ContentHash:         contentHash,
 	}
 
 	event := "memory.document.indexed"
