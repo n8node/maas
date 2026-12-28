@@ -301,8 +301,15 @@ export function DashboardSidebar({
     if (!token) return;
     let canceled = false;
     storedFilesOverviewRequest(token)
-      .then((overview) => { if (!canceled) setWorkspaceFilesCount(overview.total_files); })
-      .catch(() => { if (!canceled) setWorkspaceFilesCount(null); });
+      .then((overview) => { if (!canceled) setWorkspaceFilesCount(Number(overview.total_files ?? 0)); })
+      .catch(() => {
+        if (canceled) return;
+        billingMeRequest(token)
+          .then((billing) => {
+            if (!canceled) setWorkspaceFilesCount(Number(billing.storage_files ?? 0));
+          })
+          .catch(() => { if (!canceled) setWorkspaceFilesCount(null); });
+      });
     return () => { canceled = true; };
   }, [organizationRouteID, pathname]);
 

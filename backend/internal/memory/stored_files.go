@@ -123,20 +123,23 @@ func (s *Service) StoredFilesOverview(ctx context.Context, userID uuid.UUID) (St
 	}
 
 	err := s.pool.QueryRow(ctx, `
-		SELECT COUNT(*)::int,
-		  COALESCE((SELECT COUNT(DISTINCT a.instance_id)::int
-		            FROM memory_file_attachments a
-		            JOIN memory_instances m ON m.id = a.instance_id
-		            JOIN resource_ownership io ON io.resource_type = 'memory_instance' AND io.resource_id = m.id
-		            JOIN memory_stored_files af ON af.id=a.file_id AND af.user_id=io.service_owner_id
-		            JOIN resource_ownership afo ON afo.resource_type='stored_file' AND afo.resource_id=af.id
-			WHERE m.user_id = io.service_owner_id AND `+instanceOwner+` AND `+attachmentFileOwner+attachmentObjectKeyFilter+`), 0)::int
+		SELECT COUNT(*)::int
 		FROM memory_stored_files f
 		JOIN resource_ownership fo ON fo.resource_type = 'stored_file' AND fo.resource_id = f.id
-		WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&out.TotalFiles, &out.InstanceCount)
+		WHERE f.user_id = fo.service_owner_id AND `+fileOwner, ownerArgs...).Scan(&out.TotalFiles)
 	if err != nil {
 		return out, err
 	}
+	// Attachment breakdown is supplementary; it must not prevent the primary
+	// file count and storage totals from being returned.
+	_ = s.pool.QueryRow(ctx, `
+		SELECT COALESCE(COUNT(DISTINCT a.instance_id), 0)::int
+		FROM memory_file_attachments a
+		JOIN memory_instances m ON m.id = a.instance_id
+		JOIN resource_ownership io ON io.resource_type = 'memory_instance' AND io.resource_id = m.id
+		JOIN memory_stored_files af ON af.id = a.file_id AND af.user_id = io.service_owner_id
+		JOIN resource_ownership afo ON afo.resource_type = 'stored_file' AND afo.resource_id = af.id
+		WHERE m.user_id = io.service_owner_id AND `+instanceOwner+` AND `+attachmentFileOwner+attachmentObjectKeyFilter, ownerArgs...).Scan(&out.InstanceCount)
 	owner := billing.Owner{Type: resource.OwnerUser, ID: userID, ActorID: userID}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		owner = billing.Owner{Type: resource.OwnerOrganization, ID: scope.OwnerID, ActorID: scope.ActorID}

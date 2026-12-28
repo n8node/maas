@@ -223,6 +223,7 @@ export type BillingMeData = {
   storage_used_bytes: number;
   storage_limit_bytes?: number;
   storage_used_pct?: number;
+  storage_files?: number;
   plan?: PlanDTO;
   subscription?: SubscriptionDTO;
   buckets: BucketDTO[];
