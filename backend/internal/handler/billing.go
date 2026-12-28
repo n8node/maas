@@ -352,6 +352,7 @@ type planBody struct {
 	OrganizationsEnabled      *bool    `json:"organizations_enabled"`
 	MaxOrganizations          *int     `json:"max_organizations"`
 	MaxMembersPerOrganization *int     `json:"max_members_per_organization"`
+	PersonalProxyEnabled      *bool    `json:"personal_proxy_enabled"`
 	SortOrder                 int      `json:"sort_order"`
 	IsPublic                  bool     `json:"is_public"`
 	IsArchived                bool     `json:"is_archived"`
@@ -403,6 +404,7 @@ func (a *BillingAdmin) CreatePlan(w http.ResponseWriter, r *http.Request) {
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		OrganizationsEnabled: &organizationsEnabled, MaxOrganizations: &maxOrganizations,
 		MaxMembersPerOrganization: &maxMembers,
+		PersonalProxyEnabled:      body.PersonalProxyEnabled,
 		SortOrder:                 body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	})
 	if err != nil {
@@ -450,6 +452,7 @@ func (a *BillingAdmin) UpdatePlan(w http.ResponseWriter, r *http.Request) {
 		AllowedMemoryTypes: body.AllowedMemoryTypes, GardenerEnabled: body.GardenerEnabled,
 		OrganizationsEnabled: body.OrganizationsEnabled, MaxOrganizations: body.MaxOrganizations,
 		MaxMembersPerOrganization: body.MaxMembersPerOrganization,
+		PersonalProxyEnabled:      body.PersonalProxyEnabled,
 		SortOrder:                 body.SortOrder, IsPublic: body.IsPublic, IsArchived: body.IsArchived,
 	}); err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())

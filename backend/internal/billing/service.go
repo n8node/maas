@@ -1216,6 +1216,7 @@ type PlanUpsert struct {
 	MaxStorageMB              int64
 	AllowedMemoryTypes        []string
 	GardenerEnabled           bool
+	PersonalProxyEnabled      *bool
 	OrganizationsEnabled      *bool
 	MaxOrganizations          *int
 	MaxMembersPerOrganization *int
@@ -1243,10 +1244,10 @@ func (s *Service) AdminCreatePlan(ctx context.Context, in PlanUpsert) (uuid.UUID
 	}
 	err := s.pool.QueryRow(ctx, `
 	INSERT INTO plans (name, slug, price_monthly_rub, price_yearly_rub, max_instances, max_agents, api_requests_per_day, monthly_tokens, max_storage_mb,
-		allowed_memory_types, gardener_enabled, organizations_enabled, max_organizations, max_members_per_organization, sort_order, is_public, is_archived)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+		allowed_memory_types, gardener_enabled, personal_proxy_enabled, organizations_enabled, max_organizations, max_members_per_organization, sort_order, is_public, is_archived)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
 		in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,
-		in.AllowedMemoryTypes, in.GardenerEnabled, organizationsEnabled, maxOrganizations, maxMembers, in.SortOrder, in.IsPublic, in.IsArchived,
+		in.AllowedMemoryTypes, in.GardenerEnabled, false, organizationsEnabled, maxOrganizations, maxMembers, in.SortOrder, in.IsPublic, in.IsArchived,
 	).Scan(&id)
 	return id, err
 }
@@ -1257,9 +1258,9 @@ func (s *Service) AdminUpdatePlan(ctx context.Context, id uuid.UUID, in PlanUpse
 			name = $2, slug = $3, price_monthly_rub = $4, price_yearly_rub = $5,
 			max_instances = $6, max_agents = $7, api_requests_per_day = $8, monthly_tokens = $9, max_storage_mb = $10,
 			allowed_memory_types = $11, gardener_enabled = $12,
-			organizations_enabled = COALESCE($13, organizations_enabled), max_organizations = COALESCE($14, max_organizations),
-			max_members_per_organization = COALESCE($15, max_members_per_organization),
-			sort_order = $16, is_public = $17, is_archived = $18,
+			personal_proxy_enabled = COALESCE($13, personal_proxy_enabled), organizations_enabled = COALESCE($14, organizations_enabled), max_organizations = COALESCE($15, max_organizations),
+			max_members_per_organization = COALESCE($16, max_members_per_organization),
+			sort_order = $17, is_public = $18, is_archived = $19,
 			updated_at = now()
 		WHERE id = $1`,
 		id, in.Name, in.Slug, in.PriceMonthlyUSD, in.PriceYearlyUSD, in.MaxInstances, in.MaxAgents, in.APIRequestsPerDay, in.MonthlyTokens, in.MaxStorageMB,

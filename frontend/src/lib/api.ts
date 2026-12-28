@@ -458,6 +458,7 @@ export type PlanUpsertPayload = {
   organizations_enabled: boolean;
   max_organizations: number;
   max_members_per_organization: number;
+  personal_proxy_enabled: boolean;
   sort_order: number;
   is_public: boolean;
   is_archived: boolean;

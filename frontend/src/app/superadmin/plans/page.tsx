@@ -29,6 +29,7 @@ function emptyPayload(): PlanUpsertPayload {
     organizations_enabled: false,
     max_organizations: 0,
     max_members_per_organization: 0,
+    personal_proxy_enabled: false,
     sort_order: 0,
     is_public: true,
     is_archived: false,
@@ -51,6 +52,7 @@ function dtoToPayload(p: PlanDTO): PlanUpsertPayload {
     organizations_enabled: !!p.organizations_enabled,
     max_organizations: p.max_organizations ?? 0,
     max_members_per_organization: p.max_members_per_organization ?? 0,
+    personal_proxy_enabled: !!p.personal_proxy_enabled,
     sort_order: p.sort_order,
     is_public: p.is_public,
     is_archived: p.is_archived,
@@ -348,6 +350,10 @@ export default function SuperadminPlansPage() {
                   onChange={(e) => setDraft((d) => ({ ...d, max_members_per_organization: Number(e.target.value) || 0 }))}
                 />
               </div>
+              <label className="flex items-center gap-2 text-xs text-muted">
+                <input type="checkbox" checked={draft.personal_proxy_enabled} onChange={(e) => setDraft((d) => ({ ...d, personal_proxy_enabled: e.target.checked }))} className="rounded border-border2" />
+                Allow personal proxy
+              </label>
               <div>
                 <label className="mb-1 block text-xs text-muted">API requests / day</label>
                 <input
