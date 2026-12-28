@@ -39,11 +39,50 @@ type LLMRouteInput struct {
 	FallbackModelID    *uuid.UUID
 }
 
+type LLMRoute struct {
+	ScopeType          string     `json:"scope_type"`
+	ScopeID            *uuid.UUID `json:"scope_id,omitempty"`
+	Operation          string     `json:"operation"`
+	ProviderID         uuid.UUID  `json:"provider_id"`
+	ModelID            uuid.UUID  `json:"model_id"`
+	FallbackProviderID *uuid.UUID `json:"fallback_provider_id,omitempty"`
+	FallbackModelID    *uuid.UUID `json:"fallback_model_id,omitempty"`
+	Enabled            bool       `json:"enabled"`
+}
+
 func (r *LLMProviderRegistryRepo) SaveRoute(ctx context.Context, input LLMRouteInput) error {
 	if !llm.Operation(strings.TrimSpace(input.Operation)).Valid() {
 		return errors.New("unsupported LLM operation")
 	}
+	if input.ProviderID == uuid.Nil || input.ModelID == uuid.Nil {
+		return errors.New("provider_id and model_id are required")
+	}
 	_, err := r.pool.Exec(ctx, `INSERT INTO llm_model_routing(scope_type, scope_id, operation, provider_id, model_id, fallback_provider_id, fallback_model_id, updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,now()) ON CONFLICT(scope_type,scope_id,operation) DO UPDATE SET provider_id=EXCLUDED.provider_id, model_id=EXCLUDED.model_id, fallback_provider_id=EXCLUDED.fallback_provider_id, fallback_model_id=EXCLUDED.fallback_model_id, enabled=true, updated_at=now()`, input.ScopeType, input.ScopeID, strings.TrimSpace(input.Operation), input.ProviderID, input.ModelID, input.FallbackProviderID, input.FallbackModelID)
+	return err
+}
+
+func (r *LLMProviderRegistryRepo) ListRoutes(ctx context.Context, scopeType string, scopeID *uuid.UUID) ([]LLMRoute, error) {
+	rows, err := r.pool.Query(ctx, `SELECT scope_type, scope_id, operation, provider_id, model_id, fallback_provider_id, fallback_model_id, enabled FROM llm_model_routing WHERE scope_type=$1 AND scope_id IS NOT DISTINCT FROM $2 ORDER BY operation`, scopeType, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]LLMRoute, 0)
+	for rows.Next() {
+		var item LLMRoute
+		if err := rows.Scan(&item.ScopeType, &item.ScopeID, &item.Operation, &item.ProviderID, &item.ModelID, &item.FallbackProviderID, &item.FallbackModelID, &item.Enabled); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+func (r *LLMProviderRegistryRepo) DeleteRoute(ctx context.Context, scopeType string, scopeID *uuid.UUID, operation string) error {
+	if !llm.Operation(strings.TrimSpace(operation)).Valid() {
+		return errors.New("unsupported LLM operation")
+	}
+	_, err := r.pool.Exec(ctx, `DELETE FROM llm_model_routing WHERE scope_type=$1 AND scope_id IS NOT DISTINCT FROM $2 AND operation=$3`, scopeType, scopeID, strings.TrimSpace(operation))
 	return err
 }
 

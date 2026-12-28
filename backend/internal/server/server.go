@@ -108,6 +108,7 @@ func New(opts Options) http.Handler {
 	}
 	userLLMH := handler.NewUserLLMSettings(llmUserRepo, llmCipher, llmSecretsDedicated)
 	llmProvidersH := handler.NewLLMProviders(llmProviderRepo, llmCipher)
+	llmRoutesH := handler.NewLLMRoutes(llmProviderRepo)
 	emailProviderRepo := repository.NewEmailProviderRepo(opts.Pool)
 	mailSender := email.NewDynamicSender(emailProviderRepo, llmCipher, opts.Config)
 	authH.SetEmailVerification(email.NewVerificationService(opts.Pool, mailSender, opts.Config.PublicAppURL))
@@ -190,6 +191,10 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Post("/llm/providers/{providerId}/fetch-models", llmProvidersH.FetchModels)
 		r.With(authRoute).Get("/llm/proxies", llmProvidersH.ListProxies)
 		r.With(authRoute).Post("/llm/proxies", llmProvidersH.CreateProxy)
+		r.With(authRoute).Get("/llm/routes", llmRoutesH.List)
+		r.With(authRoute).Post("/llm/routes", llmRoutesH.Save)
+		r.With(authRoute).Put("/llm/routes", llmRoutesH.Save)
+		r.With(authRoute).Delete("/llm/routes/{operation}", llmRoutesH.Delete)
 
 		r.With(authRoute, appmw.BillingWorkspaceScope(opts.Pool)).Get("/billing/me", billH.Me)
 		r.With(authRoute, appmw.BillingWorkspaceScope(opts.Pool)).Post("/billing/subscribe", billH.Subscribe)
@@ -402,6 +407,10 @@ func New(opts Options) http.Handler {
 			r.Post("/llm/providers/{providerId}/fetch-models", llmProvidersH.FetchModels)
 			r.Get("/llm/proxies", llmProvidersH.ListProxies)
 			r.Post("/llm/proxies", llmProvidersH.CreateProxy)
+			r.Get("/llm/routes", llmRoutesH.List)
+			r.Post("/llm/routes", llmRoutesH.Save)
+			r.Put("/llm/routes", llmRoutesH.Save)
+			r.Delete("/llm/routes/{operation}", llmRoutesH.Delete)
 
 			r.Get("/overview", adm.Overview)
 			r.Get("/users", adm.UsersList)

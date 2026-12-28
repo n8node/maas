@@ -25,6 +25,7 @@ import {
 } from "@/lib/api";
 import { countDefined, resolveRecommendedUserBYOKModels } from "@/lib/llm-recommended-models";
 import { clearToken, getToken } from "@/lib/token";
+import { ProviderRegistryPanel } from "@/components/llm/ProviderRegistryPanel";
 
 type DraftSettings = {
   mode: "platform" | "byok";
@@ -448,6 +449,7 @@ export default function LLMSettingsPage() {
               </button>
             </div>
 
+            <ProviderRegistryPanel />
             {mode === "platform" ? (
               <>
                 <div className="info-box ib-green">Platform access is active. All LLM calls route through server-managed access.</div>
