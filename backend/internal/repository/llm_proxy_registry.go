@@ -13,13 +13,15 @@ import (
 )
 
 type LLMProxySecret struct {
-	Username []byte
-	Password []byte
+	Username  []byte
+	Password  []byte
+	URLs      []byte
+	ActiveURL []byte
 }
 
-func (r *LLMProviderRegistryRepo) CreateProxy(ctx context.Context, scopeType string, scopeID *uuid.UUID, displayName, protocol, host string, port int, usernameEnc, passwordEnc []byte) (*LLMProxy, error) {
+func (r *LLMProviderRegistryRepo) CreateProxy(ctx context.Context, scopeType string, scopeID *uuid.UUID, displayName, protocol, host string, port int, usernameEnc, passwordEnc, urlsEnc, activeEnc []byte, autoFailover bool) (*LLMProxy, error) {
 	var item LLMProxy
-	err := r.pool.QueryRow(ctx, `INSERT INTO llm_proxies(scope_type, scope_id, display_name, protocol, host, port, username_enc, password_enc) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, scope_type, scope_id, display_name, protocol, host, port, enabled, last_check_ok, last_check_message, last_checked_at`, scopeType, scopeID, displayName, protocol, host, port, usernameEnc, passwordEnc).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
+	err := r.pool.QueryRow(ctx, `INSERT INTO llm_proxies(scope_type, scope_id, display_name, protocol, host, port, username_enc, password_enc, proxy_urls_enc, active_url_enc, auto_failover) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, scope_type, scope_id, display_name, protocol, host, port, enabled, last_check_ok, last_check_message, last_checked_at`, scopeType, scopeID, displayName, protocol, host, port, usernameEnc, passwordEnc, urlsEnc, activeEnc, autoFailover).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +65,7 @@ func (r *LLMProviderRegistryRepo) ListProxies(ctx context.Context, scopeType str
 func (r *LLMProviderRegistryRepo) GetProxy(ctx context.Context, id uuid.UUID) (*LLMProxy, LLMProxySecret, error) {
 	var item LLMProxy
 	var secret LLMProxySecret
-	err := r.pool.QueryRow(ctx, `SELECT id, scope_type, scope_id, display_name, protocol, host, port, username_enc, password_enc, enabled, last_check_ok, last_check_message, last_checked_at FROM llm_proxies WHERE id=$1`, id).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &secret.Username, &secret.Password, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
+	err := r.pool.QueryRow(ctx, `SELECT id, scope_type, scope_id, display_name, protocol, host, port, username_enc, password_enc, proxy_urls_enc, active_url_enc, enabled, last_check_ok, last_check_message, last_checked_at FROM llm_proxies WHERE id=$1`, id).Scan(&item.ID, &item.ScopeType, &item.ScopeID, &item.DisplayName, &item.Protocol, &item.Host, &item.Port, &secret.Username, &secret.Password, &secret.URLs, &secret.ActiveURL, &item.Enabled, &item.LastCheckOK, &item.LastCheckMessage, &item.LastCheckedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, secret, nil
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -105,14 +106,17 @@ func (h *LLMProviders) CreateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ScopeType   string     `json:"scope_type"`
-		ScopeID     *uuid.UUID `json:"scope_id"`
-		DisplayName string     `json:"display_name"`
-		Protocol    string     `json:"protocol"`
-		Host        string     `json:"host"`
-		Port        int        `json:"port"`
-		Username    string     `json:"username"`
-		Password    string     `json:"password"`
+		ScopeType    string     `json:"scope_type"`
+		ScopeID      *uuid.UUID `json:"scope_id"`
+		DisplayName  string     `json:"display_name"`
+		Protocol     string     `json:"protocol"`
+		Host         string     `json:"host"`
+		Port         int        `json:"port"`
+		Username     string     `json:"username"`
+		Password     string     `json:"password"`
+		ProxyURLs    []string   `json:"proxy_urls"`
+		ActiveURL    string     `json:"active_url"`
+		AutoFailover *bool      `json:"auto_failover"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
@@ -142,7 +146,17 @@ func (h *LLMProviders) CreateProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	item, err := h.repo.CreateProxy(r.Context(), scopeType, scopeID, strings.TrimSpace(body.DisplayName), strings.ToLower(strings.TrimSpace(body.Protocol)), strings.TrimSpace(body.Host), body.Port, userEnc, passEnc)
+	if len(body.ProxyURLs) == 0 && strings.TrimSpace(body.Host) != "" {
+		body.ProxyURLs = []string{strings.TrimSpace(body.Protocol) + "://" + strings.TrimSpace(body.Host) + ":" + fmt.Sprintf("%d", body.Port)}
+	}
+	urlsRaw, _ := json.Marshal(body.ProxyURLs)
+	urlsEnc, _ := h.cipher.Encrypt(urlsRaw)
+	activeEnc, _ := h.cipher.Encrypt([]byte(strings.TrimSpace(body.ActiveURL)))
+	autoFailover := true
+	if body.AutoFailover != nil {
+		autoFailover = *body.AutoFailover
+	}
+	item, err := h.repo.CreateProxy(r.Context(), scopeType, scopeID, strings.TrimSpace(body.DisplayName), strings.ToLower(strings.TrimSpace(body.Protocol)), strings.TrimSpace(body.Host), body.Port, userEnc, passEnc, urlsEnc, activeEnc, autoFailover)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "could not save proxy")
 		return
