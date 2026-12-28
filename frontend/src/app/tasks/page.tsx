@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { DM_Mono, DM_Sans } from "next/font/google";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -45,18 +44,6 @@ type UiTask = {
   errorMessage: string;
   log: TaskLogLine[];
 };
-
-const dmSans = DM_Sans({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "600"],
-  variable: "--font-dm-sans",
-});
-
-const dmMono = DM_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-dm-mono",
-});
 
 function statusLabel(status: TaskStatus): string {
   const labels: Record<TaskStatus, string> = {
@@ -440,7 +427,7 @@ export default function TasksPage() {
   }
 
   return (
-    <div className={`tasks-page ${dmSans.variable} ${dmMono.variable}`}>
+    <div className="tasks-page">
       <DashboardSidebar
         userEmail={user.email}
         planLabel={planLabel}
@@ -791,7 +778,7 @@ export default function TasksPage() {
           --radius: 8px;
           --radius-sm: 5px;
 
-          font-family: var(--font-dm-sans), sans-serif;
+          font-family: var(--font-inter), sans-serif;
           background: var(--bg);
           color: var(--text);
           font-size: 13.5px;
@@ -1319,7 +1306,7 @@ export default function TasksPage() {
           border: 1px solid var(--border);
           border-radius: 4px;
           padding: 1px 6px;
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
         }
 
         .tasks-page .progress-wrap {
@@ -1362,7 +1349,7 @@ export default function TasksPage() {
         .tasks-page .progress-pct {
           font-size: 11px;
           color: var(--text-muted);
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           flex-shrink: 0;
           width: 32px;
           text-align: right;
@@ -1370,7 +1357,7 @@ export default function TasksPage() {
 
         .tasks-page .stage-pill {
           font-size: 10.5px;
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           color: var(--blue);
           background: var(--blue-bg);
           border: 1px solid var(--blue-border);
@@ -1434,7 +1421,7 @@ export default function TasksPage() {
         }
 
         .tasks-page .td-mono {
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 11.5px;
           color: var(--text-muted);
         }
@@ -1470,7 +1457,7 @@ export default function TasksPage() {
         .tasks-page .stat-value {
           font-size: 22px;
           font-weight: 600;
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           line-height: 1;
         }
 
@@ -1586,7 +1573,7 @@ export default function TasksPage() {
         }
 
         .tasks-page .detail-val {
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 11.5px;
         }
 
@@ -1595,7 +1582,7 @@ export default function TasksPage() {
           border-radius: var(--radius-sm);
           padding: 12px;
           margin-top: 14px;
-          font-family: var(--font-dm-mono), monospace;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
           font-size: 11px;
           color: #a8a8a0;
           line-height: 1.7;
