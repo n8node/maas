@@ -38,6 +38,32 @@ func TestEmbeddingEndpointRejectsCompletionURL(t *testing.T) {
 	}
 }
 
+func TestEmbedSendsOpenAICompatibleRequestWithoutOptionalAttributionHeaders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/embeddings" {
+			t.Errorf("path = %q, want /api/v1/embeddings", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer secret-key" {
+			t.Errorf("authorization header was not sent")
+		}
+		if r.Header.Get("HTTP-Referer") != "" || r.Header.Get("X-Title") != "" {
+			t.Errorf("unexpected optional attribution headers: referer=%q title=%q", r.Header.Get("HTTP-Referer"), r.Header.Get("X-Title"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{"embedding":[0.1,0.2]}]}`))
+	}))
+	defer server.Close()
+
+	client := NewEmbeddingClientRaw(server.URL+"/api/v1", "secret-key", "test-embedding", 2)
+	vectors, err := client.Embed(context.Background(), []string{"hello"})
+	if err != nil {
+		t.Fatalf("Embed() error = %v", err)
+	}
+	if len(vectors) != 1 || len(vectors[0]) != 2 {
+		t.Fatalf("Embed() = %v, want one two-dimensional vector", vectors)
+	}
+}
+
 func TestEmbedErrorIncludesEndpointAndModelWithoutKey(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)

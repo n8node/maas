@@ -220,6 +220,13 @@ func (s *Service) chatForRole(ctx context.Context, userID uuid.UUID, role string
 	return s.chatForUser(ctx, userID)
 }
 
+func registryEmbeddingOutputDimension(modelDimensions *int) int {
+	if modelDimensions != nil && *modelDimensions == openrouter.DefaultEmbedDim() {
+		return *modelDimensions
+	}
+	return openrouter.DefaultEmbedDim()
+}
+
 func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*openrouter.EmbeddingClient, bool) {
 	route, ok := s.registryRoute(ctx, userID, llm.OperationEmbeddings)
 	if !ok || s.llmCipher == nil {
@@ -235,13 +242,7 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 	if !ok || llm.ValidateCredentials(llm.NormalizeProviderType(route.ProviderType), credentials) != nil {
 		return nil, false
 	}
-	dim := openrouter.DefaultEmbedDim()
-	if route.EmbeddingDimensions != nil {
-		dim = *route.EmbeddingDimensions
-	}
-	if dim != openrouter.DefaultEmbedDim() {
-		return nil, false
-	}
+	dim := registryEmbeddingOutputDimension(route.EmbeddingDimensions)
 	var proxy *llmproxy.Config
 	var proxyURLs []string
 	var activeURL string

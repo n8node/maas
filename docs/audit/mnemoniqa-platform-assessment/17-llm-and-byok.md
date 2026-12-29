@@ -1,5 +1,13 @@
 # 17 — LLM providers и BYOK
 
+## Обновление 2026-12-29: маршруты embeddings
+
+- В режиме platform пользовательские RAG и file-ingest операции сначала используют сохранённый в реестре platform-маршрут `embeddings`; при его отсутствии сохраняется legacy platform-конфигурация.
+- Метаданные размерности модели из каталога не должны отключать выбранный маршрут. Для текущей схемы PostgreSQL `vector(1536)` runtime использует 1536 и проверяет фактический размер ответа провайдера.
+- Запрос embeddings отправляется на OpenAI-compatible `/embeddings` с авторизацией bearer. Необязательные `HTTP-Referer` и `X-Title` для него не добавляются. Это соответствует проверке модели в настройках маршрута и не смешивает пользовательские сведения о приложении с запросом.
+- Для маршрута с прокси рабочий RAG/file-ingest запрос использует proxy ID, сохранённый в строке `embeddings`; прокси провайдера для проверок и загрузки каталога является отдельной настройкой.
+- Регрессионные проверки покрывают OpenRouter-совместимый запрос без attribution-заголовков и выбор ширины вектора при отсутствующих/несовпадающих метаданных каталога.
+
 ## Provider implementation
 
 `backend/internal/openrouter/chat.go` и `embeddings.go` реализуют HTTP-клиенты с timeout 120s, OpenAI-compatible JSON API и platform defaults из config. В исследованном пути — обычный request/response completion и embedding; streaming/function calling не подтверждены. OpenRouter API key нужен для platform LLM paths; без него часть функций fallback/disabled.

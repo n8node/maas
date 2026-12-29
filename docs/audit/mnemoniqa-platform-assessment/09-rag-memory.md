@@ -4,6 +4,8 @@
 
 RAG ingest разбивает текст на chunks, запрашивает embeddings и сохраняет строки в `rag_chunks` с `vector(1536)`; источники отображаются в `rag_sources`. Поиск выполняется через pgvector cosine path. File ingest создаёт source, embeds batch до 32 chunks и связывает оригинал с source, если storage включен. Конкретные алгоритмические параметры следует сверять с `backend/internal/memory/service.go`, `files.go`, `vectors.go`.
 
+Для пользовательского режима platform RAG и обработка файлов используют сохранённый platform-маршрут `embeddings`, если он настроен; иначе применяется legacy platform LLM. Выбранный маршрут не должен пропадать из-за отсутствующей/несовпадающей размерности в каталоге: текущая ширина результата фиксирована на 1536 согласно столбцу pgvector, а фактический ответ проверяется клиентом. Прокси рабочего запроса берётся из строки маршрута `embeddings`, не из настройки прокси для проверок каталога.
+
 ## Dashboard и метрики
 
 `RAGDashboardStats` считает chunks/sources/last ingest из БД, но `queries_today` возвращает 0, `avg_topk_score` и coverage отсутствуют. `topic_cluster_count` равен source count. `ListRAGTopicClusters` генерирует один «topic» на source, title/tags из имени файла, score через `topicScore`; комментарии называют это MVP stand-in. Следовательно, это не семантическая topic modeling.
