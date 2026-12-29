@@ -61,6 +61,20 @@ func (h *LLMProviders) ListProxies(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not list LLM proxies")
 		return
 	}
+	if h.cipher != nil {
+		for i := range items {
+			_, secret, secretErr := h.repo.GetProxy(r.Context(), items[i].ID)
+			if secretErr != nil {
+				continue
+			}
+			if raw, decryptErr := h.cipher.Decrypt(secret.URLs); decryptErr == nil {
+				_ = json.Unmarshal(raw, &items[i].ProxyURLs)
+			}
+			if raw, decryptErr := h.cipher.Decrypt(secret.ActiveURL); decryptErr == nil {
+				items[i].ActiveURL = strings.TrimSpace(string(raw))
+			}
+		}
+	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": items})
 }
 
@@ -188,13 +202,16 @@ func (h *LLMProviders) UpdateProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		DisplayName string `json:"display_name"`
-		Protocol    string `json:"protocol"`
-		Host        string `json:"host"`
-		Port        int    `json:"port"`
-		Enabled     *bool  `json:"enabled"`
-		Username    string `json:"username"`
-		Password    string `json:"password"`
+		DisplayName  string   `json:"display_name"`
+		Protocol     string   `json:"protocol"`
+		Host         string   `json:"host"`
+		Port         int      `json:"port"`
+		Enabled      *bool    `json:"enabled"`
+		Username     string   `json:"username"`
+		Password     string   `json:"password"`
+		ProxyURLs    []string `json:"proxy_urls"`
+		ActiveURL    string   `json:"active_url"`
+		AutoFailover *bool    `json:"auto_failover"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
@@ -221,6 +238,24 @@ func (h *LLMProviders) UpdateProxy(w http.ResponseWriter, r *http.Request) {
 	if body.Enabled != nil {
 		enabled = *body.Enabled
 	}
+	autoFailover := item.AutoFailover
+	if body.AutoFailover != nil {
+		autoFailover = *body.AutoFailover
+	}
+	var urlsEnc, activeEnc []byte
+	if body.ProxyURLs != nil {
+		urlsRaw, _ := json.Marshal(body.ProxyURLs)
+		urlsEnc, err = h.cipher.Encrypt(urlsRaw)
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not encrypt proxy URLs")
+			return
+		}
+		activeEnc, err = h.cipher.Encrypt([]byte(strings.TrimSpace(body.ActiveURL)))
+		if err != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not encrypt active proxy URL")
+			return
+		}
+	}
 	var userEnc, passEnc []byte
 	if body.Username != "" {
 		userEnc, err = h.cipher.Encrypt([]byte(body.Username))
@@ -236,7 +271,7 @@ func (h *LLMProviders) UpdateProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	updated, err := h.repo.UpdateProxy(r.Context(), id, body.DisplayName, strings.ToLower(body.Protocol), body.Host, body.Port, enabled, userEnc, passEnc)
+	updated, err := h.repo.UpdateProxy(r.Context(), id, body.DisplayName, strings.ToLower(body.Protocol), body.Host, body.Port, enabled, userEnc, passEnc, urlsEnc, activeEnc, autoFailover)
 	_ = secret
 	if err != nil || updated == nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "could not update proxy")

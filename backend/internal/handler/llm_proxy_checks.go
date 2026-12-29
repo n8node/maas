@@ -44,7 +44,9 @@ func (h *LLMProviders) CheckProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !item.Enabled {
-		WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{Message: "proxy is disabled"}})
+		message := "proxy is disabled"
+		_ = h.repo.SaveProxyCheck(r.Context(), id, false, message)
+		WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{Message: message}})
 		return
 	}
 	if h.cipher == nil {
@@ -66,8 +68,12 @@ func (h *LLMProviders) CheckProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
-		WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{OK: false, Message: "proxy connection failed", LatencyMS: latency}})
+		message := "proxy connection failed"
+		_ = h.repo.SaveProxyCheck(r.Context(), id, false, message)
+		WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{OK: false, Message: message, LatencyMS: latency}})
 		return
 	}
-	WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{OK: true, Message: fmt.Sprintf("proxy connected in %d ms", latency), LatencyMS: latency}})
+	message := fmt.Sprintf("proxy connected in %d ms", latency)
+	_ = h.repo.SaveProxyCheck(r.Context(), id, true, message)
+	WriteJSON(w, http.StatusOK, map[string]any{"data": proxyCheckResult{OK: true, Message: message, LatencyMS: latency}})
 }

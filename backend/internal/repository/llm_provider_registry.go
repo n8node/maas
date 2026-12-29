@@ -55,6 +55,9 @@ type LLMProxy struct {
 	Host             string     `json:"host"`
 	Port             int        `json:"port"`
 	Enabled          bool       `json:"enabled"`
+	AutoFailover     bool       `json:"auto_failover"`
+	ProxyURLs        []string   `json:"proxy_urls,omitempty"`
+	ActiveURL        string     `json:"active_url,omitempty"`
 	LastCheckOK      *bool      `json:"last_check_ok,omitempty"`
 	LastCheckMessage string     `json:"last_check_message,omitempty"`
 	LastCheckedAt    *time.Time `json:"last_checked_at,omitempty"`
