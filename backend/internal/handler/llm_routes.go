@@ -13,6 +13,7 @@ import (
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/llm"
 	"github.com/n8node/maas/backend/internal/llmproxy"
+	"github.com/n8node/maas/backend/internal/openrouter"
 	"github.com/n8node/maas/backend/internal/repository"
 	"github.com/n8node/maas/backend/internal/usersecrets"
 )
@@ -275,8 +276,15 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 		return
 	}
+	// Test embeddings with the same client and vector width used by file ingestion.
 	start := time.Now()
-	err = llm.NewHTTPAdapter(llm.NormalizeProviderType(route.ProviderType), route.BaseURL, credentials, client).TestOperation(r.Context(), operation, route.Model, route.EmbeddingDimensions)
+	if operation == llm.OperationEmbeddings || operation == llm.OperationSearchIndexing {
+		embedder := openrouter.NewEmbeddingClientRaw(route.BaseURL, credentials["api_key"], route.Model, openrouter.DefaultEmbedDim())
+		embedder.HTTP = client
+		_, err = embedder.Embed(r.Context(), []string{"route test"})
+	} else {
+		err = llm.NewHTTPAdapter(llm.NormalizeProviderType(route.ProviderType), route.BaseURL, credentials, client).TestOperation(r.Context(), operation, route.Model, route.EmbeddingDimensions)
+	}
 	result.LatencyMS = time.Since(start).Milliseconds()
 	result.OK = err == nil
 	if err != nil {
