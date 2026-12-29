@@ -2,22 +2,29 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/llm"
+	"github.com/n8node/maas/backend/internal/llmproxy"
 	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/usersecrets"
 )
 
 type LLMRoutes struct {
-	repo *repository.LLMProviderRegistryRepo
+	repo   *repository.LLMProviderRegistryRepo
+	cipher *usersecrets.Cipher
 }
 
-func NewLLMRoutes(repo *repository.LLMProviderRegistryRepo) *LLMRoutes { return &LLMRoutes{repo: repo} }
+func NewLLMRoutes(repo *repository.LLMProviderRegistryRepo, cipher *usersecrets.Cipher) *LLMRoutes {
+	return &LLMRoutes{repo: repo, cipher: cipher}
+}
 
 type routeRequest struct {
 	ScopeType          string     `json:"scope_type"`
@@ -94,6 +101,189 @@ func (h *LLMRoutes) Save(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"saved": true}})
+}
+
+type routeTestResponse struct {
+	OK           bool              `json:"ok"`
+	Operation    string            `json:"operation"`
+	Provider     string            `json:"provider"`
+	Model        string            `json:"model"`
+	ProxyEnabled bool              `json:"proxy_enabled"`
+	ProxyID      *uuid.UUID        `json:"proxy_id,omitempty"`
+	LatencyMS    int64             `json:"latency_ms"`
+	Validation   map[string]string `json:"validation,omitempty"`
+	Message      string            `json:"message"`
+}
+
+func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		WriteError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+		return
+	}
+	principal, ok := auth.PrincipalFromContext(r.Context())
+	if !ok {
+		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	var body struct {
+		ScopeType string     `json:"scope_type"`
+		ScopeID   *uuid.UUID `json:"scope_id"`
+		Operation string     `json:"operation"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
+		return
+	}
+	operation := llm.Operation(strings.TrimSpace(body.Operation))
+	if !operation.Valid() {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "unsupported LLM operation")
+		return
+	}
+	scopeType, scopeID, err := providerScopeForRequest(body.ScopeType, body.ScopeID, principal.UserID)
+	if err != nil {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		return
+	}
+	if scopeType == "platform" && principal.Role != "superadmin" {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "superadmin permission is required")
+		return
+	}
+	if scopeType == "organization" && (scopeID == nil || (principal.Role != "superadmin" && !h.repo.IsOrganizationAdmin(r.Context(), *scopeID, principal.UserID))) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
+		return
+	}
+	route, err := h.repo.GetRouteForTest(r.Context(), scopeType, scopeID, string(operation))
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load model route")
+		return
+	}
+	result := routeTestResponse{Operation: string(operation), Validation: map[string]string{"capability": "pending", "provider": "pending", "model": "pending", "proxy": "not configured"}}
+	if route == nil {
+		result.Message = "route is not configured"
+		result.Validation["route"] = "missing"
+		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+		return
+	}
+	result.Provider = route.ProviderType
+	result.Model = route.Model
+	result.ProxyID = route.ProxyID
+	result.Validation["capability"] = "valid"
+	if err := llm.ValidateRouting(route.Operation, route.Capabilities); err != nil {
+		result.Validation["capability"] = err.Error()
+		result.Message = "route validation failed"
+		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+		return
+	}
+	if !route.ProviderEnabled || !route.ModelEnabled {
+		result.Message = "provider or model is disabled"
+		result.Validation["provider"] = fmt.Sprintf("provider_enabled=%t", route.ProviderEnabled)
+		result.Validation["model"] = fmt.Sprintf("model_enabled=%t", route.ModelEnabled)
+		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+		return
+	}
+	if h.cipher == nil {
+		result.Message = "provider credentials are unavailable"
+		result.Validation["provider"] = "credential encryption unavailable"
+		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+		return
+	}
+	credentials, ok := decryptRouteCredentials(h.cipher, route.AuthConfigEnc, llm.NormalizeProviderType(route.ProviderType))
+	if !ok {
+		result.Message = "provider credentials are unavailable"
+		result.Validation["provider"] = "credentials not saved"
+		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+		return
+	}
+	var proxyConfig *llmproxy.Config
+	if route.ProxyID != nil {
+		proxyConfig, err = h.proxyConfig(r, *route.ProxyID, principal)
+		if err != nil {
+			result.Message = err.Error()
+			result.Validation["proxy"] = "unavailable"
+			WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+			return
+		}
+		result.ProxyEnabled = true
+		result.Validation["proxy"] = "enabled"
+	}
+	client, err := llmproxy.NewHTTPClient(r.Context(), proxyConfig, 20*time.Second)
+	if err != nil {
+		result.Message = "could not configure HTTP client"
+		result.Validation["proxy"] = "invalid configuration"
+		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+		return
+	}
+	start := time.Now()
+	err = llm.NewHTTPAdapter(llm.NormalizeProviderType(route.ProviderType), route.BaseURL, credentials, client).TestOperation(r.Context(), operation, route.Model, route.EmbeddingDimensions)
+	result.LatencyMS = time.Since(start).Milliseconds()
+	result.OK = err == nil
+	if err != nil {
+		result.Message = sanitizeProviderError(err)
+		result.Validation["operation"] = result.Message
+	} else {
+		result.Message = "route verified"
+		result.Validation["operation"] = "valid"
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+}
+
+func decryptRouteCredentials(cipher *usersecrets.Cipher, raw []byte, provider llm.ProviderType) (llm.Credentials, bool) {
+	if cipher == nil || len(raw) == 0 {
+		return nil, false
+	}
+	plain, err := cipher.Decrypt(raw)
+	if err != nil {
+		return nil, false
+	}
+	var saved map[string]any
+	if json.Unmarshal(plain, &saved) != nil {
+		return nil, false
+	}
+	out := llm.Credentials{}
+	for key, value := range saved {
+		if key == "auth_config" {
+			if nested, ok := value.(map[string]any); ok {
+				for nestedKey, nestedValue := range nested {
+					if text, ok := nestedValue.(string); ok {
+						out[nestedKey] = text
+					}
+				}
+			}
+		} else if text, ok := value.(string); ok {
+			out[key] = text
+		}
+	}
+	return out, llm.ValidateCredentials(provider, out) == nil
+}
+
+func (h *LLMRoutes) proxyConfig(r *http.Request, proxyID uuid.UUID, principal *auth.Principal) (*llmproxy.Config, error) {
+	if !h.repo.CanAccessProxy(r.Context(), proxyID, principal.UserID, principal.Role) {
+		return nil, fmt.Errorf("proxy is not available for this scope")
+	}
+	item, secret, err := h.repo.GetProxy(r.Context(), proxyID)
+	if err != nil || item == nil || !item.Enabled {
+		return nil, fmt.Errorf("proxy is unavailable")
+	}
+	username, _ := h.cipher.Decrypt(secret.Username)
+	password, _ := h.cipher.Decrypt(secret.Password)
+	fallback := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
+	var urls []string
+	if raw, decryptErr := h.cipher.Decrypt(secret.URLs); decryptErr == nil {
+		_ = json.Unmarshal(raw, &urls)
+	}
+	var activeURL string
+	if raw, decryptErr := h.cipher.Decrypt(secret.ActiveURL); decryptErr == nil {
+		activeURL = strings.TrimSpace(string(raw))
+	}
+	configs, err := llmproxy.ProxyConfigs(urls, activeURL, fallback)
+	if err != nil {
+		return nil, err
+	}
+	if len(configs) > 0 {
+		fallback.ProxyURLs = urls
+		fallback.ActiveURL = activeURL
+	}
+	return fallback, nil
 }
 
 func (h *LLMRoutes) Delete(w http.ResponseWriter, r *http.Request) {

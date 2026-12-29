@@ -63,6 +63,42 @@ func (r *LLMProviderRegistryRepo) SaveRoute(ctx context.Context, input LLMRouteI
 	return err
 }
 
+func (r *LLMProviderRegistryRepo) GetRouteForTest(ctx context.Context, scopeType string, scopeID *uuid.UUID, operation string) (*ResolvedLLMRoute, error) {
+	if !llm.Operation(strings.TrimSpace(operation)).Valid() {
+		return nil, errors.New("unsupported LLM operation")
+	}
+	var route ResolvedLLMRoute
+	var routeScopeID *uuid.UUID
+	var raw []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT r.scope_type, r.scope_id, r.operation,
+		       p.id, p.provider_type, p.base_url, p.auth_config_enc, r.proxy_id,
+		       m.id, m.model_id, m.capabilities, m.embedding_dimensions,
+		       p.enabled, m.enabled
+		FROM llm_model_routing r
+		JOIN llm_provider_configs p ON p.id=r.provider_id
+		JOIN llm_models m ON m.id=r.model_id AND m.provider_id=p.id
+		WHERE r.scope_type=$1 AND r.scope_id IS NOT DISTINCT FROM $2
+		  AND r.operation=$3 AND r.enabled`, scopeType, scopeID, strings.TrimSpace(operation)).Scan(
+		&route.ScopeType, &routeScopeID, &route.Operation,
+		&route.ProviderID, &route.ProviderType, &route.BaseURL, &route.AuthConfigEnc, &route.ProxyID,
+		&route.ModelID, &route.Model, &raw, &route.EmbeddingDimensions,
+		&route.ProviderEnabled, &route.ModelEnabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	route.ScopeID = routeScopeID
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &route.Capabilities); err != nil {
+			return nil, errors.New("invalid model capabilities")
+		}
+	}
+	return &route, nil
+}
+
 func (r *LLMProviderRegistryRepo) ListRoutes(ctx context.Context, scopeType string, scopeID *uuid.UUID) ([]LLMRoute, error) {
 	rows, err := r.pool.Query(ctx, `SELECT scope_type, scope_id, operation, provider_id, model_id, fallback_provider_id, fallback_model_id, proxy_id, enabled FROM llm_model_routing WHERE scope_type=$1 AND scope_id IS NOT DISTINCT FROM $2 ORDER BY operation`, scopeType, scopeID)
 	if err != nil {
