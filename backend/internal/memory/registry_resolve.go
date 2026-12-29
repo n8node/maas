@@ -83,14 +83,26 @@ func (s *Service) registryChatForUser(ctx context.Context, userID uuid.UUID, ope
 		return nil, "", true
 	}
 	var proxy *llmproxy.Config
+	var proxyURLs []string
+	var activeURL string
 	if route.ProxyID != nil {
 		if item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID); err == nil && item != nil && item.Enabled {
 			username, _ := s.llmCipher.Decrypt(secret.Username)
 			password, _ := s.llmCipher.Decrypt(secret.Password)
 			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+			if raw, decryptErr := s.llmCipher.Decrypt(secret.URLs); decryptErr == nil {
+				_ = json.Unmarshal(raw, &proxyURLs)
+			}
+			if raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL); decryptErr == nil {
+				activeURL = strings.TrimSpace(string(raw))
+			}
 		}
 	}
-	httpClient, err := llmproxy.NewHTTPClient(ctx, proxy, 120*time.Second)
+	configs, err := llmproxy.ProxyConfigs(proxyURLs, activeURL, proxy)
+	if err != nil {
+		return nil, "", false
+	}
+	httpClient, err := llmproxy.NewRotatingHTTPClient(ctx, configs, 120*time.Second)
 	if err != nil {
 		return nil, "", false
 	}
@@ -142,14 +154,26 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 		return nil, false
 	}
 	var proxy *llmproxy.Config
+	var proxyURLs []string
+	var activeURL string
 	if route.ProxyID != nil {
 		if item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID); err == nil && item != nil && item.Enabled {
 			username, _ := s.llmCipher.Decrypt(secret.Username)
 			password, _ := s.llmCipher.Decrypt(secret.Password)
 			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+			if raw, decryptErr := s.llmCipher.Decrypt(secret.URLs); decryptErr == nil {
+				_ = json.Unmarshal(raw, &proxyURLs)
+			}
+			if raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL); decryptErr == nil {
+				activeURL = strings.TrimSpace(string(raw))
+			}
 		}
 	}
-	httpClient, err := llmproxy.NewHTTPClient(ctx, proxy, 120*time.Second)
+	configs, err := llmproxy.ProxyConfigs(proxyURLs, activeURL, proxy)
+	if err != nil {
+		return nil, false
+	}
+	httpClient, err := llmproxy.NewRotatingHTTPClient(ctx, configs, 120*time.Second)
 	if err != nil {
 		return nil, false
 	}

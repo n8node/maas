@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -55,17 +56,24 @@ func (h *LLMProviders) CheckProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	username, _ := h.cipher.Decrypt(secret.Username)
 	password, _ := h.cipher.Decrypt(secret.Password)
-	proxy := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
-	client, err := llmproxy.NewHTTPClient(r.Context(), proxy, 12*time.Second)
+	fallback := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+	var urls []string
+	if raw, decryptErr := h.cipher.Decrypt(secret.URLs); decryptErr == nil {
+		_ = json.Unmarshal(raw, &urls)
+	}
+	var activeURL string
+	if raw, decryptErr := h.cipher.Decrypt(secret.ActiveURL); decryptErr == nil {
+		activeURL = strings.TrimSpace(string(raw))
+	}
+	configs, err := llmproxy.ProxyConfigs(urls, activeURL, fallback)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
 	start := time.Now()
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "https://example.com/", nil)
-	if err == nil {
-		_, err = client.Do(req)
-	}
+	_, err = llmproxy.RoundTripWithFailover(r.Context(), func() (*http.Request, error) {
+		return http.NewRequestWithContext(r.Context(), http.MethodGet, "https://example.com/", nil)
+	}, configs, 12*time.Second)
 	latency := time.Since(start).Milliseconds()
 	if err != nil {
 		message := "proxy connection failed"
