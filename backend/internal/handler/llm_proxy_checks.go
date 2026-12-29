@@ -56,7 +56,7 @@ func (h *LLMProviders) CheckProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	username, _ := h.cipher.Decrypt(secret.Username)
 	password, _ := h.cipher.Decrypt(secret.Password)
-	fallback := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+	fallback := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
 	var urls []string
 	if raw, decryptErr := h.cipher.Decrypt(secret.URLs); decryptErr == nil {
 		_ = json.Unmarshal(raw, &urls)

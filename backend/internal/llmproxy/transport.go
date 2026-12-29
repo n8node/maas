@@ -25,8 +25,8 @@ type Config struct {
 	Username string
 	Password string
 
-	ProxyURLs   []string
-	ActiveURL   string
+	ProxyURLs    []string
+	ActiveURL    string
 	AutoFailover bool
 }
 
@@ -84,6 +84,23 @@ func ParseProxyURL(raw string) (*Config, error) {
 	return config, nil
 }
 
+// ProxyConfigs parses a line-based proxy URL pool, using fallback for legacy records.
+func ProxyConfigs(proxyURLs []string, activeURL string, fallback *Config) ([]*Config, error) {
+	if fallback == nil && len(proxyURLs) == 0 {
+		return nil, nil
+	}
+	config := Config{ProxyURLs: proxyURLs, ActiveURL: activeURL}
+	if fallback != nil {
+		config.Protocol = fallback.Protocol
+		config.Host = fallback.Host
+		config.Port = fallback.Port
+		config.Username = fallback.Username
+		config.Password = fallback.Password
+		config.AutoFailover = fallback.AutoFailover
+	}
+	return proxyConfigs(&config)
+}
+
 func proxyConfigs(c *Config) ([]*Config, error) {
 	if c == nil {
 		return nil, nil
@@ -94,16 +111,18 @@ func proxyConfigs(c *Config) ([]*Config, error) {
 
 	ordered := make([]string, 0, len(c.ProxyURLs))
 	seen := make(map[string]struct{}, len(c.ProxyURLs))
-	for _, raw := range c.ProxyURLs {
-		raw = strings.TrimSpace(raw)
-		if raw == "" {
-			continue
+	for _, entry := range c.ProxyURLs {
+		for _, raw := range strings.Split(entry, "\n") {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			if _, ok := seen[raw]; ok {
+				continue
+			}
+			seen[raw] = struct{}{}
+			ordered = append(ordered, raw)
 		}
-		if _, ok := seen[raw]; ok {
-			continue
-		}
-		seen[raw] = struct{}{}
-		ordered = append(ordered, raw)
 	}
 	if len(ordered) == 0 {
 		return nil, fmt.Errorf("proxy URL pool is empty")
@@ -125,6 +144,7 @@ func proxyConfigs(c *Config) ([]*Config, error) {
 		if err != nil {
 			return nil, err
 		}
+		proxy.AutoFailover = c.AutoFailover
 		configs = append(configs, proxy)
 	}
 	return configs, nil
@@ -174,9 +194,7 @@ func (t *proxyRoundTripper) RoundTrip(req *http.Request) (*http.Response, error)
 		} else {
 			lastErr = err
 		}
-		if attempt+1 < attempts {
-			t.setIndex((index + 1) % len(t.transports))
-		}
+		t.setIndex((index + 1) % len(t.transports))
 	}
 
 	if lastResponse != nil {
@@ -227,6 +245,45 @@ func requestForAttempt(req *http.Request, attempt int) (*http.Request, error) {
 	return clone, nil
 }
 
+// NewRotatingHTTPClient builds a client for already parsed proxy configurations.
+func NewRotatingHTTPClient(_ context.Context, configs []*Config, timeout time.Duration) (*http.Client, error) {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	if len(configs) == 0 {
+		transport, err := newHTTPTransport(nil, timeout)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Client{Transport: transport, Timeout: timeout}, nil
+	}
+	transports := make([]http.RoundTripper, 0, len(configs))
+	for _, config := range configs {
+		transport, err := newHTTPTransport(config, timeout)
+		if err != nil {
+			return nil, err
+		}
+		transports = append(transports, transport)
+	}
+	if len(transports) == 1 || !configs[0].AutoFailover {
+		return &http.Client{Transport: transports[0], Timeout: timeout}, nil
+	}
+	return &http.Client{Transport: &proxyRoundTripper{transports: transports, auto: true}, Timeout: timeout}, nil
+}
+
+// RoundTripWithFailover executes a request against a proxy pool.
+func RoundTripWithFailover(ctx context.Context, requestFactory func() (*http.Request, error), configs []*Config, timeout time.Duration) (*http.Response, error) {
+	client, err := NewRotatingHTTPClient(ctx, configs, timeout)
+	if err != nil {
+		return nil, err
+	}
+	req, err := requestFactory()
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req.WithContext(ctx))
+}
+
 // NewHTTPClient never reads HTTP_PROXY/HTTPS_PROXY from the process environment.
 func NewHTTPClient(_ context.Context, proxy *Config, timeout time.Duration) (*http.Client, error) {
 	if timeout <= 0 {
@@ -244,21 +301,7 @@ func NewHTTPClient(_ context.Context, proxy *Config, timeout time.Duration) (*ht
 		return &http.Client{Transport: transport, Timeout: timeout}, nil
 	}
 
-	transports := make([]http.RoundTripper, 0, len(configs))
-	for _, config := range configs {
-		transport, err := newHTTPTransport(config, timeout)
-		if err != nil {
-			return nil, err
-		}
-		transports = append(transports, transport)
-	}
-	if len(transports) == 1 || proxy == nil || !proxy.AutoFailover {
-		return &http.Client{Transport: transports[0], Timeout: timeout}, nil
-	}
-	return &http.Client{
-		Transport: &proxyRoundTripper{transports: transports, auto: true},
-		Timeout:   timeout,
-	}, nil
+	return NewRotatingHTTPClient(context.Background(), configs, timeout)
 }
 
 func newHTTPTransport(proxy *Config, timeout time.Duration) (*http.Transport, error) {

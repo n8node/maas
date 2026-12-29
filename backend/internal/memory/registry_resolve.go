@@ -89,7 +89,7 @@ func (s *Service) registryChatForUser(ctx context.Context, userID uuid.UUID, ope
 		if item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID); err == nil && item != nil && item.Enabled {
 			username, _ := s.llmCipher.Decrypt(secret.Username)
 			password, _ := s.llmCipher.Decrypt(secret.Password)
-			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
 			if raw, decryptErr := s.llmCipher.Decrypt(secret.URLs); decryptErr == nil {
 				_ = json.Unmarshal(raw, &proxyURLs)
 			}
@@ -160,7 +160,7 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 		if item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID); err == nil && item != nil && item.Enabled {
 			username, _ := s.llmCipher.Decrypt(secret.Username)
 			password, _ := s.llmCipher.Decrypt(secret.Password)
-			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}
+			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
 			if raw, decryptErr := s.llmCipher.Decrypt(secret.URLs); decryptErr == nil {
 				_ = json.Unmarshal(raw, &proxyURLs)
 			}

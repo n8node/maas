@@ -219,7 +219,25 @@ func (h *LLMProviders) proxyConfig(r *http.Request, proxyID uuid.UUID, principal
 	}
 	username, _ := h.cipher.Decrypt(secret.Username)
 	password, _ := h.cipher.Decrypt(secret.Password)
-	return &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password)}, nil
+	fallback := &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
+	var urls []string
+	if raw, decryptErr := h.cipher.Decrypt(secret.URLs); decryptErr == nil {
+		_ = json.Unmarshal(raw, &urls)
+	}
+	var activeURL string
+	if raw, decryptErr := h.cipher.Decrypt(secret.ActiveURL); decryptErr == nil {
+		activeURL = strings.TrimSpace(string(raw))
+	}
+	configs, err := llmproxy.ProxyConfigs(urls, activeURL, fallback)
+	if err != nil {
+		return nil, err
+	}
+	if len(configs) == 0 {
+		return fallback, nil
+	}
+	fallback.ProxyURLs = urls
+	fallback.ActiveURL = activeURL
+	return fallback, nil
 }
 
 func sanitizeProviderError(err error) string {
