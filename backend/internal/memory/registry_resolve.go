@@ -229,18 +229,21 @@ func registryEmbeddingOutputDimension(modelDimensions *int) int {
 
 func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*openrouter.EmbeddingClient, bool) {
 	route, ok := s.registryRoute(ctx, userID, llm.OperationEmbeddings)
-	if !ok || s.llmCipher == nil {
+	if !ok {
 		return nil, false
+	}
+	if s.llmCipher == nil {
+		return nil, true
 	}
 	if route.ProviderType != string(llm.ProviderOpenRouter) && route.ProviderType != string(llm.ProviderOpenAI) && route.ProviderType != string(llm.ProviderOpenAICompatible) && route.ProviderType != string(llm.ProviderOllama) && route.ProviderType != string(llm.ProviderDeepSeek) {
-		return nil, false
+		return nil, true
 	}
 	if err := llm.ValidateRouting(string(llm.OperationEmbeddings), route.Capabilities); err != nil {
-		return nil, false
+		return nil, true
 	}
 	credentials, ok := registryCredentials(route.AuthConfigEnc, s.llmCipher)
 	if !ok || llm.ValidateCredentials(llm.NormalizeProviderType(route.ProviderType), credentials) != nil {
-		return nil, false
+		return nil, true
 	}
 	dim := registryEmbeddingOutputDimension(route.EmbeddingDimensions)
 	var proxy *llmproxy.Config
@@ -249,38 +252,38 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 	if route.ProxyID != nil {
 		item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID)
 		if err != nil || item == nil || !item.Enabled || item.ScopeType != route.ScopeType || !sameUUID(item.ScopeID, route.ScopeID) {
-			return nil, false
+			return nil, true
 		}
 		username, err := s.llmCipher.Decrypt(secret.Username)
 		if err != nil && len(secret.Username) > 0 {
-			return nil, false
+			return nil, true
 		}
 		password, err := s.llmCipher.Decrypt(secret.Password)
 		if err != nil && len(secret.Password) > 0 {
-			return nil, false
+			return nil, true
 		}
 		proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
 		if len(secret.URLs) > 0 {
 			raw, decryptErr := s.llmCipher.Decrypt(secret.URLs)
 			if decryptErr != nil || json.Unmarshal(raw, &proxyURLs) != nil {
-				return nil, false
+				return nil, true
 			}
 		}
 		if len(secret.ActiveURL) > 0 {
 			raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL)
 			if decryptErr != nil {
-				return nil, false
+				return nil, true
 			}
 			activeURL = strings.TrimSpace(string(raw))
 		}
 	}
 	configs, err := llmproxy.ProxyConfigs(proxyURLs, activeURL, proxy)
 	if err != nil {
-		return nil, false
+		return nil, true
 	}
 	httpClient, err := llmproxy.NewRotatingHTTPClient(ctx, configs, 120*time.Second)
 	if err != nil {
-		return nil, false
+		return nil, true
 	}
 	client := openrouter.NewEmbeddingClientRaw(route.BaseURL, credentials["api_key"], route.Model, dim)
 	client.HTTP = httpClient

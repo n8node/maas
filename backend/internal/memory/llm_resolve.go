@@ -103,16 +103,20 @@ func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter
 // embedForUser returns the embedding client for this user.
 func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openrouter.EmbeddingClient {
 	if scope, ok := resource.ScopeFromContext(ctx); !ok || scope.OwnerType != resource.OwnerOrganization {
-		if s.userLLMMode(ctx, userID) == "platform" {
-			if client, configured := s.registryEmbedForUser(ctx, userID); configured {
+		if s.userLLMMode(ctx, userID) == "platform" && s.configuredRegistryRoute(ctx, userID, llm.OperationEmbeddings) {
+			client, routeSelected := s.registryEmbedForUser(ctx, userID)
+			if routeSelected {
 				return client
 			}
+			return nil
 		}
 	}
-	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
-		if client, configured := s.registryEmbedForUser(ctx, userID); configured {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && s.configuredRegistryRoute(ctx, userID, llm.OperationEmbeddings) {
+		client, routeSelected := s.registryEmbedForUser(ctx, userID)
+		if routeSelected {
 			return client
 		}
+		return nil
 	}
 	if s.userRegistryMode(ctx, userID) {
 		client, ok := s.registryEmbedForUser(ctx, userID)
