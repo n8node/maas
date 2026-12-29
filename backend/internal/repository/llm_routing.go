@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -53,24 +54,102 @@ type LLMRoute struct {
 }
 
 func (r *LLMProviderRegistryRepo) SaveRoute(ctx context.Context, input LLMRouteInput) error {
-	if !llm.Operation(strings.TrimSpace(input.Operation)).Valid() {
+	operation := strings.TrimSpace(input.Operation)
+	if !llm.Operation(operation).Valid() {
 		return errors.New("unsupported LLM operation")
 	}
 	if input.ProviderID == uuid.Nil || input.ModelID == uuid.Nil {
 		return errors.New("provider_id and model_id are required")
 	}
-	_, err := r.pool.Exec(ctx, `INSERT INTO llm_model_routing(scope_type, scope_id, operation, provider_id, model_id, fallback_provider_id, fallback_model_id, proxy_id, updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()) ON CONFLICT(scope_type,scope_id,operation) DO UPDATE SET provider_id=EXCLUDED.provider_id, model_id=EXCLUDED.model_id, fallback_provider_id=EXCLUDED.fallback_provider_id, fallback_model_id=EXCLUDED.fallback_model_id, proxy_id=EXCLUDED.proxy_id, enabled=true, updated_at=now()`, input.ScopeType, input.ScopeID, strings.TrimSpace(input.Operation), input.ProviderID, input.ModelID, input.FallbackProviderID, input.FallbackModelID, input.ProxyID)
+	validatePair := func(providerID, modelID uuid.UUID) error {
+		var providerEnabled bool
+		var modelEnabled bool
+		var raw []byte
+		err := r.pool.QueryRow(ctx, `SELECT p.enabled, m.enabled, m.capabilities FROM llm_provider_configs p JOIN llm_models m ON m.id=$2 AND m.provider_id=p.id WHERE p.id=$1`, providerID, modelID).Scan(&providerEnabled, &modelEnabled, &raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("model does not belong to provider")
+		}
+		if err != nil {
+			return err
+		}
+		var capabilities []llm.Capability
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &capabilities); err != nil {
+				return errors.New("invalid model capability metadata")
+			}
+		}
+		if err := llm.ValidateRouting(operation, capabilities); err != nil {
+			return err
+		}
+		if !providerEnabled || !modelEnabled {
+			return errors.New("provider and model must be enabled")
+		}
+		return nil
+	}
+	if err := validatePair(input.ProviderID, input.ModelID); err != nil {
+		return err
+	}
+	if (input.FallbackProviderID == nil) != (input.FallbackModelID == nil) {
+		return errors.New("fallback_provider_id and fallback_model_id must be provided together")
+	}
+	if input.FallbackProviderID != nil && input.FallbackModelID != nil {
+		if err := validatePair(*input.FallbackProviderID, *input.FallbackModelID); err != nil {
+			return fmt.Errorf("invalid fallback route: %w", err)
+		}
+	}
+	_, err := r.pool.Exec(ctx, `INSERT INTO llm_model_routing(scope_type, scope_id, operation, provider_id, model_id, fallback_provider_id, fallback_model_id, proxy_id, updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()) ON CONFLICT(scope_type, (COALESCE(scope_id, '00000000-0000-0000-0000-000000000000'::uuid)), operation) DO UPDATE SET provider_id=EXCLUDED.provider_id, model_id=EXCLUDED.model_id, fallback_provider_id=EXCLUDED.fallback_provider_id, fallback_model_id=EXCLUDED.fallback_model_id, proxy_id=EXCLUDED.proxy_id, enabled=true, updated_at=now()`, input.ScopeType, input.ScopeID, operation, input.ProviderID, input.ModelID, input.FallbackProviderID, input.FallbackModelID, input.ProxyID)
 	return err
+}
+
+func (r *LLMProviderRegistryRepo) GetRouteCandidateForTest(ctx context.Context, scopeType string, scopeID *uuid.UUID, operation string, providerID, modelID uuid.UUID) (*ResolvedLLMRoute, error) {
+	operation = strings.TrimSpace(operation)
+	if !llm.Operation(operation).Valid() {
+		return nil, errors.New("unsupported LLM operation")
+	}
+	if providerID == uuid.Nil || modelID == uuid.Nil {
+		return nil, errors.New("provider_id and model_id are required")
+	}
+	var route ResolvedLLMRoute
+	var raw []byte
+	err := r.pool.QueryRow(ctx, `
+		SELECT p.scope_type, p.scope_id, $5,
+		       p.id, p.provider_type, p.base_url, p.auth_config_enc, NULL,
+		       m.id, m.model_id, m.capabilities, m.embedding_dimensions,
+		       p.enabled, m.enabled
+		FROM llm_provider_configs p
+		JOIN llm_models m ON m.provider_id=p.id AND m.id=$4
+		WHERE p.scope_type=$1 AND p.scope_id IS NOT DISTINCT FROM $2 AND p.id=$3`,
+		scopeType, scopeID, providerID, modelID, operation).Scan(
+		&route.ScopeType, &route.ScopeID, &route.Operation,
+		&route.ProviderID, &route.ProviderType, &route.BaseURL, &route.AuthConfigEnc, &route.ProxyID,
+		&route.ModelID, &route.Model, &raw, &route.EmbeddingDimensions,
+		&route.ProviderEnabled, &route.ModelEnabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &route.Capabilities); err != nil {
+			return nil, errors.New("invalid model capabilities")
+		}
+	}
+	return &route, nil
 }
 
 func (r *LLMProviderRegistryRepo) GetRouteForTest(ctx context.Context, scopeType string, scopeID *uuid.UUID, operation string) (*ResolvedLLMRoute, error) {
 	if !llm.Operation(strings.TrimSpace(operation)).Valid() {
 		return nil, errors.New("unsupported LLM operation")
 	}
+	return r.getRouteForTest(ctx, `TRUE`, []any{scopeType, scopeID, strings.TrimSpace(operation)})
+}
+
+func (r *LLMProviderRegistryRepo) getRouteForTest(ctx context.Context, candidateWhere string, args []any) (*ResolvedLLMRoute, error) {
 	var route ResolvedLLMRoute
 	var routeScopeID *uuid.UUID
 	var raw []byte
-	err := r.pool.QueryRow(ctx, `
+	query := `
 		SELECT r.scope_type, r.scope_id, r.operation,
 		       p.id, p.provider_type, p.base_url, p.auth_config_enc, r.proxy_id,
 		       m.id, m.model_id, m.capabilities, m.embedding_dimensions,
@@ -79,7 +158,8 @@ func (r *LLMProviderRegistryRepo) GetRouteForTest(ctx context.Context, scopeType
 		JOIN llm_provider_configs p ON p.id=r.provider_id
 		JOIN llm_models m ON m.id=r.model_id AND m.provider_id=p.id
 		WHERE r.scope_type=$1 AND r.scope_id IS NOT DISTINCT FROM $2
-		  AND r.operation=$3 AND r.enabled`, scopeType, scopeID, strings.TrimSpace(operation)).Scan(
+		  AND r.operation=$3 AND r.enabled AND ` + candidateWhere
+	err := r.pool.QueryRow(ctx, query, args...).Scan(
 		&route.ScopeType, &routeScopeID, &route.Operation,
 		&route.ProviderID, &route.ProviderType, &route.BaseURL, &route.AuthConfigEnc, &route.ProxyID,
 		&route.ModelID, &route.Model, &raw, &route.EmbeddingDimensions,

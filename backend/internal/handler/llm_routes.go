@@ -126,9 +126,12 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ScopeType string     `json:"scope_type"`
-		ScopeID   *uuid.UUID `json:"scope_id"`
-		Operation string     `json:"operation"`
+		ScopeType  string     `json:"scope_type"`
+		ScopeID    *uuid.UUID `json:"scope_id"`
+		Operation  string     `json:"operation"`
+		ProviderID uuid.UUID  `json:"provider_id"`
+		ModelID    uuid.UUID  `json:"model_id"`
+		ProxyID    *uuid.UUID `json:"proxy_id"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid JSON body")
@@ -152,25 +155,27 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
 		return
 	}
-	route, err := h.repo.GetRouteForTest(r.Context(), scopeType, scopeID, string(operation))
+	route, err := h.repo.GetRouteCandidateForTest(r.Context(), scopeType, scopeID, string(operation), body.ProviderID, body.ModelID)
 	if err != nil {
-		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load model route")
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
-	result := routeTestResponse{Operation: string(operation), Validation: map[string]string{"capability": "pending", "provider": "pending", "model": "pending", "proxy": "not configured"}}
+	result := routeTestResponse{Operation: string(operation), ProxyID: body.ProxyID, Validation: map[string]string{"capability": "pending", "provider": "pending", "model": "pending", "proxy": "not configured"}}
 	if route == nil {
-		result.Message = "route is not configured"
-		result.Validation["route"] = "missing"
+		result.Message = "selected provider/model is not available in the selected scope"
+		result.Validation["provider"] = "provider or model not found in selected scope"
+		result.Validation["model"] = "candidate must belong to the selected provider"
+		result.Validation["route"] = "candidate lookup failed"
 		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 		return
 	}
 	result.Provider = route.ProviderType
 	result.Model = route.Model
-	result.ProxyID = route.ProxyID
-	result.Validation["capability"] = "valid"
-	if err := llm.ValidateRouting(route.Operation, route.Capabilities); err != nil {
+	result.Validation["provider"] = "candidate belongs to selected scope"
+	result.Validation["model"] = "candidate belongs to selected provider and scope"
+	if err := llm.ValidateRouting(string(operation), route.Capabilities); err != nil {
 		result.Validation["capability"] = err.Error()
-		result.Message = "route validation failed"
+		result.Message = err.Error()
 		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 		return
 	}
@@ -195,8 +200,14 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var proxyConfig *llmproxy.Config
-	if route.ProxyID != nil {
-		proxyConfig, err = h.proxyConfig(r, *route.ProxyID, principal)
+	if body.ProxyID != nil {
+		if !h.repo.CanAccessProxy(r.Context(), *body.ProxyID, principal.UserID, principal.Role) {
+			result.Message = "proxy is not available for this scope"
+			result.Validation["proxy"] = "candidate is not accessible"
+			WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+			return
+		}
+		proxyConfig, err = h.proxyConfig(r, *body.ProxyID, principal, route.ScopeType, route.ScopeID)
 		if err != nil {
 			result.Message = err.Error()
 			result.Validation["proxy"] = "unavailable"
@@ -256,13 +267,16 @@ func decryptRouteCredentials(cipher *usersecrets.Cipher, raw []byte, provider ll
 	return out, llm.ValidateCredentials(provider, out) == nil
 }
 
-func (h *LLMRoutes) proxyConfig(r *http.Request, proxyID uuid.UUID, principal *auth.Principal) (*llmproxy.Config, error) {
+func (h *LLMRoutes) proxyConfig(r *http.Request, proxyID uuid.UUID, principal *auth.Principal, expectedScopeType string, expectedScopeID *uuid.UUID) (*llmproxy.Config, error) {
 	if !h.repo.CanAccessProxy(r.Context(), proxyID, principal.UserID, principal.Role) {
 		return nil, fmt.Errorf("proxy is not available for this scope")
 	}
 	item, secret, err := h.repo.GetProxy(r.Context(), proxyID)
 	if err != nil || item == nil || !item.Enabled {
 		return nil, fmt.Errorf("proxy is unavailable")
+	}
+	if item.ScopeType != expectedScopeType || (item.ScopeID == nil) != (expectedScopeID == nil) || item.ScopeID != nil && expectedScopeID != nil && *item.ScopeID != *expectedScopeID {
+		return nil, fmt.Errorf("proxy does not belong to the selected scope")
 	}
 	username, _ := h.cipher.Decrypt(secret.Username)
 	password, _ := h.cipher.Decrypt(secret.Password)

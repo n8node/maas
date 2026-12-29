@@ -118,9 +118,17 @@ func ValidateRouting(operation string, capabilities []Capability) error {
 	if !op.Valid() {
 		return fmt.Errorf("unsupported LLM operation %q", operation)
 	}
+	if len(capabilities) == 0 {
+		return fmt.Errorf("model capability metadata is missing; refresh provider models or set capabilities manually")
+	}
+	for _, capability := range capabilities {
+		if !capability.Valid() {
+			return fmt.Errorf("model capability metadata contains unsupported capability %q; refresh provider models", capability)
+		}
+	}
 	required := CapabilityForOperation(op)
 	if !Supports(capabilities, required) {
-		return fmt.Errorf("model does not support capability %q for operation %q", required, op)
+		return fmt.Errorf("model does not support capability %q required for operation %q", required, op)
 	}
 	return nil
 }

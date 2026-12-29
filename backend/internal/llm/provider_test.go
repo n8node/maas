@@ -1,6 +1,9 @@
 package llm
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestCapabilityForOperation(t *testing.T) {
 	cases := []struct {
@@ -15,6 +18,12 @@ func TestCapabilityForOperation(t *testing.T) {
 		if got := CapabilityForOperation(tc.operation); got != tc.capability {
 			t.Fatalf("%s: got %s, want %s", tc.operation, got, tc.capability)
 		}
+	}
+}
+
+func TestValidateRoutingRejectsMissingCapabilityMetadata(t *testing.T) {
+	if err := ValidateRouting(string(OperationSynthesis), nil); err == nil || !strings.Contains(err.Error(), "metadata") {
+		t.Fatalf("expected missing metadata error, got %v", err)
 	}
 }
 
