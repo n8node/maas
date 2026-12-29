@@ -30,6 +30,40 @@ func TestHTTPAdapterListsModelsWithoutExposingCredentials(t *testing.T) {
 	}
 }
 
+func TestOpenRouterModelDiscoveryMergesCapabilityCatalogs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/gpt-4o","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"endpoints":["/api/v1/chat/completions"]}]}`))
+		case "/embeddings/models":
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/text-embedding-3-small","architecture":{"input_modalities":["text"],"output_modalities":["embeddings"]},"endpoints":["/api/v1/embeddings"]}]}`))
+		case "/rerank/models", "/audio/transcriptions/models":
+			_, _ = w.Write([]byte(`{"data":[]}`))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	adapter := NewHTTPAdapter(ProviderOpenRouter, server.URL, Credentials{"api_key": "secret"}, server.Client())
+	models, err := adapter.ListDiscoveredModels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(models) != 2 {
+		t.Fatalf("unexpected models: %#v", models)
+	}
+	var embedding DiscoveredModel
+	for _, model := range models {
+		if model.ID == "openai/text-embedding-3-small" {
+			embedding = model
+		}
+	}
+	if !Supports(embedding.Capabilities, CapabilityEmbeddings) {
+		t.Fatalf("embedding capability missing: %#v", embedding)
+	}
+}
+
 func TestKieModelListUsesAuthenticatedCreditEndpoint(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/chat/credit" {

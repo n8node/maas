@@ -146,13 +146,11 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 	adapter := llm.NewHTTPAdapter(llm.NormalizeProviderType(provider.ProviderType), provider.BaseURL, credentials, client)
 	start := time.Now()
 	var message string
-	var models []string
+	var discovered []llm.DiscoveredModel
 	if fetchModels {
-		models, err = adapter.ListModels(r.Context())
+		discovered, err = adapter.ListDiscoveredModels(r.Context())
 		if err == nil {
-			if descriptor, found := llm.Descriptor(llm.NormalizeProviderType(provider.ProviderType)); found {
-				_ = h.repo.SaveDiscoveredModels(r.Context(), provider.ID, models, descriptor.Capabilities)
-			}
+			_ = h.repo.SaveDiscoveredModelDetails(r.Context(), provider.ID, discovered)
 		}
 	} else {
 		err = adapter.TestConnection(r.Context())
@@ -166,10 +164,14 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 	}
 	message = "connection verified"
 	if fetchModels {
-		message = fmt.Sprintf("loaded %d models", len(models))
+		message = fmt.Sprintf("loaded %d models", len(discovered))
 	}
 	_ = h.repo.SaveProviderCheck(r.Context(), provider.ID, true, message, int(latency))
-	WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: true, Message: message, LatencyMS: latency, Models: models}})
+	modelIDs := make([]string, 0, len(discovered))
+	for _, model := range discovered {
+		modelIDs = append(modelIDs, model.ID)
+	}
+	WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: true, Message: message, LatencyMS: latency, Models: modelIDs}})
 }
 
 func (h *LLMProviders) decryptCredentials(raw []byte) (llm.Credentials, bool) {

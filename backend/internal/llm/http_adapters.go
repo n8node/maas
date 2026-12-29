@@ -75,11 +75,27 @@ func (a *HTTPAdapter) TestConnection(ctx context.Context) error {
 }
 
 func (a *HTTPAdapter) ListModels(ctx context.Context) ([]string, error) {
+	models, err := a.ListDiscoveredModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(models))
+	for _, model := range models {
+		ids = append(ids, model.ID)
+	}
+	return ids, nil
+}
+
+func (a *HTTPAdapter) ListDiscoveredModels(ctx context.Context) ([]DiscoveredModel, error) {
 	if err := ValidateCredentials(a.Provider, a.Credentials); err != nil {
 		return nil, err
 	}
 	if a.Provider == ProviderKieAI {
-		return a.listKieModels(ctx)
+		models, err := a.listKieModels(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return discoveredModels(models, nil), nil
 	}
 	if a.Provider == ProviderYandexGPT {
 		return nil, fmt.Errorf("yandexgpt model catalog is configured manually")
@@ -88,7 +104,30 @@ func (a *HTTPAdapter) ListModels(ctx context.Context) ([]string, error) {
 	if base == "" {
 		return nil, fmt.Errorf("base URL is required")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
+	endpoints := []string{base + "/models"}
+	if a.Provider == ProviderOpenRouter {
+		endpoints = append(endpoints, base+"/embeddings/models", base+"/rerank/models", base+"/audio/transcriptions/models", base+"/models?output_modalities=all&limit=1000")
+	}
+	all := make([]DiscoveredModel, 0)
+	var firstErr error
+	for _, endpoint := range endpoints {
+		models, err := a.listDiscoveredModelsFromEndpoint(ctx, endpoint)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		all = append(all, models...)
+	}
+	if len(all) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return mergeDiscoveredModels(all), nil
+}
+
+func (a *HTTPAdapter) listDiscoveredModelsFromEndpoint(ctx context.Context, endpoint string) ([]DiscoveredModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -98,30 +137,118 @@ func (a *HTTPAdapter) ListModels(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("provider models request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("provider returned HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
 		Data []struct {
-			ID string `json:"id"`
+			ID           string `json:"id"`
+			Architecture struct {
+				InputModalities  []string `json:"input_modalities"`
+				OutputModalities []string `json:"output_modalities"`
+			} `json:"architecture"`
+			Endpoints []string `json:"endpoints"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, fmt.Errorf("invalid models response")
 	}
-	ids := make([]string, 0, len(payload.Data))
-	seen := map[string]struct{}{}
+	models := make([]DiscoveredModel, 0, len(payload.Data))
 	for _, item := range payload.Data {
 		id := strings.TrimSpace(item.ID)
-		if id != "" {
-			if _, ok := seen[id]; !ok {
-				seen[id] = struct{}{}
-				ids = append(ids, id)
-			}
+		if id == "" {
+			continue
+		}
+		models = append(models, DiscoveredModel{ID: id, Capabilities: capabilitiesFromCatalog(item.Architecture.InputModalities, item.Architecture.OutputModalities, item.Endpoints)})
+	}
+	return models, nil
+}
+
+func discoveredModels(ids []string, capabilities []Capability) []DiscoveredModel {
+	models := make([]DiscoveredModel, 0, len(ids))
+	for _, id := range ids {
+		if strings.TrimSpace(id) != "" {
+			models = append(models, DiscoveredModel{ID: strings.TrimSpace(id), Capabilities: capabilities})
 		}
 	}
-	return ids, nil
+	return models
+}
+
+func mergeDiscoveredModels(models []DiscoveredModel) []DiscoveredModel {
+	byID := make(map[string]DiscoveredModel, len(models))
+	order := make([]string, 0, len(models))
+	for _, model := range models {
+		model.ID = strings.TrimSpace(model.ID)
+		if model.ID == "" {
+			continue
+		}
+		current, exists := byID[model.ID]
+		if !exists {
+			order = append(order, model.ID)
+			byID[model.ID] = model
+			continue
+		}
+		current.Capabilities = mergeCapabilities(current.Capabilities, model.Capabilities)
+		if current.EmbeddingDimensions == nil {
+			current.EmbeddingDimensions = model.EmbeddingDimensions
+		}
+		byID[model.ID] = current
+	}
+	out := make([]DiscoveredModel, 0, len(order))
+	for _, id := range order {
+		out = append(out, byID[id])
+	}
+	return out
+}
+
+func mergeCapabilities(left, right []Capability) []Capability {
+	seen := make(map[Capability]struct{}, len(left)+len(right))
+	out := make([]Capability, 0, len(left)+len(right))
+	for _, capability := range append(append([]Capability{}, left...), right...) {
+		if _, exists := seen[capability]; exists {
+			continue
+		}
+		seen[capability] = struct{}{}
+		out = append(out, capability)
+	}
+	return out
+}
+
+func capabilitiesFromCatalog(inputModalities, outputModalities, endpoints []string) []Capability {
+	capabilities := make([]Capability, 0, 3)
+	contains := func(values []string, target string) bool {
+		for _, value := range values {
+			if strings.EqualFold(value, target) {
+				return true
+			}
+		}
+		return false
+	}
+	containsPath := func(values []string, target string) bool {
+		for _, value := range values {
+			if strings.Contains(strings.ToLower(value), target) {
+				return true
+			}
+		}
+		return false
+	}
+	if contains(outputModalities, "embeddings") || containsPath(endpoints, "/embeddings") {
+		capabilities = append(capabilities, CapabilityEmbeddings)
+	}
+	if contains(outputModalities, "rerank") || containsPath(endpoints, "/rerank") {
+		capabilities = append(capabilities, CapabilityReranking)
+	}
+	if contains(outputModalities, "transcription") || containsPath(endpoints, "/audio/transcriptions") {
+		capabilities = append(capabilities, CapabilityAudio)
+	}
+	if contains(outputModalities, "text") || containsPath(endpoints, "/chat/completions") {
+		capabilities = append(capabilities, CapabilityChat)
+		if contains(inputModalities, "image") || contains(inputModalities, "file") || contains(inputModalities, "audio") || contains(inputModalities, "video") {
+			capabilities = append(capabilities, CapabilityVision)
+		}
+	}
+	return capabilities
 }
 
 func (a *HTTPAdapter) testYandex(ctx context.Context) error {

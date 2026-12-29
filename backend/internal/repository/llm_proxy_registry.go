@@ -78,6 +78,31 @@ func (r *LLMProviderRegistryRepo) GetProxy(ctx context.Context, id uuid.UUID) (*
 }
 
 func (r *LLMProviderRegistryRepo) SaveDiscoveredModels(ctx context.Context, providerID uuid.UUID, modelIDs []string, capabilities []llm.Capability) error {
+	models := make([]llm.DiscoveredModel, 0, len(modelIDs))
+	for _, modelID := range modelIDs {
+		models = append(models, llm.DiscoveredModel{ID: modelID, Capabilities: capabilities})
+	}
+	return r.SaveDiscoveredModelDetails(ctx, providerID, models)
+}
+
+func (r *LLMProviderRegistryRepo) SaveDiscoveredModelDetails(ctx context.Context, providerID uuid.UUID, models []llm.DiscoveredModel) error {
+	for _, model := range models {
+		modelID := strings.TrimSpace(model.ID)
+		if modelID == "" {
+			continue
+		}
+		raw, err := json.Marshal(model.Capabilities)
+		if err != nil {
+			return err
+		}
+		if _, err := r.pool.Exec(ctx, `INSERT INTO llm_models(provider_id, model_id, display_name, capabilities, embedding_dimensions, manual, updated_at) VALUES($1,$2,$2,$3,$4,false,now()) ON CONFLICT(provider_id,model_id) DO UPDATE SET capabilities=EXCLUDED.capabilities, embedding_dimensions=COALESCE(EXCLUDED.embedding_dimensions, llm_models.embedding_dimensions), manual=false, updated_at=now()`, providerID, modelID, raw, model.EmbeddingDimensions); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *LLMProviderRegistryRepo) SaveDiscoveredModelsLegacy(ctx context.Context, providerID uuid.UUID, modelIDs []string, capabilities []llm.Capability) error {
 	raw, err := json.Marshal(capabilities)
 	if err != nil {
 		return err

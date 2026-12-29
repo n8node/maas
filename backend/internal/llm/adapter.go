@@ -18,6 +18,12 @@ type ProviderDescriptor struct {
 	SupportsModelDiscovery bool
 }
 
+type DiscoveredModel struct {
+	ID                  string
+	Capabilities        []Capability
+	EmbeddingDimensions *int
+}
+
 func Descriptors() []ProviderDescriptor {
 	return []ProviderDescriptor{
 		{Type: ProviderYandexGPT, DisplayName: "YandexGPT", Capabilities: []Capability{CapabilityChat, CapabilityStructured}, RequiresBaseURL: true, SupportsModelDiscovery: false},
