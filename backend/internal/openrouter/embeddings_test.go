@@ -2,6 +2,7 @@ package openrouter
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,7 +39,7 @@ func TestEmbeddingEndpointRejectsCompletionURL(t *testing.T) {
 	}
 }
 
-func TestEmbedSendsOpenAICompatibleRequestWithoutOptionalAttributionHeaders(t *testing.T) {
+func TestEmbedSendsOpenAICompatibleRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/embeddings" {
 			t.Errorf("path = %q, want /api/v1/embeddings", r.URL.Path)
@@ -61,6 +62,30 @@ func TestEmbedSendsOpenAICompatibleRequestWithoutOptionalAttributionHeaders(t *t
 	}
 	if len(vectors) != 1 || len(vectors[0]) != 2 {
 		t.Fatalf("Embed() = %v, want one two-dimensional vector", vectors)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+func TestOpenRouterEmbedSendsAttributionHeaders(t *testing.T) {
+	client := NewEmbeddingClientRaw("https://openrouter.ai/api/v1", "secret-key", "test-embedding", 2)
+	client.HTTP = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.Header.Get("HTTP-Referer") != "https://mnemoniqa.com" || request.Header.Get("X-Title") != "Mnemoniqa" {
+			t.Errorf("OpenRouter attribution headers = (%q, %q)", request.Header.Get("HTTP-Referer"), request.Header.Get("X-Title"))
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader(`{"data":[{"embedding":[0.1,0.2]}]}`)),
+			Request:    request,
+		}, nil
+	})}
+	if _, err := client.Embed(context.Background(), []string{"route test"}); err != nil {
+		t.Fatalf("Embed() error = %v", err)
 	}
 }
 

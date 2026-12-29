@@ -139,6 +139,10 @@ func (c *EmbeddingClient) Embed(ctx context.Context, texts []string) ([][]float3
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.APIKey)
+	if strings.Contains(strings.ToLower(c.BaseURL), "openrouter.ai") {
+		req.Header.Set("HTTP-Referer", "https://mnemoniqa.com")
+		req.Header.Set("X-Title", "Mnemoniqa")
+	}
 
 	res, err := c.HTTP.Do(req)
 	if err != nil {
