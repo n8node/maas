@@ -6,6 +6,62 @@ import (
 	"github.com/n8node/maas/backend/internal/openrouter"
 )
 
+func TestSelectChatForRoleDoesNotFallbackWhenRouteIsSelected(t *testing.T) {
+	fallbackCalls := 0
+	fallback := func() *openrouter.ChatClient {
+		fallbackCalls++
+		return &openrouter.ChatClient{BaseURL: "https://platform.example"}
+	}
+
+	if client := selectChatForRole(true, false, nil, fallback); client != nil {
+		t.Fatalf("selectChatForRole() = %#v, want nil when selected route client is unavailable", client)
+	}
+	if fallbackCalls != 0 {
+		t.Fatalf("fallback was called %d times, want 0", fallbackCalls)
+	}
+}
+
+func TestSelectChatForRoleUsesFallbackWhenNoRouteExists(t *testing.T) {
+	want := &openrouter.ChatClient{BaseURL: "https://platform.example"}
+	if got := selectChatForRole(false, false, nil, func() *openrouter.ChatClient { return want }); got != want {
+		t.Fatalf("selectChatForRole() = %#v, want fallback client", got)
+	}
+}
+
+func TestSelectDocumentExtractionClientUsesSelectedVisionAndExtractionRoutes(t *testing.T) {
+	visionClient := &openrouter.ChatClient{BaseURL: "https://vision-proxy.example"}
+	extractionClient := &openrouter.ChatClient{BaseURL: "https://extraction-proxy.example"}
+	legacyClient := &openrouter.ChatClient{BaseURL: "https://legacy-direct.example"}
+	fallbackCalls := 0
+	fallback := func() (*openrouter.ChatClient, string) {
+		fallbackCalls++
+		return legacyClient, "legacy-model"
+	}
+
+	client, model := selectDocumentExtractionClient(true, visionClient, "vision-model", true, extractionClient, "extraction-model", fallback)
+	if client != visionClient || model != "vision-model" || fallbackCalls != 0 {
+		t.Fatalf("vision route result = (%p, %q), fallback calls=%d", client, model, fallbackCalls)
+	}
+
+	client, model = selectDocumentExtractionClient(false, nil, "", true, extractionClient, "extraction-model", fallback)
+	if client != extractionClient || model != "extraction-model" || fallbackCalls != 0 {
+		t.Fatalf("extraction route result = (%p, %q), fallback calls=%d", client, model, fallbackCalls)
+	}
+}
+
+func TestSelectDocumentExtractionClientFailsClosedForBrokenSelectedRoute(t *testing.T) {
+	fallbackCalls := 0
+	fallback := func() (*openrouter.ChatClient, string) {
+		fallbackCalls++
+		return &openrouter.ChatClient{BaseURL: "https://legacy-direct.example"}, "legacy-model"
+	}
+
+	client, model := selectDocumentExtractionClient(true, nil, "", false, nil, "", fallback)
+	if client != nil || model != "" || fallbackCalls != 0 {
+		t.Fatalf("broken vision route result = (%p, %q), fallback calls=%d", client, model, fallbackCalls)
+	}
+}
+
 func TestRegistryEmbeddingOutputDimensionUsesDatabaseVectorWidth(t *testing.T) {
 	defaultDimension := openrouter.DefaultEmbedDim()
 	otherDimension := defaultDimension * 2

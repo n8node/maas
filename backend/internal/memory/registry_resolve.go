@@ -205,19 +205,26 @@ func operationForRole(role string) llm.Operation {
 	}
 }
 
-func (s *Service) chatForRole(ctx context.Context, userID uuid.UUID, role string) *openrouter.ChatClient {
-	op := operationForRole(role)
-	route, routeExists, strict := s.registryRouteMode(ctx, userID, op)
+func selectChatForRole(routeExists, strict bool, routedClient *openrouter.ChatClient, fallback func() *openrouter.ChatClient) *openrouter.ChatClient {
 	if routeExists {
-		if client, _, configured := s.registryChatForUser(ctx, userID, op); configured {
-			return client
-		}
+		return routedClient
 	}
 	if strict {
 		return nil
 	}
-	_ = route
-	return s.chatForUser(ctx, userID)
+	return fallback()
+}
+
+func (s *Service) chatForRole(ctx context.Context, userID uuid.UUID, role string) *openrouter.ChatClient {
+	op := operationForRole(role)
+	_, routeExists, strict := s.registryRouteMode(ctx, userID, op)
+	var routedClient *openrouter.ChatClient
+	if routeExists {
+		routedClient, _, _ = s.registryChatForUser(ctx, userID, op)
+	}
+	return selectChatForRole(routeExists, strict, routedClient, func() *openrouter.ChatClient {
+		return s.chatForUser(ctx, userID)
+	})
 }
 
 func registryEmbeddingOutputDimension(modelDimensions *int) int {

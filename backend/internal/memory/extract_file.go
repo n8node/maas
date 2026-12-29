@@ -146,11 +146,10 @@ func (s *Service) extractTextFromFile(ctx context.Context, userID uuid.UUID, ins
 }
 
 func (s *Service) extractViaDocumentLLM(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType, filename string, data []byte, ext string) (*FileExtractResult, error) {
-	chat := s.chatForRole(ctx, userID, "vision")
+	chat, model := s.documentExtractionClientForUser(ctx, userID)
 	if chat == nil || strings.TrimSpace(chat.APIKey) == "" {
 		return nil, ErrEmbeddingsDisabled
 	}
-	model := s.visionModelForCall(ctx, userID)
 	if model == "" {
 		return nil, fmt.Errorf("document extraction requires a vision or extraction model in server LLM settings")
 	}

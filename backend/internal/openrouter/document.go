@@ -73,7 +73,7 @@ func (c *ChatClient) ExtractDocumentText(ctx context.Context, model, filename, m
 		return "", u, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	c.setAuthHeaders(req)
+	req.Header.Set("Authorization", "Bearer "+c.APIKey)
 
 	res, err := c.HTTP.Do(req)
 	if err != nil {

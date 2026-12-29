@@ -64,6 +64,32 @@ func TestEmbedSendsOpenAICompatibleRequestWithoutOptionalAttributionHeaders(t *t
 	}
 }
 
+func TestExtractDocumentTextMatchesRouteTestAuthorizationHeaders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/chat/completions" {
+			t.Errorf("path = %q, want /api/v1/chat/completions", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "Bearer secret-key" {
+			t.Errorf("authorization header was not sent")
+		}
+		if r.Header.Get("HTTP-Referer") != "" || r.Header.Get("X-Title") != "" {
+			t.Errorf("unexpected optional attribution headers: referer=%q title=%q", r.Header.Get("HTTP-Referer"), r.Header.Get("X-Title"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"document text"}}]}`))
+	}))
+	defer server.Close()
+
+	client := NewChatClientRaw(server.URL+"/api/v1", "secret-key", "vision-model")
+	text, _, err := client.ExtractDocumentText(context.Background(), "vision-model", "sample.pdf", "application/pdf", []byte("test"))
+	if err != nil {
+		t.Fatalf("ExtractDocumentText() error = %v", err)
+	}
+	if text != "document text" {
+		t.Fatalf("ExtractDocumentText() = %q, want document text", text)
+	}
+}
+
 func TestEmbedErrorIncludesEndpointAndModelWithoutKey(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)

@@ -369,6 +369,39 @@ func (s *Service) chatAvailableForUser(ctx context.Context, userID uuid.UUID) bo
 	return chat != nil && strings.TrimSpace(chat.APIKey) != ""
 }
 
+func selectDocumentExtractionClient(visionRouteExists bool, visionClient *openrouter.ChatClient, visionModel string, extractionRouteExists bool, extractionClient *openrouter.ChatClient, extractionModel string, fallback func() (*openrouter.ChatClient, string)) (*openrouter.ChatClient, string) {
+	if visionRouteExists {
+		return visionClient, visionModel
+	}
+	if extractionRouteExists {
+		return extractionClient, extractionModel
+	}
+	return fallback()
+}
+
+func (s *Service) documentExtractionClientForUser(ctx context.Context, userID uuid.UUID) (*openrouter.ChatClient, string) {
+	visionRouteExists := s.configuredRegistryRoute(ctx, userID, llm.OperationVision)
+	var visionClient *openrouter.ChatClient
+	var visionModel string
+	if visionRouteExists {
+		visionClient, visionModel, _ = s.registryChatForUser(ctx, userID, llm.OperationVision)
+	}
+
+	extractionRouteExists := s.configuredRegistryRoute(ctx, userID, llm.OperationExtraction)
+	var extractionClient *openrouter.ChatClient
+	var extractionModel string
+	if extractionRouteExists {
+		extractionClient, extractionModel, _ = s.registryChatForUser(ctx, userID, llm.OperationExtraction)
+	}
+
+	return selectDocumentExtractionClient(visionRouteExists, visionClient, visionModel, extractionRouteExists, extractionClient, extractionModel, func() (*openrouter.ChatClient, string) {
+		if s.userRegistryMode(ctx, userID) {
+			return nil, ""
+		}
+		return s.chatForRole(ctx, userID, "vision"), s.visionModelForCall(ctx, userID)
+	})
+}
+
 // visionModelForCall picks the multimodal document model (platform admin or BYOK).
 func (s *Service) visionModelForCall(ctx context.Context, userID uuid.UUID) string {
 	if model, registryMode := s.registryModelForRole(ctx, userID, llm.OperationVision); registryMode {
