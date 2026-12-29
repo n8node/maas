@@ -217,7 +217,8 @@ func (t *proxyRoundTripper) setIndex(index int) {
 }
 
 func retryableStatus(status int) bool {
-	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+	// A provider 403 can be caused by the current proxy exit address, so try another configured proxy.
+	return status == http.StatusForbidden || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
 func retryableRequest(req *http.Request) bool {

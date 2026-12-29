@@ -120,6 +120,62 @@ func TestNewHTTPClientFailsOverOnHTTPFailure(t *testing.T) {
 	}
 }
 
+func TestNewHTTPClientFailsOverOnForbiddenResponse(t *testing.T) {
+	var firstRequests atomic.Int32
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstRequests.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil || string(body) != `{"input":"test"}` {
+			t.Errorf("first proxy request body = %q, err=%v", body, err)
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"error":"Access denied by security policy."}`)
+	}))
+	defer first.Close()
+
+	var secondRequests atomic.Int32
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"data":[{"embedding":[0.1]}]}`)
+	}))
+	defer second.Close()
+
+	client, err := NewHTTPClient(context.Background(), &Config{
+		ProxyURLs:    []string{first.URL, second.URL},
+		ActiveURL:    first.URL,
+		AutoFailover: true,
+	}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, "http://target.invalid/embeddings", strings.NewReader(`{"input":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if request.GetBody == nil {
+		t.Fatal("embedding request body should be replayable for proxy failover")
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("expected successful failover after 403, got %s", response.Status)
+	}
+	if firstRequests.Load() != 1 || secondRequests.Load() != 1 {
+		t.Fatalf("unexpected proxy requests: first=%d second=%d", firstRequests.Load(), secondRequests.Load())
+	}
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"embedding"`) {
+		t.Fatalf("response body = %s, want successful embedding response", body)
+	}
+}
+
 func TestNewHTTPClientFailsOverOnTransportError(t *testing.T) {
 	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
