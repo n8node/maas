@@ -65,9 +65,6 @@ func TestOpenRouterModelDiscoveryMergesCapabilityCatalogs(t *testing.T) {
 	if !Supports(embedding.Capabilities, CapabilityEmbeddings) {
 		t.Fatalf("embedding capability missing: %#v", embedding)
 	}
-	if embedding.EmbeddingDimensions == nil || *embedding.EmbeddingDimensions != 1536 {
-		t.Fatalf("known embedding dimensions missing: %#v", embedding)
-	}
 	if !Supports(shared.Capabilities, CapabilityChat) || !Supports(shared.Capabilities, CapabilityEmbeddings) {
 		t.Fatalf("shared model capabilities were not merged: %#v", shared)
 	}

@@ -160,19 +160,9 @@ func (a *HTTPAdapter) listDiscoveredModelsFromEndpoint(ctx context.Context, endp
 		if id == "" {
 			continue
 		}
-		models = append(models, DiscoveredModel{ID: id, Capabilities: capabilitiesFromCatalog(item.Architecture.InputModalities, item.Architecture.OutputModalities, item.Endpoints), EmbeddingDimensions: knownEmbeddingDimensions(id)})
+		models = append(models, DiscoveredModel{ID: id, Capabilities: capabilitiesFromCatalog(item.Architecture.InputModalities, item.Architecture.OutputModalities, item.Endpoints)})
 	}
 	return models, nil
-}
-
-func knownEmbeddingDimensions(modelID string) *int {
-	switch strings.ToLower(strings.TrimSpace(modelID)) {
-	case "openai/text-embedding-3-small", "text-embedding-3-small", "openai/text-embedding-ada-002", "text-embedding-ada-002":
-		dimensions := 1536
-		return &dimensions
-	default:
-		return nil
-	}
 }
 
 func discoveredModels(ids []string, capabilities []Capability) []DiscoveredModel {
@@ -200,7 +190,7 @@ func mergeDiscoveredModels(models []DiscoveredModel) []DiscoveredModel {
 			continue
 		}
 		current.Capabilities = mergeCapabilities(current.Capabilities, model.Capabilities)
-		if model.EmbeddingDimensions != nil {
+		if current.EmbeddingDimensions == nil {
 			current.EmbeddingDimensions = model.EmbeddingDimensions
 		}
 		byID[model.ID] = current
