@@ -21,6 +21,9 @@ func (s *Service) CompleteMultiTurn(ctx context.Context, userID uuid.UUID, model
 		return "", 0, fmt.Errorf("no messages")
 	}
 	m := strings.TrimSpace(model)
+	if s.userRegistryMode(ctx, userID) {
+		m = chat.Model
+	}
 	out, u, err := chat.CompleteMessages(ctx, m, messages, 0.25)
 	if err != nil {
 		return "", 0, err

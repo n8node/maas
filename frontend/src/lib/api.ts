@@ -307,7 +307,7 @@ export async function getUserLLMSettings(token: string): Promise<UserLLMSettings
 }
 
 export type PatchUserLLMInput = {
-  mode: "platform" | "byok";
+  mode: "platform" | "byok" | "registry";
   provider?: string;
   base_url?: string;
   chat_model?: string;

@@ -127,28 +127,28 @@ func (h *UserLLMSettings) Get(w http.ResponseWriter, r *http.Request) {
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"mode":                     mode,
-			"provider":                 provider,
-			"base_url":                 baseURL,
-			"chat_model":               chat,
-			"embedding_model":          emb,
-			"extraction_model":         extraction,
-			"gardener_triage_model":    gardenerTriage,
-			"gardener_refactor_model":  gardenerRefactor,
-			"gardener_model":           gardenerLegacyMirror,
-			"compilation_model":        compilation,
-			"reflective_model":         reflective,
-			"audio_model":              audio,
-			"vision_model":             vision,
-			"fallback_to_platform":     fallbackToPlatform,
-			"alert_on_provider_error":  alertOnProviderError,
-			"has_api_key":              hasKey,
-			"secrets_key_present":      secretsOK,
-			"secrets_key_dedicated":    secretsOK && h.secretsKeyUsesDedicated,
-			"last_test_ok":             lastTestOK,
-			"last_test_latency_ms":     lastTestLatencyMS,
-			"last_test_at":             lastTestAt,
-			"updated_at":               updated,
+			"mode":                    mode,
+			"provider":                provider,
+			"base_url":                baseURL,
+			"chat_model":              chat,
+			"embedding_model":         emb,
+			"extraction_model":        extraction,
+			"gardener_triage_model":   gardenerTriage,
+			"gardener_refactor_model": gardenerRefactor,
+			"gardener_model":          gardenerLegacyMirror,
+			"compilation_model":       compilation,
+			"reflective_model":        reflective,
+			"audio_model":             audio,
+			"vision_model":            vision,
+			"fallback_to_platform":    fallbackToPlatform,
+			"alert_on_provider_error": alertOnProviderError,
+			"has_api_key":             hasKey,
+			"secrets_key_present":     secretsOK,
+			"secrets_key_dedicated":   secretsOK && h.secretsKeyUsesDedicated,
+			"last_test_ok":            lastTestOK,
+			"last_test_latency_ms":    lastTestLatencyMS,
+			"last_test_at":            lastTestAt,
+			"updated_at":              updated,
 		},
 	})
 }
@@ -169,12 +169,12 @@ func (h *UserLLMSettings) Patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := strings.ToLower(strings.TrimSpace(body.Mode))
-	if mode != "platform" && mode != "byok" {
-		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "mode must be platform or byok")
+	if mode != "platform" && mode != "byok" && mode != "registry" {
+		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "mode must be platform, byok, or registry")
 		return
 	}
-	if mode == "platform" {
-		if err := h.repo.SetPlatformMode(r.Context(), p.UserID); err != nil {
+	if mode == "platform" || mode == "registry" {
+		if err := h.repo.SetMode(r.Context(), p.UserID, mode); err != nil {
 			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update LLM settings")
 			return
 		}
@@ -335,28 +335,28 @@ func (h *UserLLMSettings) writeCurrent(w http.ResponseWriter, ctx context.Contex
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"data": map[string]any{
-			"mode":                     mode,
-			"provider":                 provider,
-			"base_url":                 baseURL,
-			"chat_model":               chat,
-			"embedding_model":          emb,
-			"extraction_model":         extraction,
-			"gardener_triage_model":    gardenerTriage,
-			"gardener_refactor_model":  gardenerRefactor,
-			"gardener_model":           gardenerLegacyMirror,
-			"compilation_model":        compilation,
-			"reflective_model":         reflective,
-			"audio_model":              audio,
-			"vision_model":             vision,
-			"fallback_to_platform":     fallbackToPlatform,
-			"alert_on_provider_error":  alertOnProviderError,
-			"has_api_key":              hasKey,
-			"secrets_key_present":      secretsOK,
-			"secrets_key_dedicated":    secretsOK && h.secretsKeyUsesDedicated,
-			"last_test_ok":             lastTestOK,
-			"last_test_latency_ms":     lastTestLatencyMS,
-			"last_test_at":             lastTestAt,
-			"updated_at":               updated,
+			"mode":                    mode,
+			"provider":                provider,
+			"base_url":                baseURL,
+			"chat_model":              chat,
+			"embedding_model":         emb,
+			"extraction_model":        extraction,
+			"gardener_triage_model":   gardenerTriage,
+			"gardener_refactor_model": gardenerRefactor,
+			"gardener_model":          gardenerLegacyMirror,
+			"compilation_model":       compilation,
+			"reflective_model":        reflective,
+			"audio_model":             audio,
+			"vision_model":            vision,
+			"fallback_to_platform":    fallbackToPlatform,
+			"alert_on_provider_error": alertOnProviderError,
+			"has_api_key":             hasKey,
+			"secrets_key_present":     secretsOK,
+			"secrets_key_dedicated":   secretsOK && h.secretsKeyUsesDedicated,
+			"last_test_ok":            lastTestOK,
+			"last_test_latency_ms":    lastTestLatencyMS,
+			"last_test_at":            lastTestAt,
+			"updated_at":              updated,
 		},
 	})
 }

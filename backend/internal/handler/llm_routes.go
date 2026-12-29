@@ -96,6 +96,28 @@ func (h *LLMRoutes) Save(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
 		return
 	}
+	if scopeType == "organization" && body.ProxyID != nil {
+		proxy, _, proxyErr := h.repo.GetProxy(r.Context(), *body.ProxyID)
+		if proxyErr != nil || proxy == nil || proxy.ScopeType != scopeType || proxy.ScopeID == nil || *proxy.ScopeID != *scopeID {
+			WriteError(w, http.StatusForbidden, "FORBIDDEN", "proxy is not available for this scope")
+			return
+		}
+	}
+	if body.ProxyID != nil && !h.repo.CanAccessProxy(r.Context(), *body.ProxyID, p.UserID, p.Role) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "proxy is not available for this scope")
+		return
+	}
+	if scopeType == "user" && body.ProxyID != nil {
+		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+		if entitlementErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+			return
+		}
+		if !allowed {
+			WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+			return
+		}
+	}
 	if err := h.repo.SaveRoute(r.Context(), repository.LLMRouteInput{ScopeType: scopeType, ScopeID: scopeID, Operation: body.Operation, ProviderID: body.ProviderID, ModelID: body.ModelID, FallbackProviderID: body.FallbackProviderID, FallbackModelID: body.FallbackModelID, ProxyID: body.ProxyID}); err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
@@ -155,7 +177,22 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
 		return
 	}
-	route, err := h.repo.GetRouteCandidateForTest(r.Context(), scopeType, scopeID, string(operation), body.ProviderID, body.ModelID)
+	if scopeType == "user" && body.ProxyID != nil {
+		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), principal.UserID)
+		if entitlementErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+			return
+		}
+		if !allowed {
+			WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+			return
+		}
+	}
+	if body.ProxyID != nil && !h.repo.CanAccessProxy(r.Context(), *body.ProxyID, principal.UserID, principal.Role) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "proxy is not available for this scope")
+		return
+	}
+	route, err := h.repo.GetRouteCandidateForTestWithProxy(r.Context(), scopeType, scopeID, string(operation), body.ProviderID, body.ModelID, body.ProxyID)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
@@ -169,6 +206,20 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 		return
 	}
+	if route.ProxyID != nil {
+		if !h.repo.CanAccessProxy(r.Context(), *route.ProxyID, principal.UserID, principal.Role) {
+			result.Message = "proxy is not available for this scope"
+			result.Validation["proxy"] = "candidate is not accessible"
+			WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+			return
+		}
+		if _, err := h.proxyConfig(r, *route.ProxyID, principal, route.ScopeType, route.ScopeID); err != nil {
+			result.Message = err.Error()
+			result.Validation["proxy"] = "unavailable"
+			WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+			return
+		}
+	}
 	result.Provider = route.ProviderType
 	result.Model = route.Model
 	result.Validation["provider"] = "candidate belongs to selected scope"
@@ -178,6 +229,14 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		result.Message = err.Error()
 		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 		return
+	}
+	if operation == llm.OperationEmbeddings || operation == llm.OperationSearchIndexing {
+		if route.EmbeddingDimensions == nil || *route.EmbeddingDimensions != 1536 {
+			result.Validation["dimensions"] = "embedding dimensions must match the current vector schema (1536)"
+			result.Message = result.Validation["dimensions"]
+			WriteJSON(w, http.StatusOK, map[string]any{"data": result})
+			return
+		}
 	}
 	if !route.ProviderEnabled || !route.ModelEnabled {
 		result.Message = "provider or model is disabled"

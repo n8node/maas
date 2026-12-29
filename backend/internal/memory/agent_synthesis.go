@@ -66,6 +66,9 @@ Rules:
 	user := fmt.Sprintf("Question:\n%s\n\nLayer excerpts:\n%s", q, passages)
 
 	m := strings.TrimSpace(model)
+	if s.userRegistryMode(ctx, userID) {
+		m = chat.Model
+	}
 	var out string
 	var tok int64
 	var err error

@@ -146,10 +146,10 @@ func (s *Service) extractTextFromFile(ctx context.Context, userID uuid.UUID, ins
 }
 
 func (s *Service) extractViaDocumentLLM(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType, filename string, data []byte, ext string) (*FileExtractResult, error) {
-	if !s.chatAvailableForUser(ctx, userID) {
+	chat := s.chatForRole(ctx, userID, "vision")
+	if chat == nil || strings.TrimSpace(chat.APIKey) == "" {
 		return nil, ErrEmbeddingsDisabled
 	}
-	chat := s.chatForUser(ctx, userID)
 	model := s.visionModelForCall(ctx, userID)
 	if model == "" {
 		return nil, fmt.Errorf("document extraction requires a vision or extraction model in server LLM settings")
@@ -177,10 +177,10 @@ func (s *Service) extractViaDocumentLLM(ctx context.Context, userID uuid.UUID, i
 }
 
 func (s *Service) extractAudioTranscript(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType, filename string, data []byte) (*FileExtractResult, error) {
-	if !s.chatAvailableForUser(ctx, userID) {
+	chat := s.chatForRole(ctx, userID, "audio")
+	if chat == nil || strings.TrimSpace(chat.APIKey) == "" {
 		return nil, ErrEmbeddingsDisabled
 	}
-	chat := s.chatForUser(ctx, userID)
 	model := s.audioModelForCall(ctx, userID)
 	if model == "" {
 		return nil, fmt.Errorf("audio transcription requires an audio model in server LLM settings")

@@ -15,15 +15,29 @@ import (
 	"github.com/n8node/maas/backend/internal/resource"
 )
 
+func (s *Service) userLLMMode(ctx context.Context, userID uuid.UUID) string {
+	if s.llmUserRepo == nil {
+		return "platform"
+	}
+	settings, err := s.llmUserRepo.Get(ctx, userID)
+	if err != nil || settings == nil || strings.TrimSpace(settings.Mode) == "" {
+		return "platform"
+	}
+	return strings.ToLower(strings.TrimSpace(settings.Mode))
+}
+
 func (s *Service) registryRoute(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*repository.ResolvedLLMRoute, bool) {
 	if s.llmProviderRepo == nil {
 		return nil, false
 	}
 	var organizationID *uuid.UUID
+	mode := s.userLLMMode(ctx, userID)
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		organizationID = &scope.OwnerID
+	} else if mode != "registry" && mode != "platform" {
+		return nil, false
 	}
-	route, err := s.llmProviderRepo.ResolveRoute(ctx, userID, organizationID, string(operation))
+	route, err := s.llmProviderRepo.ResolveRoute(ctx, userID, organizationID, string(operation), mode)
 	return route, err == nil && route != nil
 }
 
@@ -32,11 +46,20 @@ func (s *Service) registryFallbackRoute(ctx context.Context, userID uuid.UUID, o
 		return nil, false
 	}
 	var organizationID *uuid.UUID
+	mode := s.userLLMMode(ctx, userID)
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		organizationID = &scope.OwnerID
+	} else if mode != "registry" && mode != "platform" {
+		return nil, false
 	}
 	route, err := s.llmProviderRepo.ResolveExplicitFallback(ctx, userID, organizationID, string(operation))
-	return route, err == nil && route != nil
+	if err != nil || route == nil {
+		return nil, false
+	}
+	if mode == "registry" && route.ScopeType != "user" {
+		return nil, false
+	}
+	return route, true
 }
 
 func registryCredentials(ciphertext []byte, cipher interface{ Decrypt([]byte) ([]byte, error) }) (map[string]string, bool) {
@@ -67,35 +90,60 @@ func registryCredentials(ciphertext []byte, cipher interface{ Decrypt([]byte) ([
 			out[key] = text
 		}
 	}
-	return out, strings.TrimSpace(out["api_key"]) != ""
+	return out, saved != nil
+}
+
+func sameUUID(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func (s *Service) registryChatForUser(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*openrouter.ChatClient, string, bool) {
 	route, configured := s.registryRoute(ctx, userID, operation)
 	if !configured || s.llmCipher == nil {
-		return nil, "", configured
+		return nil, "", false
 	}
 	if route.ProviderType != string(llm.ProviderOpenRouter) && route.ProviderType != string(llm.ProviderOpenAI) && route.ProviderType != string(llm.ProviderOpenAICompatible) && route.ProviderType != string(llm.ProviderOllama) && route.ProviderType != string(llm.ProviderDeepSeek) {
-		return nil, "", true
+		return nil, "", false
+	}
+	if err := llm.ValidateRouting(string(operation), route.Capabilities); err != nil {
+		return nil, "", false
 	}
 	credentials, ok := registryCredentials(route.AuthConfigEnc, s.llmCipher)
-	if !ok {
-		return nil, "", true
+	if !ok || llm.ValidateCredentials(llm.NormalizeProviderType(route.ProviderType), credentials) != nil {
+		return nil, "", false
 	}
 	var proxy *llmproxy.Config
 	var proxyURLs []string
 	var activeURL string
 	if route.ProxyID != nil {
-		if item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID); err == nil && item != nil && item.Enabled {
-			username, _ := s.llmCipher.Decrypt(secret.Username)
-			password, _ := s.llmCipher.Decrypt(secret.Password)
-			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
-			if raw, decryptErr := s.llmCipher.Decrypt(secret.URLs); decryptErr == nil {
-				_ = json.Unmarshal(raw, &proxyURLs)
+		item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID)
+		if err != nil || item == nil || !item.Enabled || item.ScopeType != route.ScopeType || !sameUUID(item.ScopeID, route.ScopeID) {
+			return nil, "", false
+		}
+		username, err := s.llmCipher.Decrypt(secret.Username)
+		if err != nil && len(secret.Username) > 0 {
+			return nil, "", false
+		}
+		password, err := s.llmCipher.Decrypt(secret.Password)
+		if err != nil && len(secret.Password) > 0 {
+			return nil, "", false
+		}
+		proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
+		if len(secret.URLs) > 0 {
+			raw, decryptErr := s.llmCipher.Decrypt(secret.URLs)
+			if decryptErr != nil || json.Unmarshal(raw, &proxyURLs) != nil {
+				return nil, "", false
 			}
-			if raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL); decryptErr == nil {
-				activeURL = strings.TrimSpace(string(raw))
+		}
+		if len(secret.ActiveURL) > 0 {
+			raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL)
+			if decryptErr != nil {
+				return nil, "", false
 			}
+			activeURL = strings.TrimSpace(string(raw))
 		}
 	}
 	configs, err := llmproxy.ProxyConfigs(proxyURLs, activeURL, proxy)
@@ -116,21 +164,59 @@ func (s *Service) configuredRegistryRoute(ctx context.Context, userID uuid.UUID,
 	return configured
 }
 
-func (s *Service) chatForRole(ctx context.Context, userID uuid.UUID, role string) *openrouter.ChatClient {
-	op := llm.OperationSynthesis
+func (s *Service) registryRouteMode(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*repository.ResolvedLLMRoute, bool, bool) {
+	scope, scoped := resource.ScopeFromContext(ctx)
+	mode := s.userLLMMode(ctx, userID)
+	if scoped && scope.OwnerType == resource.OwnerOrganization {
+		route, ok := s.registryRoute(ctx, userID, operation)
+		return route, ok, false
+	}
+	if mode == "registry" {
+		route, ok := s.registryRoute(ctx, userID, operation)
+		return route, ok, true
+	}
+	if mode == "platform" {
+		route, ok := s.registryRoute(ctx, userID, operation)
+		return route, ok, false
+	}
+	return nil, false, false
+}
+
+func (s *Service) registryModelForRole(ctx context.Context, userID uuid.UUID, operation llm.Operation) (string, bool) {
+	route, configured, strict := s.registryRouteMode(ctx, userID, operation)
+	if !configured {
+		return "", strict
+	}
+	return route.Model, true
+}
+
+func operationForRole(role string) llm.Operation {
 	switch strings.ToLower(strings.TrimSpace(role)) {
 	case "extraction":
-		op = llm.OperationExtraction
+		return llm.OperationExtraction
 	case "gardener":
-		op = llm.OperationGardener
+		return llm.OperationGardener
 	case "audio":
-		op = llm.OperationAudio
+		return llm.OperationAudio
 	case "vision":
-		op = llm.OperationVision
+		return llm.OperationVision
+	default:
+		return llm.OperationSynthesis
 	}
-	if client, _, ok := s.registryChatForUser(ctx, userID, op); ok {
-		return client
+}
+
+func (s *Service) chatForRole(ctx context.Context, userID uuid.UUID, role string) *openrouter.ChatClient {
+	op := operationForRole(role)
+	route, routeExists, strict := s.registryRouteMode(ctx, userID, op)
+	if routeExists {
+		if client, _, configured := s.registryChatForUser(ctx, userID, op); configured {
+			return client
+		}
 	}
+	if strict {
+		return nil
+	}
+	_ = route
 	return s.chatForUser(ctx, userID)
 }
 
@@ -142,8 +228,11 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 	if route.ProviderType != string(llm.ProviderOpenRouter) && route.ProviderType != string(llm.ProviderOpenAI) && route.ProviderType != string(llm.ProviderOpenAICompatible) && route.ProviderType != string(llm.ProviderOllama) && route.ProviderType != string(llm.ProviderDeepSeek) {
 		return nil, false
 	}
+	if err := llm.ValidateRouting(string(llm.OperationEmbeddings), route.Capabilities); err != nil {
+		return nil, false
+	}
 	credentials, ok := registryCredentials(route.AuthConfigEnc, s.llmCipher)
-	if !ok {
+	if !ok || llm.ValidateCredentials(llm.NormalizeProviderType(route.ProviderType), credentials) != nil {
 		return nil, false
 	}
 	dim := openrouter.DefaultEmbedDim()
@@ -157,16 +246,31 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 	var proxyURLs []string
 	var activeURL string
 	if route.ProxyID != nil {
-		if item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID); err == nil && item != nil && item.Enabled {
-			username, _ := s.llmCipher.Decrypt(secret.Username)
-			password, _ := s.llmCipher.Decrypt(secret.Password)
-			proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
-			if raw, decryptErr := s.llmCipher.Decrypt(secret.URLs); decryptErr == nil {
-				_ = json.Unmarshal(raw, &proxyURLs)
+		item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID)
+		if err != nil || item == nil || !item.Enabled || item.ScopeType != route.ScopeType || !sameUUID(item.ScopeID, route.ScopeID) {
+			return nil, false
+		}
+		username, err := s.llmCipher.Decrypt(secret.Username)
+		if err != nil && len(secret.Username) > 0 {
+			return nil, false
+		}
+		password, err := s.llmCipher.Decrypt(secret.Password)
+		if err != nil && len(secret.Password) > 0 {
+			return nil, false
+		}
+		proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
+		if len(secret.URLs) > 0 {
+			raw, decryptErr := s.llmCipher.Decrypt(secret.URLs)
+			if decryptErr != nil || json.Unmarshal(raw, &proxyURLs) != nil {
+				return nil, false
 			}
-			if raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL); decryptErr == nil {
-				activeURL = strings.TrimSpace(string(raw))
+		}
+		if len(secret.ActiveURL) > 0 {
+			raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL)
+			if decryptErr != nil {
+				return nil, false
 			}
+			activeURL = strings.TrimSpace(string(raw))
 		}
 	}
 	configs, err := llmproxy.ProxyConfigs(proxyURLs, activeURL, proxy)

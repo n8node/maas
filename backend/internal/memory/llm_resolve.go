@@ -41,6 +41,13 @@ func (s *Service) userUsesBYOK(ctx context.Context, userID uuid.UUID) bool {
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		return false
 	}
+	mode := s.userLLMMode(ctx, userID)
+	if mode == "registry" {
+		return true
+	}
+	if mode != "byok" {
+		return false
+	}
 	row, key, err := s.resolveBYOK(ctx, userID)
 	return err == nil && row != nil && key != "" &&
 		strings.TrimSpace(row.BaseURL) != "" &&
@@ -48,10 +55,26 @@ func (s *Service) userUsesBYOK(ctx context.Context, userID uuid.UUID) bool {
 		strings.TrimSpace(row.EmbeddingModel) != ""
 }
 
+func (s *Service) userRegistryMode(ctx context.Context, userID uuid.UUID) bool {
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		return false
+	}
+	return s.userLLMMode(ctx, userID) == "registry"
+}
+
 // chatForUser returns the chat client for this user (BYOK when configured and valid, else platform DB or env).
 func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter.ChatClient {
-	if client, _, ok := s.registryChatForUser(ctx, userID, llm.OperationSynthesis); ok {
+	if s.userRegistryMode(ctx, userID) {
+		client, _, configured := s.registryChatForUser(ctx, userID, llm.OperationSynthesis)
+		if !configured {
+			return nil
+		}
 		return client
+	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if client, _, configured := s.registryChatForUser(ctx, userID, llm.OperationSynthesis); configured {
+			return client
+		}
 	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		if p := s.resolvePlatformLLM(ctx); p.useDB {
@@ -79,7 +102,23 @@ func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter
 
 // embedForUser returns the embedding client for this user.
 func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openrouter.EmbeddingClient {
-	if client, ok := s.registryEmbedForUser(ctx, userID); ok {
+	if scope, ok := resource.ScopeFromContext(ctx); !ok || scope.OwnerType != resource.OwnerOrganization {
+		if s.userLLMMode(ctx, userID) == "platform" {
+			if client, configured := s.registryEmbedForUser(ctx, userID); configured {
+				return client
+			}
+		}
+	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if client, configured := s.registryEmbedForUser(ctx, userID); configured {
+			return client
+		}
+	}
+	if s.userRegistryMode(ctx, userID) {
+		client, ok := s.registryEmbedForUser(ctx, userID)
+		if !ok {
+			return nil
+		}
 		return client
 	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
@@ -169,6 +208,21 @@ func (s *Service) billPlatformTokensSplit(ctx context.Context, userID uuid.UUID,
 // chatOverrideForLLMRole returns an explicit model id for CompleteWithModel when configured (BYOK or platform DB).
 func (s *Service) chatOverrideForLLMRole(ctx context.Context, userID uuid.UUID, role string) string {
 	role = strings.ToLower(strings.TrimSpace(role))
+	registryOperation := llm.OperationSynthesis
+	switch role {
+	case "extraction":
+		registryOperation = llm.OperationExtraction
+	case "compilation", "rag_synthesis", "reflective":
+		registryOperation = llm.OperationSynthesis
+	}
+	if model, registryMode := s.registryModelForRole(ctx, userID, registryOperation); registryMode {
+		if model != "" || s.userRegistryMode(ctx, userID) {
+			return model
+		}
+		if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+			return model
+		}
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		p := s.resolvePlatformLLM(ctx)
 		if !p.useDB {
@@ -225,6 +279,9 @@ func (s *Service) chatOverrideForLLMRole(ctx context.Context, userID uuid.UUID, 
 
 // gardenerTriageModelForCall picks the Phase 0 model for this caller context.
 func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if model, registryMode := s.registryModelForRole(ctx, userID, llm.OperationGardener); registryMode {
+		return model
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		p := s.resolvePlatformLLM(ctx)
 		if p.useDB {
@@ -260,6 +317,9 @@ func (s *Service) gardenerTriageModelForCall(ctx context.Context, userID uuid.UU
 
 // gardenerRefactorModelForCall picks the Phase 1 / refactor model for this caller context.
 func (s *Service) gardenerRefactorModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if model, registryMode := s.registryModelForRole(ctx, userID, llm.OperationGardener); registryMode {
+		return model
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		p := s.resolvePlatformLLM(ctx)
 		if p.useDB {
@@ -307,6 +367,9 @@ func (s *Service) chatAvailableForUser(ctx context.Context, userID uuid.UUID) bo
 
 // visionModelForCall picks the multimodal document model (platform admin or BYOK).
 func (s *Service) visionModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if model, registryMode := s.registryModelForRole(ctx, userID, llm.OperationVision); registryMode {
+		return model
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		p := s.resolvePlatformLLM(ctx)
 		if !p.useDB {
@@ -349,6 +412,9 @@ func (s *Service) visionModelForCall(ctx context.Context, userID uuid.UUID) stri
 
 // audioModelForCall picks the transcription model (platform admin or BYOK).
 func (s *Service) audioModelForCall(ctx context.Context, userID uuid.UUID) string {
+	if model, registryMode := s.registryModelForRole(ctx, userID, llm.OperationAudio); registryMode {
+		return model
+	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		if p := s.resolvePlatformLLM(ctx); p.useDB {
 			return strings.TrimSpace(p.audioModel)

@@ -56,24 +56,25 @@ func (h *LLMProviders) ListProxies(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "superadmin permission is required for platform proxies")
 		return
 	}
+	if scopeType == "organization" && (scopeID == nil || (p.Role != "superadmin" && !h.repo.IsOrganizationAdmin(r.Context(), *scopeID, p.UserID))) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
+		return
+	}
+	if scopeType == "user" {
+		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+		if entitlementErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+			return
+		}
+		if !allowed {
+			WriteJSON(w, http.StatusOK, map[string]any{"data": []repository.LLMProxy{}})
+			return
+		}
+	}
 	items, err := h.repo.ListProxies(r.Context(), scopeType, scopeID)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not list LLM proxies")
 		return
-	}
-	if h.cipher != nil {
-		for i := range items {
-			_, secret, secretErr := h.repo.GetProxy(r.Context(), items[i].ID)
-			if secretErr != nil {
-				continue
-			}
-			if raw, decryptErr := h.cipher.Decrypt(secret.URLs); decryptErr == nil {
-				_ = json.Unmarshal(raw, &items[i].ProxyURLs)
-			}
-			if raw, decryptErr := h.cipher.Decrypt(secret.ActiveURL); decryptErr == nil {
-				items[i].ActiveURL = strings.TrimSpace(string(raw))
-			}
-		}
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": items})
 }
@@ -145,6 +146,21 @@ func (h *LLMProviders) CreateProxy(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "superadmin permission is required for platform proxies")
 		return
 	}
+	if scopeType == "organization" && (scopeID == nil || (p.Role != "superadmin" && !h.repo.IsOrganizationAdmin(r.Context(), *scopeID, p.UserID))) {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
+		return
+	}
+	if scopeType == "user" {
+		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+		if entitlementErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+			return
+		}
+		if !allowed {
+			WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+			return
+		}
+	}
 	var userEnc, passEnc []byte
 	if body.Username != "" {
 		userEnc, err = h.cipher.Encrypt([]byte(body.Username))
@@ -200,6 +216,22 @@ func (h *LLMProviders) UpdateProxy(w http.ResponseWriter, r *http.Request) {
 	if !h.repo.CanAccessProxy(r.Context(), id, p.UserID, p.Role) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
 		return
+	}
+	itemBeforeUpdate, _, err := h.repo.GetProxy(r.Context(), id)
+	if err != nil || itemBeforeUpdate == nil {
+		WriteError(w, http.StatusNotFound, "NOT_FOUND", "proxy not found")
+		return
+	}
+	if itemBeforeUpdate.ScopeType == "user" {
+		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+		if entitlementErr != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+			return
+		}
+		if !allowed {
+			WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+			return
+		}
 	}
 	var body struct {
 		DisplayName  string   `json:"display_name"`

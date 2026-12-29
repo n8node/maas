@@ -28,7 +28,7 @@ import { clearToken, getToken } from "@/lib/token";
 import { ProviderRegistryPanel } from "@/components/llm/ProviderRegistryPanel";
 
 type DraftSettings = {
-  mode: "platform" | "byok";
+  mode: "platform" | "byok" | "registry";
   provider: string;
   base_url: string;
   api_key: string;
@@ -58,7 +58,7 @@ type DraftModelKey =
 
 function toDraft(cfg: UserLLMSettingsDTO): DraftSettings {
   return {
-    mode: cfg.mode === "byok" ? "byok" : "platform",
+    mode: cfg.mode === "registry" ? "registry" : cfg.mode === "byok" ? "byok" : "platform",
     provider: cfg.provider || "OpenAI-compatible",
     base_url: cfg.base_url || "",
     api_key: "",
@@ -123,6 +123,7 @@ export default function LLMSettingsPage() {
   const [billing, setBilling] = useState<BillingMeData | null>(null);
   const [cfg, setCfg] = useState<UserLLMSettingsDTO | null>(null);
   const [draft, setDraft] = useState<DraftSettings | null>(null);
+  const [initialMode, setInitialMode] = useState<DraftSettings["mode"]>("platform");
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; latency_ms: number; message: string } | null>(null);
@@ -146,6 +147,7 @@ export default function LLMSettingsPage() {
         storedFilesOverviewRequest(token).catch(() => null),
       ]);
       setCfg(st);
+      setInitialMode(st.mode === "registry" ? "registry" : st.mode === "byok" ? "byok" : "platform");
       if (opts?.trustServer) {
         setDraft(toDraft(st));
       } else {
@@ -221,6 +223,8 @@ export default function LLMSettingsPage() {
     try {
       if (draft.mode === "platform") {
         await patchUserLLMSettings(token, { mode: "platform" });
+      } else if (draft.mode === "registry") {
+        await patchUserLLMSettings(token, { mode: "registry" });
       } else {
         await patchUserLLMSettings(token, {
           mode: "byok",
@@ -330,6 +334,7 @@ export default function LLMSettingsPage() {
   const isSuperadmin = user.role === "superadmin";
   const canUseOwnProvider = secretsOk;
   const mode = draft.mode;
+  const registryMode = mode === "registry";
   const modelsUnlocked = cfg?.last_test_ok === true || testResult?.ok === true;
   const llmRows = billing?.usage_breakdown_recent?.rows ?? [];
   const roleTokens = (() => {
@@ -376,6 +381,7 @@ export default function LLMSettingsPage() {
   const progressPct = planMonthly > 0 ? Math.min(100, Math.round((totalUsed / planMonthly) * 100)) : 0;
   const dirty = (() => {
     if (!cfg) return false;
+    if (mode === "registry") return initialMode !== "registry";
     const base = toDraft(cfg);
     return JSON.stringify({ ...draft, api_key: draft.api_key ? "__set__" : "" }) !== JSON.stringify({ ...base, api_key: "" });
   })();
@@ -413,7 +419,7 @@ export default function LLMSettingsPage() {
           <div className="content">
             <h1 className="page-title">Language model (LLM) access</h1>
             <p className="page-desc">
-              Choose how Mnemoniqa accesses language models. Use the platform&apos;s shared access or connect your own OpenAI-compatible provider — then LLM calls are billed directly to your provider and cost <strong>0 tokens</strong> from your Mnemoniqa balance.
+              Choose platform-managed access or route operations through your own provider registry. Registry-routed LLM calls are billed by your provider and use <strong>0 platform tokens</strong>.
             </p>
 
             {err ? <div className="status-row sr-err">{err}</div> : null}
@@ -439,17 +445,17 @@ export default function LLMSettingsPage() {
               <button
                 type="button"
                 disabled={!canUseOwnProvider}
-                className={clsx("mode-card", mode === "byok" && "active", !canUseOwnProvider && "disabled")}
-                onClick={() => setDraft((d) => (d ? { ...d, mode: "byok" } : d))}
+                className={clsx("mode-card", registryMode && "active", !canUseOwnProvider && "disabled")}
+                onClick={() => { setTestResult(null); setDraft((d) => (d ? { ...d, mode: "registry" } : d)); }}
               >
-                <div className="mode-check">{mode === "byok" ? "✓" : ""}</div>
+                <div className="mode-check">{registryMode ? "✓" : ""}</div>
                 <div className="mode-title">Your own provider</div>
-                <div className="mode-desc">OpenAI-compatible endpoint. LLM cost is paid directly to your provider.</div>
-                <div className="mode-badge blue">0 platform tokens · your endpoint</div>
+                <div className="mode-desc">Manage providers and operation routes in your private registry.</div>
+                <div className="mode-badge blue">0 platform tokens · no platform fallback</div>
               </button>
             </div>
 
-            <ProviderRegistryPanel />
+            {registryMode ? <ProviderRegistryPanel scopeType="user" personalProxyEnabled={billing?.plan?.personal_proxy_enabled === true} /> : null}
             {mode === "platform" ? (
               <>
                 <div className="info-box ib-green">Platform access is active. All LLM calls route through server-managed access.</div>
@@ -457,13 +463,13 @@ export default function LLMSettingsPage() {
                   <div className="section-head"><div className="title">Current status</div></div>
                   <div className="section-body">
                     <div className="conn-card">
-                      <div className="dot ok" />
+                      <div className="dot idle" />
                       <div className="conn-info">
-                        <div className="name">Platform LLM gateway</div>
-                        <div className="url">server-configured</div>
-                        <div className="meta">Healthy connection</div>
+                        <div className="name">Platform LLM access</div>
+                        <div className="url">Provider and model routing are managed by Mnemoniqa.</div>
+                        <div className="meta">Connection health is not checked from this page.</div>
                       </div>
-                      <div className="badge ok">Connected</div>
+                      <div className="badge idle">Managed by platform</div>
                     </div>
                   </div>
                 </div>
@@ -505,130 +511,11 @@ export default function LLMSettingsPage() {
                   </div>
                 </div>
               </>
-            ) : (
-              <>
-                <div className="info-box ib-amber"><strong>0 token LLM billing mode:</strong> requests use your provider; platform token balance is not consumed for LLM operations.</div>
-                <div className="section">
-                  <div className="section-head">
-                    <div className="title">Endpoint</div>
-                    <span className={clsx("badge", testResult?.ok ? "ok" : "idle")}>{testResult?.ok ? "Connected" : "Not connected"}</span>
-                  </div>
-                  <div className="section-body">
-                    <div className="fr">
-                      <label>Base URL</label>
-                      <input className="fi mono" value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://api.openai.com/v1" />
-                    </div>
-                    <div className="fr">
-                      <label>API Key</label>
-                      <div className="fi-wrap">
-                        <input
-                          className="fi mono"
-                          type={showKey ? "text" : "password"}
-                          value={draft.api_key}
-                          onChange={(e) => setDraft({ ...draft, api_key: e.target.value })}
-                          placeholder={cfg?.has_api_key ? "Leave blank to keep existing key" : "sk-..."}
-                        />
-                        <button type="button" className="btn-xs in" onClick={() => setShowKey((v) => !v)}>{showKey ? "Hide" : "Show"}</button>
-                      </div>
-                    </div>
-                    <div className="fr">
-                      <label>Provider name</label>
-                      <input className="fi" value={draft.provider} onChange={(e) => setDraft({ ...draft, provider: e.target.value })} placeholder="OpenAI-compatible" />
-                    </div>
-                    <div className="conn-card">
-                      <div className={clsx("dot", testing ? "checking" : testResult?.ok ? "ok" : "idle")} />
-                      <div className="conn-info">
-                        <div className="name">{draft.provider || "Provider"}</div>
-                        <div className="url">{draft.base_url || "not configured"}</div>
-                        <div className="meta">
-                          {testing ? "Testing connection…" : testResult ? `${testResult.message}${testResult.latency_ms ? ` · ${testResult.latency_ms} ms` : ""}` : cfg?.last_test_at ? `Last checked ${cfg.last_test_at}` : "Not tested yet"}
-                        </div>
-                      </div>
-                      <button type="button" className="btn-xs" onClick={() => void testConnection()} disabled={testing}>
-                        {testing ? "Testing…" : "Test connection"}
-                      </button>
-                    </div>
-                    <p className="mt-3 text-[11px] leading-snug text-muted">
-                      After a successful connection test, save to store your key and keep <strong>Your own provider</strong> selected. Until you save, the server still stores the previous mode.
-                    </p>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button type="submit" className="btn primary" disabled={saving || !dirty || !canUseOwnProvider}>
-                        {saving ? "Saving…" : saveOk ? "Saved ✓" : "Save provider settings"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="section">
-                  <div className="section-head">
-                    <div className="title">Model mapping</div>
-                    {modelsUnlocked ? (
-                      <button
-                        type="button"
-                        className="btn-xs"
-                        disabled={providerModels.length === 0}
-                        onClick={applyRecommendedBYOKModels}
-                        title="Fills mappings from your provider list: low-cost models for extraction and gardener triage, capable models for gardener refactor, compilation, and reflective, plus chat, embeddings, audio, and vision when available."
-                      >
-                        Apply recommended models
-                      </button>
-                    ) : null}
-                  </div>
-                  {!modelsUnlocked ? (
-                    <p className="section-body border-b border-border text-[12px] text-amber-800">
-                      Run <strong>Test connection</strong> successfully to unlock model fields. Chat and embedding models default to common placeholders until you tune them.
-                    </p>
-                  ) : null}
-                  {patchHint ? (
-                    <p className="section-body border-b border-border py-2 text-[12px] text-[#3b6d11]">{patchHint}</p>
-                  ) : null}
-                  {modelsUnlocked ? (
-                    <div className="section-body border-b border-border py-3 text-[12px] leading-snug" style={{ background: "#f0f4fb", borderColor: "#c8d8f0", color: "#1d3a6b" }}>
-                      <strong className="font-medium">Save on gardener usage.</strong> Wiki memory runs <em>triage</em> often (cheap batch proposals) and <em>refactor</em> only when needed (higher-quality edits). Use a smaller, faster model for <strong>Gardener triage</strong> and keep a stronger model for <strong>Gardener refactor</strong>—same pattern as the platform gateway. If triage is left empty, your chat model is used as a fallback.
-                    </div>
-                  ) : null}
-                  <datalist id="user-byok-models">{providerModels.map((m) => <option key={m} value={m} />)}</datalist>
-                  <div className="section-body table">
-                    {([
-                      ["Extraction (SGR)", "fast model · lower cost", "extraction_model"],
-                      ["Gardener triage", "Phase 0 · batch proposals · pick the cheapest that works", "gardener_triage_model"],
-                      ["Gardener refactor", "Phase 1 · merge/refine · use a capable model", "gardener_refactor_model"],
-                      ["Compilation", "smart synthesis", "compilation_model"],
-                      ["Reflective", "smart analysis", "reflective_model"],
-                      ["Synthesis", "assistant / chat", "chat_model"],
-                      ["Embeddings", "vector search", "embedding_model"],
-                      ["Audio transcription", "optional", "audio_model"],
-                      ["Vision OCR", "optional", "vision_model"],
-                    ] as Array<[string, string, DraftModelKey]>).map(([role, hint, key]) => (
-                      <div className="row input" key={key}>
-                        <div className="role">{role}<span>{hint}</span></div>
-                        <input
-                          list="user-byok-models"
-                          className="model-input"
-                          value={draft[key]}
-                          disabled={!modelsUnlocked}
-                          onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                          placeholder="model-id"
-                        />
-                        <div className="rtype">Mapped</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                <div className="section">
-                  <div className="section-head"><div className="title">Fallback behaviour</div></div>
-                  <div className="section-body">
-                    <div className="toggle-row">
-                      <div><div className="t-label">Fall back to platform on error</div><div className="t-desc">Retry via platform access if provider fails.</div></div>
-                      <button type="button" className={clsx("tgl", draft.fallback_to_platform ? "on" : "off")} onClick={() => setDraft({ ...draft, fallback_to_platform: !draft.fallback_to_platform })} />
-                    </div>
-                    <div className="toggle-row">
-                      <div><div className="t-label">Alert on provider errors</div><div className="t-desc">Enable notification on repeated provider failures.</div></div>
-                      <button type="button" className={clsx("tgl", draft.alert_on_provider_error ? "on" : "off")} onClick={() => setDraft({ ...draft, alert_on_provider_error: !draft.alert_on_provider_error })} />
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
+            ) : mode === "byok" ? (
+              <div className="info-box ib-amber">
+                <strong>Legacy provider access is active.</strong> Your saved endpoint and encrypted credentials are preserved. To switch to managed personal providers and routes, select <strong>Your own provider</strong> and save settings. No legacy credentials are deleted or copied.
+              </div>
+            ) : null}
           </div>
           <div className="save-bar">
             <button type="button" className="btn ghost" onClick={discardChanges} disabled={!dirty || saving}>Discard changes</button>

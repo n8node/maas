@@ -12,27 +12,27 @@ import (
 )
 
 type UserLLMSettingsRow struct {
-	UserID                 uuid.UUID
-	Mode                   string
-	Provider               string
-	BaseURL                string
-	APIKeyEnc              []byte
-	ChatModel              string
-	EmbeddingModel         string
-	ExtractionModel        string
-	GardenerTriageModel    string
-	GardenerRefactorModel  string
-	GardenerModel          string // legacy duplicate of refactor; kept in sync on write
-	CompilationModel       string
-	ReflectiveModel        string
-	AudioModel             string
-	VisionModel            string
-	FallbackToPlatform     bool
-	AlertOnProviderError   bool
-	LastTestOK             *bool
-	LastTestLatencyMS      *int
-	LastTestAt             *time.Time
-	UpdatedAt              time.Time
+	UserID                uuid.UUID
+	Mode                  string
+	Provider              string
+	BaseURL               string
+	APIKeyEnc             []byte
+	ChatModel             string
+	EmbeddingModel        string
+	ExtractionModel       string
+	GardenerTriageModel   string
+	GardenerRefactorModel string
+	GardenerModel         string // legacy duplicate of refactor; kept in sync on write
+	CompilationModel      string
+	ReflectiveModel       string
+	AudioModel            string
+	VisionModel           string
+	FallbackToPlatform    bool
+	AlertOnProviderError  bool
+	LastTestOK            *bool
+	LastTestLatencyMS     *int
+	LastTestAt            *time.Time
+	UpdatedAt             time.Time
 }
 
 type UserLLMSettingsRepo struct {
@@ -71,37 +71,21 @@ func (r *UserLLMSettingsRepo) Get(ctx context.Context, userID uuid.UUID) (*UserL
 	return &row, nil
 }
 
-// SetPlatformMode resets BYOK credentials for the user.
-func (r *UserLLMSettingsRepo) SetPlatformMode(ctx context.Context, userID uuid.UUID) error {
+// SetMode changes only the active mode. Saved legacy settings remain available
+// until the user explicitly replaces or removes them.
+func (r *UserLLMSettingsRepo) SetMode(ctx context.Context, userID uuid.UUID, mode string) error {
+	if mode != "platform" && mode != "byok" && mode != "registry" {
+		return errors.New("unsupported LLM mode")
+	}
 	_, err := r.pool.Exec(ctx, `
-		INSERT INTO user_llm_settings (
-			user_id, mode, provider, base_url, api_key_enc, chat_model, embedding_model,
-			extraction_model, gardener_triage_model, gardener_refactor_model, gardener_model, compilation_model, reflective_model, audio_model, vision_model,
-			fallback_to_platform, alert_on_provider_error, last_test_ok, last_test_latency_ms, last_test_at, updated_at
-		)
-		VALUES ($1, 'platform', 'openai_compatible', '', NULL, '', '', '', '', '', '', '', '', '', '', true, true, NULL, NULL, NULL, now())
-		ON CONFLICT (user_id) DO UPDATE SET
-		  mode = 'platform',
-		  provider = 'openai_compatible',
-		  base_url = '',
-		  api_key_enc = NULL,
-		  chat_model = '',
-		  embedding_model = '',
-		  extraction_model = '',
-		  gardener_triage_model = '',
-		  gardener_refactor_model = '',
-		  gardener_model = '',
-		  compilation_model = '',
-		  reflective_model = '',
-		  audio_model = '',
-		  vision_model = '',
-		  fallback_to_platform = true,
-		  alert_on_provider_error = true,
-		  last_test_ok = NULL,
-		  last_test_latency_ms = NULL,
-		  last_test_at = NULL,
-		  updated_at = now()`, userID)
+		INSERT INTO user_llm_settings (user_id, mode, updated_at)
+		VALUES ($1, $2, now())
+		ON CONFLICT (user_id) DO UPDATE SET mode = EXCLUDED.mode, updated_at = now()`, userID, mode)
 	return err
+}
+
+func (r *UserLLMSettingsRepo) SetPlatformMode(ctx context.Context, userID uuid.UUID) error {
+	return r.SetMode(ctx, userID, "platform")
 }
 
 // SetBYOKMode upserts BYOK row. If newAPIKeyEnc is nil, existing ciphertext is kept (partial update).
