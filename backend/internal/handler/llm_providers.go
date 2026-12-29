@@ -370,14 +370,21 @@ func (h *LLMProviders) Create(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required")
 		return
 	}
-	if scopeType == "user" && body.ProxyID != nil {
-		allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
-		if entitlementErr != nil {
-			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
-			return
+	if body.ProxyID != nil {
+		if scopeType == "user" {
+			allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+			if entitlementErr != nil {
+				WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+				return
+			}
+			if !allowed {
+				WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+				return
+			}
 		}
-		if !allowed {
-			WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+		proxy, _, proxyErr := h.repo.GetProxy(r.Context(), *body.ProxyID)
+		if proxyErr != nil || proxy == nil || !proxy.Enabled || !h.repo.CanAccessProxy(r.Context(), *body.ProxyID, p.UserID, p.Role) || proxy.ScopeType != scopeType || (scopeID == nil) != (proxy.ScopeID == nil) || (scopeID != nil && proxy.ScopeID != nil && *scopeID != *proxy.ScopeID) {
+			WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "selected proxy is not available for this provider scope")
 			return
 		}
 	}
@@ -484,9 +491,23 @@ func (h *LLMProviders) Update(w http.ResponseWriter, r *http.Request) {
 		proxyID = body.ProxyID
 	}
 	if body.UseProxy != nil || body.ProxyID != nil {
-		if proxyID != nil && !h.repo.CanAccessProxy(r.Context(), *proxyID, p.UserID, p.Role) {
-			WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "selected proxy is not available for this scope")
-			return
+		if proxyID != nil {
+			proxy, _, proxyErr := h.repo.GetProxy(r.Context(), *proxyID)
+			if proxyErr != nil || proxy == nil || !proxy.Enabled || !h.repo.CanAccessProxy(r.Context(), *proxyID, p.UserID, p.Role) || proxy.ScopeType != item.ScopeType || (item.ScopeID == nil) != (proxy.ScopeID == nil) || (item.ScopeID != nil && proxy.ScopeID != nil && *item.ScopeID != *proxy.ScopeID) {
+				WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "selected proxy is not available for this provider scope")
+				return
+			}
+			if item.ScopeType == "user" {
+				allowed, entitlementErr := h.repo.UserPersonalProxyAllowed(r.Context(), p.UserID)
+				if entitlementErr != nil {
+					WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify personal proxy entitlement")
+					return
+				}
+				if !allowed {
+					WriteError(w, http.StatusForbidden, "ENTITLEMENT_REQUIRED", "personal proxy is not included in your current plan")
+					return
+				}
+			}
 		}
 	}
 	updated, err := h.repo.UpdateProvider(r.Context(), id, body.DisplayName, body.ProviderType, body.BaseURL, enabled, proxyID, authEnc)

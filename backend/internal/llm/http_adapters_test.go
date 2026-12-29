@@ -37,7 +37,7 @@ func TestOpenRouterModelDiscoveryMergesCapabilityCatalogs(t *testing.T) {
 		case "/models":
 			_, _ = w.Write([]byte(`{"data":[{"id":"openai/gpt-4o","architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"endpoints":["/api/v1/chat/completions"]}]}`))
 		case "/embeddings/models":
-			_, _ = w.Write([]byte(`{"data":[{"id":"openai/text-embedding-3-small","architecture":{"input_modalities":["text"],"output_modalities":["embeddings"]},"endpoints":["/api/v1/embeddings"]}]}`))
+			_, _ = w.Write([]byte(`{"data":[{"id":"openai/text-embedding-3-small","architecture":{"input_modalities":["text"],"output_modalities":["embeddings"]},"endpoints":["/api/v1/embeddings"]},{"id":"openai/gpt-4o","architecture":{"input_modalities":["text"],"output_modalities":["embeddings"]},"endpoints":["/api/v1/embeddings"]}]}`))
 		case "/rerank/models", "/audio/transcriptions/models":
 			_, _ = w.Write([]byte(`{"data":[]}`))
 		default:
@@ -51,16 +51,22 @@ func TestOpenRouterModelDiscoveryMergesCapabilityCatalogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(models) != 2 {
-		t.Fatalf("unexpected models: %#v", models)
+		t.Fatalf("expected duplicate IDs across catalogs to merge, got %#v", models)
 	}
-	var embedding DiscoveredModel
+	var embedding, shared DiscoveredModel
 	for _, model := range models {
-		if model.ID == "openai/text-embedding-3-small" {
+		switch model.ID {
+		case "openai/text-embedding-3-small":
 			embedding = model
+		case "openai/gpt-4o":
+			shared = model
 		}
 	}
 	if !Supports(embedding.Capabilities, CapabilityEmbeddings) {
 		t.Fatalf("embedding capability missing: %#v", embedding)
+	}
+	if !Supports(shared.Capabilities, CapabilityChat) || !Supports(shared.Capabilities, CapabilityEmbeddings) {
+		t.Fatalf("shared model capabilities were not merged: %#v", shared)
 	}
 }
 
