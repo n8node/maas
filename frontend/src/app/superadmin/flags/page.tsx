@@ -53,7 +53,7 @@ export default function SuperadminFlagsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1100px] text-[13px]">
       <p className="mb-4 text-muted">
         Feature flags and maintenance message are stored in platform settings. Enforcement in product APIs can be extended server-side.
       </p>

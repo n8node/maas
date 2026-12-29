@@ -100,7 +100,7 @@ export default function SuperadminPackagesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="mx-auto w-full max-w-[1500px]">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-[15px] font-medium text-ink">Token packages</h1>

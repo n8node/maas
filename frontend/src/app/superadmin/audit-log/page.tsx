@@ -25,7 +25,7 @@ export default function SuperadminAuditLogPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-5xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1500px] text-[13px]">
       <div className="mb-4 flex justify-between">
         <p className="text-muted">Immutable log of privileged admin actions.</p>
         <button type="button" onClick={() => void load()} className="rounded-lg border border-border2 px-3 py-1.5 text-[12px] hover:bg-bg2">

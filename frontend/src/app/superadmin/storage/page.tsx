@@ -95,7 +95,7 @@ export default function SuperadminStoragePage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1100px] text-[13px]">
       <p className="mb-4 text-muted">
         S3-compatible object storage for user-uploaded memory files (dashboard and API). When enabled, originals are stored in your bucket; WordPress files are unaffected.
       </p>

@@ -49,7 +49,7 @@ export default function SuperadminUserDetailPage() {
 
   if (err && !data) {
     return (
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto w-full max-w-[1100px]">
         <Link href="/superadmin/users" className="text-[13px] text-[#185fa5] underline">
           ← Users
         </Link>
@@ -65,7 +65,7 @@ export default function SuperadminUserDetailPage() {
   const planObj = data.billing?.plan as { name?: string; slug?: string } | undefined;
 
   return (
-    <div className="mx-auto max-w-4xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1280px] text-[13px]">
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <Link href="/superadmin/users" className="text-[#185fa5] underline">
           ← Users

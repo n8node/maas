@@ -44,7 +44,7 @@ export default function SuperadminSystemPromptPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className="mx-auto w-full max-w-[1280px]">
       <h1 className="text-[15px] font-medium text-ink">System prompts</h1>
       <p className="mt-1 text-[13px] text-muted">
         Graph memory — platform default ingest instructions for the language model (stored server-side). Superadmins edit the

@@ -26,7 +26,7 @@ export default function SuperadminLlmCostsPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-4xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1280px] text-[13px]">
       <p className="mb-4 text-muted">
         Token usage by memory type for the last 30 days (from <code className="font-mono text-[11px]">usage_events</code>). Costs in
         currency require matching usage to model pricing.

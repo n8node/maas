@@ -86,7 +86,7 @@ export default function SuperadminTelegramBotPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1100px] text-[13px]">
       <p className="mb-4 text-muted">Configure Telegram bridge for support tickets with auto-topics and two-way sync.</p>
       {err ? <div className="mb-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-error">{err}</div> : null}
       {ok ? <div className="mb-3 rounded-lg border border-border bg-bg2 px-3 py-2 text-[#3b6d11]">{ok}</div> : null}

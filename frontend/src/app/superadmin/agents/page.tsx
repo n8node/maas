@@ -28,7 +28,7 @@ export default function SuperadminAgentsPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-5xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1500px] text-[13px]">
       <div className="mb-4 flex gap-3">
         <input
           value={q}

@@ -25,7 +25,7 @@ export default function SuperadminAlertsPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-3xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1100px] text-[13px]">
       <div className="mb-4 flex items-center justify-between">
         <p className="text-muted">Token exhaustion and subscription end warnings from live data.</p>
         <button type="button" onClick={() => void load()} className="rounded-lg border border-border2 px-3 py-1.5 text-[12px] hover:bg-bg2">

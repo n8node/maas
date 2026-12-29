@@ -103,7 +103,7 @@ export default function SuperadminEmailSettingsPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1500px] text-[13px]">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div><h1 className="text-xl font-medium text-ink">Email settings</h1><p className="mt-1 text-sm text-muted">Configure SMTP providers for verification, organization invitations, and other application email.</p></div>
         {!draft ? <button type="button" onClick={() => edit()} className="inline-flex items-center gap-2 rounded-lg bg-ink px-3 py-2 text-xs font-medium text-bg"><Plus className="size-4"/>Add provider</button> : null}

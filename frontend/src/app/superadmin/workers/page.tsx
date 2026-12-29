@@ -25,7 +25,7 @@ export default function SuperadminWorkersPage() {
   }, [load]);
 
   return (
-    <div className="mx-auto max-w-3xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1100px] text-[13px]">
       <p className="mb-4 text-muted">
         Worker queue metrics are not fully exposed in this API build; the payload may be a placeholder.
       </p>

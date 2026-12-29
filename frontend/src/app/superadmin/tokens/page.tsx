@@ -46,7 +46,7 @@ export default function SuperadminTokensPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1100px] text-[13px]">
       {err ? <div className="mb-3 rounded-lg border border-error-border bg-error-bg px-3 py-2 text-error">{err}</div> : null}
 
       <div className="rounded-[12px] border border-border bg-bg p-5">

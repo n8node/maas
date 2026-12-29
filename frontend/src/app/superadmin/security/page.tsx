@@ -56,7 +56,7 @@ export default function SuperadminSecurityPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl text-[13px]">
+    <div className="mx-auto w-full max-w-[1280px] text-[13px]">
       <p className="mb-4 text-muted">
         Registration blocklist is enforced when creating new accounts (server-side). Self-edit tool actions are listed below for review.
       </p>
