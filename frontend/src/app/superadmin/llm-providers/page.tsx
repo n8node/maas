@@ -122,7 +122,7 @@ export default function SuperadminLLMProvidersPage() {
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not save model"); }
   }
 
-  return <div className="mx-auto max-w-4xl text-[13px]">
+  return <div className="w-full max-w-[1600px] text-[13px]">
     <h1 className="text-lg font-medium text-text">LLM Providers &amp; routing</h1>
     <p className="mt-2 text-subtle">Single control center for platform providers, models, proxies and routing. The former platform gateway is preserved as the compatibility default; new routes override it only when explicitly configured.</p>
     <div className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">Configure providers here, then assign models in <strong>Model routing</strong> under user LLM settings. The legacy gateway remains available only for existing compatibility settings.</div>

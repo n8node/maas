@@ -239,7 +239,9 @@ export function SuperadminLayoutClient({ children }: { children: React.ReactNode
           </div>
         </header>
 
-        <div className="flex-1 p-6">{children}</div>
+        <main className="min-w-0 flex-1 overflow-x-hidden p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-[1600px] min-w-0">{children}</div>
+        </main>
       </div>
     </div>
   );
