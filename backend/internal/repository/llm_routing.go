@@ -88,11 +88,6 @@ func (r *LLMProviderRegistryRepo) SaveRoute(ctx context.Context, input LLMRouteI
 		if err := llm.ValidateRouting(operation, capabilities); err != nil {
 			return err
 		}
-		if llm.Operation(operation) == llm.OperationEmbeddings || llm.Operation(operation) == llm.OperationSearchIndexing {
-			if dimensions == nil || *dimensions != 1536 {
-				return errors.New("embedding model dimensions must match the current vector schema (1536)")
-			}
-		}
 		if !providerEnabled || !modelEnabled {
 			return errors.New("provider and model must be enabled")
 		}
@@ -278,11 +273,6 @@ func (r *LLMProviderRegistryRepo) ResolveRoute(ctx context.Context, userID uuid.
 	}
 	if err := llm.ValidateRouting(op, route.Capabilities); err != nil {
 		return nil, err
-	}
-	if llm.Operation(op) == llm.OperationEmbeddings || llm.Operation(op) == llm.OperationSearchIndexing {
-		if route.EmbeddingDimensions == nil || *route.EmbeddingDimensions != 1536 {
-			return nil, errors.New("embedding model dimensions must match the current vector schema (1536)")
-		}
 	}
 	return &route, nil
 }

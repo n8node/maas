@@ -230,14 +230,6 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 		return
 	}
-	if operation == llm.OperationEmbeddings || operation == llm.OperationSearchIndexing {
-		if route.EmbeddingDimensions == nil || *route.EmbeddingDimensions != 1536 {
-			result.Validation["dimensions"] = "embedding dimensions must match the current vector schema (1536)"
-			result.Message = result.Validation["dimensions"]
-			WriteJSON(w, http.StatusOK, map[string]any{"data": result})
-			return
-		}
-	}
 	if !route.ProviderEnabled || !route.ModelEnabled {
 		result.Message = "provider or model is disabled"
 		result.Validation["provider"] = fmt.Sprintf("provider_enabled=%t", route.ProviderEnabled)
