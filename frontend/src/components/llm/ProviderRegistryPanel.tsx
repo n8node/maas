@@ -116,7 +116,7 @@ export function ProviderRegistryPanel({ scopeType = "user", scopeID, apiPrefix =
       setProviders(Array.isArray(p) ? p : []); setRoutes(Array.isArray(r) ? r : []); setProxies(Array.isArray(proxyList) ? proxyList : []);
       const nextDrafts: Record<string, RouteDraft> = {};
       (Array.isArray(r) ? r : []).forEach((route) => { nextDrafts[route.operation] = { providerID: route.provider_id, modelID: route.model_id, proxyID: route.proxy_id ?? "" }; });
-      setDraftRoutes(nextDrafts);
+      setDraftRoutes((current) => Object.keys(current).length ? { ...current, ...nextDrafts } : nextDrafts);
     } catch (e) { setMessage(e instanceof Error ? e.message : "Could not load provider settings"); }
   }, [endpoint, suffix, token]);
   useEffect(() => { void load(); }, [load]);
@@ -156,8 +156,13 @@ export function ProviderRegistryPanel({ scopeType = "user", scopeID, apiPrefix =
   async function saveRoute(operation: string, providerID: string, modelID: string, proxyID: string) {
     if (!providerID || !modelID) return;
     setLoading(operation);
-    try { await request(token, endpoint("/routes"), { method: "PUT", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeID, operation, provider_id: providerID, model_id: modelID, proxy_id: proxyID || undefined }) }); setMessage(`${operation} routing saved.`); await load(); }
-    catch (e) { setMessage(e instanceof Error ? e.message : "Could not save routing"); }
+    try {
+      await request(token, endpoint("/routes"), { method: "PUT", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeID, operation, provider_id: providerID, model_id: modelID, proxy_id: proxyID || undefined }) });
+      const savedRoute: Route = { operation, provider_id: providerID, model_id: modelID, proxy_id: proxyID || null };
+      setRoutes((current) => [...current.filter((route) => route.operation !== operation), savedRoute]);
+      setDraftRoutes((current) => ({ ...current, [operation]: { providerID, modelID, proxyID } }));
+      setMessage(`${operation} routing saved.`);
+    } catch (e) { setMessage(e instanceof Error ? e.message : "Could not save routing"); }
     finally { setLoading(null); }
   }
 
