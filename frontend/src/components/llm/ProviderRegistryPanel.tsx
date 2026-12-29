@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getToken } from "@/lib/token";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
@@ -8,6 +8,67 @@ type Provider = { id: string; display_name: string; provider_type: string; base_
 type Model = { id: string; model_id: string; display_name: string; capabilities: string[]; enabled: boolean; manual: boolean };
 type Route = { operation: string; provider_id: string; model_id: string; proxy_id?: string | null };
 type Proxy = { id: string; display_name: string; protocol: string; host: string; port: number; enabled: boolean; last_check_ok?: boolean | null; last_check_message?: string };
+
+type ModelPickerProps = {
+  models: Model[];
+  value: string;
+  disabled: boolean;
+  onSelect: (modelID: string) => void;
+};
+
+function ModelPicker({ models, value, disabled, onSelect }: ModelPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const selectedModel = models.find((model) => model.id === value);
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredModels = normalizedQuery
+    ? models.filter((model) => `${model.model_id} ${model.display_name}`.toLowerCase().includes(normalizedQuery))
+    : models;
+
+  useEffect(() => {
+    function handleOutsideClick(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  useEffect(() => {
+    setHighlightedIndex(0);
+  }, [query]);
+
+  function openPicker() {
+    if (disabled) return;
+    setOpen(true);
+    setQuery("");
+    setHighlightedIndex(0);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }
+
+  function selectModel(modelID: string) {
+    onSelect(modelID);
+    setQuery("");
+    setOpen(false);
+  }
+
+  return <div ref={containerRef} className="relative min-w-0">
+    <button type="button" className="flex w-full items-center justify-between gap-2 rounded border border-border2 bg-bg px-3 py-2 text-left text-xs disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={openPicker}>
+      <span className={selectedModel ? "truncate text-text" : "truncate text-subtle"}>{selectedModel ? (selectedModel.display_name || selectedModel.model_id) : "Select model"}</span>
+      <span className="shrink-0 text-subtle" aria-hidden>▾</span>
+    </button>
+    {open ? <div className="absolute z-20 mt-1 w-full min-w-[280px] overflow-hidden rounded border border-border2 bg-bg shadow-lg">
+      <div className="border-b border-border2 p-2">
+        <input ref={inputRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); if (event.key === "ArrowDown") { event.preventDefault(); setHighlightedIndex((current) => Math.min(current + 1, Math.max(filteredModels.length - 1, 0))); } if (event.key === "ArrowUp") { event.preventDefault(); setHighlightedIndex((current) => Math.max(current - 1, 0)); } if (event.key === "Enter" && filteredModels[highlightedIndex]) { event.preventDefault(); selectModel(filteredModels[highlightedIndex].id); } }} placeholder="Search models..." className="w-full rounded border border-border2 bg-bg2 px-2 py-1.5 text-xs text-text outline-none" aria-label="Search models" />
+      </div>
+      <div className="max-h-64 overflow-y-auto py-1" role="listbox" aria-label="Available models">
+        {filteredModels.length ? filteredModels.map((model, index) => <button type="button" key={model.id} className={`block w-full px-3 py-2 text-left text-xs hover:bg-bg2 ${index === highlightedIndex || model.id === value ? "bg-bg2 text-text" : "text-text"}`} onMouseEnter={() => setHighlightedIndex(index)} onClick={() => selectModel(model.id)} title={model.model_id}>{model.display_name || model.model_id}</button>) : <div className="px-3 py-3 text-xs text-subtle">No matching models</div>}
+      </div>
+    </div> : null}
+  </div>;
+}
 
 async function request<T>(token: string, path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { ...init, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(init?.headers ?? {}) } });
@@ -65,5 +126,5 @@ export function ProviderRegistryPanel({ scopeType = "user", scopeID, apiPrefix =
     finally { setLoading(null); }
   }
 
-  return <section className="min-w-0 rounded-xl border border-border bg-bg p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-medium text-text">Model routing</h2><p className="mt-1 text-xs text-subtle">Each operation has its own provider, model and proxy. Providers without a compatible model are not offered.</p></div>{message ? <span className="text-xs text-subtle">{message}</span> : null}</div><div className="mt-4 divide-y divide-border">{operations.map(([operation, label]) => { const capability = operation === "embeddings" || operation === "search_indexing" ? "embeddings" : operation === "audio_transcription" ? "audio_transcription" : operation === "vision_ocr" ? "vision" : operation === "reranking" ? "reranking" : "chat"; const route = routes.find((item) => item.operation === operation); const providerID = selectedProviders[operation] ?? route?.provider_id ?? ""; const selectedModelID = selectedModels[operation] ?? route?.model_id ?? ""; const models = providerID ? (modelsByProvider[providerID] ?? []) : []; const compatible = models.filter((model) => model.enabled && (model.capabilities.length === 0 || model.capabilities.includes(capability))); const proxyID = route?.proxy_id ?? ""; return <div key={operation} className="grid min-w-0 gap-2 py-4 md:grid-cols-[minmax(160px,190px)_minmax(0,1fr)_minmax(0,1fr)_minmax(150px,180px)]"><div className="min-w-0 self-center text-sm text-text">{label}</div><select className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={providerID} onChange={(e) => { void selectProvider(operation, e.target.value); }}><option value="">Select provider</option>{providers.filter((item) => item.enabled).map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select><select className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={selectedModelID} disabled={!providerID || compatible.length === 0 || loading === operation} onChange={(e) => { setSelectedModels((current) => ({ ...current, [operation]: e.target.value })); void saveRoute(operation, providerID, e.target.value, proxyID); }}><option value="">{providerID && compatible.length === 0 ? "No compatible model" : "Select model"}</option>{compatible.map((model) => <option key={model.id} value={model.id}>{model.display_name || model.model_id}</option>)}</select><select className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={proxyID} disabled={!providerID} onChange={(e) => { if (route?.model_id) void saveRoute(operation, providerID, route.model_id, e.target.value); }}><option value="">Direct connection</option>{proxies.filter((proxy) => proxy.enabled).map((proxy) => <option key={proxy.id} value={proxy.id}>{proxy.display_name}</option>)}</select><div className="text-[11px] text-subtle md:col-span-4">{providerID ? `Capability: ${capability} · ${compatible.length} compatible model${compatible.length === 1 ? "" : "s"}` : "Select a provider for this operation"}</div></div>; })}</div></section>;
+  return <section className="min-w-0 rounded-xl border border-border bg-bg p-4 sm:p-5"><div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-medium text-text">Model routing</h2><p className="mt-1 text-xs text-subtle">Each operation has its own provider, model and proxy. Providers without a compatible model are not offered.</p></div>{message ? <span className="text-xs text-subtle">{message}</span> : null}</div><div className="mt-4 divide-y divide-border">{operations.map(([operation, label]) => { const capability = operation === "embeddings" || operation === "search_indexing" ? "embeddings" : operation === "audio_transcription" ? "audio_transcription" : operation === "vision_ocr" ? "vision" : operation === "reranking" ? "reranking" : "chat"; const route = routes.find((item) => item.operation === operation); const providerID = selectedProviders[operation] ?? route?.provider_id ?? ""; const selectedModelID = selectedModels[operation] ?? route?.model_id ?? ""; const models = providerID ? (modelsByProvider[providerID] ?? []) : []; const compatible = models.filter((model) => model.enabled && (model.capabilities.length === 0 || model.capabilities.includes(capability))); const proxyID = route?.proxy_id ?? ""; return <div key={operation} className="grid min-w-0 gap-2 py-4 md:grid-cols-[minmax(160px,190px)_minmax(0,1fr)_minmax(0,1fr)_minmax(150px,180px)]"><div className="min-w-0 self-center text-sm text-text">{label}</div><select className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={providerID} onChange={(e) => { void selectProvider(operation, e.target.value); }}><option value="">Select provider</option>{providers.filter((item) => item.enabled).map((item) => <option key={item.id} value={item.id}>{item.display_name}</option>)}</select><ModelPicker models={compatible} value={selectedModelID} disabled={!providerID || compatible.length === 0 || loading === operation} onSelect={(modelID) => { setSelectedModels((current) => ({ ...current, [operation]: modelID })); void saveRoute(operation, providerID, modelID, proxyID); }} /><select className="rounded border border-border2 bg-bg px-3 py-2 text-xs" value={proxyID} disabled={!providerID} onChange={(e) => { if (route?.model_id) void saveRoute(operation, providerID, route.model_id, e.target.value); }}><option value="">Direct connection</option>{proxies.filter((proxy) => proxy.enabled).map((proxy) => <option key={proxy.id} value={proxy.id}>{proxy.display_name}</option>)}</select><div className="text-[11px] text-subtle md:col-span-4">{providerID ? `Capability: ${capability} · ${compatible.length} compatible model${compatible.length === 1 ? "" : "s"}` : "Select a provider for this operation"}</div></div>; })}</div></section>;
 }
