@@ -104,7 +104,7 @@ func (r *LLMProviderRegistryRepo) ResolveRoute(ctx context.Context, userID uuid.
 	}
 	err := r.pool.QueryRow(ctx, `
 		SELECT r.scope_type, r.scope_id, r.operation,
-		       p.id, p.provider_type, p.base_url, p.auth_config_enc, p.proxy_id,
+		       p.id, p.provider_type, p.base_url, p.auth_config_enc, r.proxy_id,
 		       m.id, m.model_id, m.capabilities, m.embedding_dimensions,
 		       p.enabled, m.enabled
 		FROM llm_model_routing r
