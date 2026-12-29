@@ -13,6 +13,7 @@ import (
 	"github.com/n8node/maas/backend/internal/auth"
 	"github.com/n8node/maas/backend/internal/llm"
 	"github.com/n8node/maas/backend/internal/llmproxy"
+	"github.com/n8node/maas/backend/internal/repository"
 )
 
 type providerCheckResponse struct {
@@ -55,12 +56,9 @@ func (h *LLMProviders) CheckModel(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "provider credentials are not saved")
 		return
 	}
-	var proxyConfig *llmproxy.Config
-	if provider.ProxyID != nil {
-		proxyConfig, err = h.proxyConfig(r, *provider.ProxyID, principal)
-	}
-	if err != nil && provider.ProxyID != nil {
-		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+	proxyConfig, err := h.providerProxyConfig(r, provider, principal)
+	if err != nil {
+		WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: false, Message: err.Error()}})
 		return
 	}
 	client, err := llmproxy.NewHTTPClient(r.Context(), proxyConfig, 20*time.Second)
@@ -135,13 +133,10 @@ func (h *LLMProviders) runProviderCheck(w http.ResponseWriter, r *http.Request, 
 			credentials[key] = text
 		}
 	}
-	var proxyConfig *llmproxy.Config
-	if provider.ProxyID != nil {
-		proxyConfig, err = h.proxyConfig(r, *provider.ProxyID, principal)
-		if err != nil {
-			WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: false, Message: err.Error()}})
-			return
-		}
+	proxyConfig, err := h.providerProxyConfig(r, provider, principal)
+	if err != nil {
+		WriteJSON(w, http.StatusOK, map[string]any{"data": providerCheckResponse{OK: false, Message: err.Error()}})
+		return
 	}
 	client, err := llmproxy.NewHTTPClient(r.Context(), proxyConfig, 20*time.Second)
 	if err != nil {
@@ -204,6 +199,13 @@ func (h *LLMProviders) decryptCredentials(raw []byte) (llm.Credentials, bool) {
 		}
 	}
 	return out, strings.TrimSpace(out["api_key"]) != ""
+}
+
+func (h *LLMProviders) providerProxyConfig(r *http.Request, provider *repository.LLMProviderConfig, principal *auth.Principal) (*llmproxy.Config, error) {
+	if provider.ProxyID == nil {
+		return nil, nil
+	}
+	return h.proxyConfig(r, *provider.ProxyID, principal)
 }
 
 func (h *LLMProviders) proxyConfig(r *http.Request, proxyID uuid.UUID, principal *auth.Principal) (*llmproxy.Config, error) {

@@ -124,6 +124,11 @@ func (r *LLMProviderRegistryRepo) SetModelEnabled(ctx context.Context, id uuid.U
 	return err
 }
 
+func (r *LLMProviderRegistryRepo) SetProviderProxy(ctx context.Context, id uuid.UUID, proxyID *uuid.UUID) error {
+	_, err := r.pool.Exec(ctx, `UPDATE llm_provider_configs SET proxy_id=$2, updated_at=now() WHERE id=$1`, id, proxyID)
+	return err
+}
+
 func (r *LLMProviderRegistryRepo) ProviderIDForModel(ctx context.Context, modelID uuid.UUID) (uuid.UUID, error) {
 	var providerID uuid.UUID
 	err := r.pool.QueryRow(ctx, `SELECT provider_id FROM llm_models WHERE id=$1`, modelID).Scan(&providerID)

@@ -403,6 +403,7 @@ func (h *LLMProviders) Update(w http.ResponseWriter, r *http.Request) {
 		BaseURL      string     `json:"base_url"`
 		Enabled      *bool      `json:"enabled"`
 		ProxyID      *uuid.UUID `json:"proxy_id"`
+		UseProxy     *bool      `json:"use_proxy"`
 		APIKey       string     `json:"api_key"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -440,7 +441,23 @@ func (h *LLMProviders) Update(w http.ResponseWriter, r *http.Request) {
 	if body.BaseURL == "" {
 		body.BaseURL = item.BaseURL
 	}
-	updated, err := h.repo.UpdateProvider(r.Context(), id, body.DisplayName, body.ProviderType, body.BaseURL, enabled, body.ProxyID, authEnc)
+	proxyID := item.ProxyID
+	if body.UseProxy != nil {
+		if !*body.UseProxy {
+			proxyID = nil
+		} else if body.ProxyID != nil {
+			proxyID = body.ProxyID
+		}
+	} else if body.ProxyID != nil {
+		proxyID = body.ProxyID
+	}
+	if body.UseProxy != nil || body.ProxyID != nil {
+		if proxyID != nil && !h.repo.CanAccessProxy(r.Context(), *proxyID, p.UserID, p.Role) {
+			WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "selected proxy is not available for this scope")
+			return
+		}
+	}
+	updated, err := h.repo.UpdateProvider(r.Context(), id, body.DisplayName, body.ProviderType, body.BaseURL, enabled, proxyID, authEnc)
 	_ = existing
 	if err != nil || updated == nil {
 		WriteError(w, http.StatusBadRequest, "BAD_REQUEST", "could not update provider")
