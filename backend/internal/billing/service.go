@@ -410,15 +410,13 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		`, string(owner.Type), owner.ID).Scan(&id, &total, &used)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				if owner.Type == resource.OwnerUser {
-					s.publishEvent(ctx, EventPublishInput{
-						UserID: owner.ID,
-						Event:  "tokens.exhausted",
-						Payload: map[string]any{
-							"amount": amount,
-						},
-					})
-				}
+				s.publishEvent(ctx, EventPublishInput{
+					UserID: owner.ID,
+					Event:  "tokens.exhausted",
+					Payload: map[string]any{
+						"amount": amount,
+					},
+				})
 				return ErrTokensExhausted
 			}
 			return err
@@ -458,15 +456,13 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 
 	afterRemaining, afterTotal, _ := s.spendableTotalsForOwner(ctx, owner)
 	if beforeRemaining > 0 && afterRemaining <= 0 {
-		if owner.Type == resource.OwnerUser {
-			s.publishEvent(ctx, EventPublishInput{
-				UserID: owner.ID,
-				Event:  "tokens.exhausted",
-				Payload: map[string]any{
-					"amount": amount,
-				},
-			})
-		}
+		s.publishEvent(ctx, EventPublishInput{
+			UserID: owner.ID,
+			Event:  "tokens.exhausted",
+			Payload: map[string]any{
+				"amount": amount,
+			},
+		})
 		return nil
 	}
 	total := beforeTotal
@@ -477,17 +473,15 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		beforeRatio := float64(beforeRemaining) / float64(total)
 		afterRatio := float64(afterRemaining) / float64(total)
 		if beforeRatio > 0.2 && afterRatio <= 0.2 {
-			if owner.Type == resource.OwnerUser {
-				s.publishEvent(ctx, EventPublishInput{
-					UserID: owner.ID,
-					Event:  "tokens.threshold_reached",
-					Payload: map[string]any{
-						"threshold": 0.8,
-						"used":      total - afterRemaining,
-						"total":     total,
-					},
-				})
-			}
+			s.publishEvent(ctx, EventPublishInput{
+				UserID: owner.ID,
+				Event:  "tokens.threshold_reached",
+				Payload: map[string]any{
+					"threshold": 0.8,
+					"used":      total - afterRemaining,
+					"total":     total,
+				},
+			})
 		}
 	}
 	return nil
@@ -612,15 +606,13 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		`, string(owner.Type), owner.ID).Scan(&id, &total, &used)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				if owner.Type == resource.OwnerUser {
-					s.publishEvent(ctx, EventPublishInput{
-						UserID: owner.ID,
-						Event:  "tokens.exhausted",
-						Payload: map[string]any{
-							"amount": amount,
-						},
-					})
-				}
+				s.publishEvent(ctx, EventPublishInput{
+					UserID: owner.ID,
+					Event:  "tokens.exhausted",
+					Payload: map[string]any{
+						"amount": amount,
+					},
+				})
 				return ErrTokensExhausted
 			}
 			return err
@@ -658,15 +650,13 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 	}
 	afterRemaining, afterTotal, _ := s.spendableTotalsForOwner(ctx, owner)
 	if beforeRemaining > 0 && afterRemaining <= 0 {
-		if owner.Type == resource.OwnerUser {
-			s.publishEvent(ctx, EventPublishInput{
-				UserID: owner.ID,
-				Event:  "tokens.exhausted",
-				Payload: map[string]any{
-					"amount": amount,
-				},
-			})
-		}
+		s.publishEvent(ctx, EventPublishInput{
+			UserID: owner.ID,
+			Event:  "tokens.exhausted",
+			Payload: map[string]any{
+				"amount": amount,
+			},
+		})
 		return nil
 	}
 	total := beforeTotal
@@ -677,17 +667,15 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		beforeRatio := float64(beforeRemaining) / float64(total)
 		afterRatio := float64(afterRemaining) / float64(total)
 		if beforeRatio > 0.2 && afterRatio <= 0.2 {
-			if owner.Type == resource.OwnerUser {
-				s.publishEvent(ctx, EventPublishInput{
-					UserID: owner.ID,
-					Event:  "tokens.threshold_reached",
-					Payload: map[string]any{
-						"threshold": 0.8,
-						"used":      total - afterRemaining,
-						"total":     total,
-					},
-				})
-			}
+			s.publishEvent(ctx, EventPublishInput{
+				UserID: owner.ID,
+				Event:  "tokens.threshold_reached",
+				Payload: map[string]any{
+					"threshold": 0.8,
+					"used":      total - afterRemaining,
+					"total":     total,
+				},
+			})
 		}
 	}
 	return nil

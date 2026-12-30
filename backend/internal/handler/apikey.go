@@ -400,7 +400,7 @@ func (h *APIKeys) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func validateAPIKeyPermissions(permissions []string) error {
-	allowed := map[string]bool{"*": true, "memory:read": true, "memory:write": true, "agents:read": true, "agents:write": true, "files:read": true, "files:write": true, "billing:read": true, "billing:write": true, "llm:read": true, "llm:write": true}
+	allowed := map[string]bool{"*": true, "memory:read": true, "memory:write": true, "agents:read": true, "agents:write": true, "files:read": true, "files:write": true, "billing:read": true, "billing:write": true, "llm:read": true, "llm:write": true, "webhooks:manage": true}
 	if len(permissions) == 0 {
 		return errors.New("at least one permission is required")
 	}

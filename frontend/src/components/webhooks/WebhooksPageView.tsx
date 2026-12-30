@@ -8,6 +8,7 @@ import { HelpCircle } from "lucide-react";
 import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import {
   billingMeRequest,
+  organizationsList,
   createWebhookRequest,
   deleteWebhookRequest,
   listAgents,
@@ -40,36 +41,21 @@ const EVENT_GROUPS: { id: string; title: string; events: string[] }[] = [
   {
     id: "concept",
     title: "Concepts",
-    events: [
-      "concept.created",
-      "concept.updated",
-      "concept.state_changed",
-      "concept.merged",
-      "concept.split",
-    ],
+    events: ["concept.created", "concept.updated", "concept.state_changed", "concept.merged", "concept.split"],
   },
   {
     id: "gardener",
     title: "Gardener",
     events: ["gardener.triage_completed", "gardener.proposals_ready", "gardener.refactor_completed"],
   },
-  {
-    id: "billing",
-    title: "Billing",
-    events: ["tokens.threshold_reached", "tokens.exhausted"],
-  },
+  { id: "billing", title: "Billing", events: ["tokens.threshold_reached", "tokens.exhausted"] },
   {
     id: "repair",
     title: "Repair & Reflective",
     events: ["repair.item_added", "repair.item_resolved", "reaction.detected", "pattern.discovered"],
   },
-  {
-    id: "agent",
-    title: "Agent",
-    events: ["agent.query.completed", "agent.layer.health_degraded"],
-  },
+  { id: "agent", title: "Agent", events: ["agent.query.completed", "agent.layer.health_degraded"] },
 ];
-
 const ALL_EVENTS = Array.from(new Set(EVENT_GROUPS.flatMap((g) => g.events)));
 
 type FormState = {
@@ -201,22 +187,25 @@ export function WebhooksPageView() {
     setLoading(true);
     setErr(null);
     try {
-      const [whs, inst, ags, bill] = await Promise.all([
+      const [whs, inst, ags, bill, organizations] = await Promise.all([
         listWebhooksRequest(token),
         listInstances(token).catch(() => []),
         listAgents(token).catch(() => []),
         billingMeRequest(token).catch(() => null),
+        organizationWorkspace ? organizationsList(token).catch(() => null) : Promise.resolve(null),
       ]);
       setWebhooks(whs);
       setInstances(Array.isArray(inst) ? inst : []);
       setAgents(Array.isArray(ags) ? ags : []);
-      setPlanName(bill?.plan?.name ?? "Free");
+      const organizationID = pathname.match(/^\/organizations\/([^/]+)/)?.[1];
+      const activeOrganization = organizations?.organizations.find((organization) => organization.id === organizationID);
+      setPlanName(activeOrganization?.plan_name ?? bill?.plan?.name ?? "Free");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load webhooks");
     } finally {
       setLoading(false);
     }
-  }, [token, organizationWorkspace]);
+  }, [token, organizationWorkspace, pathname]);
 
   useEffect(() => {
     setWebhooks([]);
@@ -886,7 +875,7 @@ export function WebhooksPageView() {
                               <div className="truncate font-mono text-ink">{row.event}</div>
                               <div className={`font-mono ${httpCellClass(st)}`}>{httpCellLabel(st, row)}</div>
                               <div className="font-mono text-muted">{formatDurationMs(row.duration_ms)}</div>
-                              <div className={failed ? "font-medium text-error" : "text-subtle"}>{row.attempts}/3</div>
+                              <div className={failed ? "font-medium text-error" : "text-subtle"}>{row.attempts}/4</div>
                               <div className="flex justify-end">
                                 <button
                                   type="button"
@@ -1010,7 +999,7 @@ export function WebhooksPageView() {
                 </div>
                 <div className="flex gap-2 py-1 text-[12px]">
                   <span className="w-[100px] shrink-0 text-subtle">Attempt</span>
-                  <span className="font-mono text-ink">{payloadOpen.attempts} of 3</span>
+                  <span className="font-mono text-ink">{payloadOpen.attempts} of 4</span>
                 </div>
               </div>
               <div>

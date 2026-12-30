@@ -24,6 +24,10 @@ func TestAPIKeyAllowsScopes(t *testing.T) {
 		{"all scope excludes personal settings", "PATCH", "/api/v1/user/llm-settings", []string{"*"}, false},
 		{"all scope excludes admin APIs", "GET", "/api/v1/admin/users", []string{"*"}, false},
 		{"all scope excludes personal LLM settings", "PATCH", "/api/v1/user/llm-settings", []string{"*"}, false},
+		{"all scope can manage webhooks", "GET", "/api/v1/webhooks", []string{"*"}, true},
+		{"specific permissions cannot manage webhooks", "GET", "/api/v1/webhooks", []string{"memory:read"}, false},
+		{"explicit webhook permission", "POST", "/api/v1/webhooks", []string{"webhooks:manage"}, true},
+		{"explicit webhook permission includes actions", "DELETE", "/api/v1/webhooks/abc", []string{"webhooks:manage"}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -231,7 +231,7 @@ export default function ApiKeysPage() {
               <fieldset className="min-w-full rounded-lg border border-border px-3 py-2">
                 <legend className="px-1 text-[11px] text-subtle">Permissions</legend>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {["*", "memory:read", "memory:write", "agents:read", "agents:write", "files:read", "files:write", "billing:read", "billing:write", "llm:read", "llm:write"].map((permission) => (
+                  {["*", "memory:read", "memory:write", "agents:read", "agents:write", "files:read", "files:write", "billing:read", "billing:write", "llm:read", "llm:write", "webhooks:manage"].map((permission) => (
                     <label key={permission} className="inline-flex items-center gap-1.5 text-[11px] text-muted">
                       <input type="checkbox" checked={selectedPermissions.includes(permission)} onChange={(event) => setSelectedPermissions((current) => {
                         if (permission === "*") return event.target.checked ? ["*"] : [];
@@ -279,7 +279,7 @@ export default function ApiKeysPage() {
                         {editingID === k.id ? (
                           <div className="space-y-2">
                             <input aria-label="API key name" autoFocus value={editingName} onChange={(e) => setEditingName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void onRename(k.id); if (e.key === "Escape") setEditingID(null); }} className="h-7 w-full rounded border border-border2 bg-bg px-2" />
-                            {organizationID ? <div className="flex max-w-[360px] flex-wrap gap-x-2 gap-y-1">{["*", "memory:read", "memory:write", "agents:read", "agents:write", "files:read", "files:write", "billing:read", "billing:write", "llm:read", "llm:write"].map((permission) => <label key={permission} className="inline-flex items-center gap-1 text-[10px] font-normal text-muted"><input type="checkbox" checked={editingPermissions.includes(permission)} onChange={(event) => setEditingPermissions((current) => permission === "*" ? (event.target.checked ? ["*"] : []) : (event.target.checked ? [...current.filter((item) => item !== "*"), permission] : current.filter((item) => item !== permission)))} />{permission === "*" ? "All" : permission}</label>)}</div> : null}
+                            {organizationID ? <div className="flex max-w-[360px] flex-wrap gap-x-2 gap-y-1">{["*", "memory:read", "memory:write", "agents:read", "agents:write", "files:read", "files:write", "billing:read", "billing:write", "llm:read", "llm:write", "webhooks:manage"].map((permission) => <label key={permission} className="inline-flex items-center gap-1 text-[10px] font-normal text-muted"><input type="checkbox" checked={editingPermissions.includes(permission)} onChange={(event) => setEditingPermissions((current) => permission === "*" ? (event.target.checked ? ["*"] : []) : (event.target.checked ? [...current.filter((item) => item !== "*"), permission] : current.filter((item) => item !== permission)))} />{permission === "*" ? "All" : permission}</label>)}</div> : null}
                           </div>
                         ) : k.name}
                       </td>

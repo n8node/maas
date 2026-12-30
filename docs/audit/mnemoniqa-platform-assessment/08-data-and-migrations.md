@@ -12,7 +12,7 @@
 - Orchestration: `agents`, `agent_layers`.
 - Platform: `platform_settings`, admin audit, promo-related tables.
 - Files/tasks: `memory_stored_files`, `memory_file_ingest_tasks`; migration `00062` associates usage ledger entries with an ingest task and adds a partial unique key by task and operation to prevent duplicate billing on retry/recovery.
-- Webhooks: `webhooks`, `webhook_deliveries` с retry timestamps в 00025.
+- Webhooks: `webhooks`, `webhook_deliveries` с retry timestamps в 00025; migration 00065 stores user/organization ownership, creator and workspace identity on new and queued event payloads.
 - Identity/email: migration `00048` adds `users.email_verified_at` and `user_email_verification_tokens` (unique token digest, expiry/consumed timestamps, per-user creation index); migration `00049` adds encrypted SMTP provider settings with enabled/default selection and a unique single-default index.
 - Tenant boundary в большинстве memory entities — instance ID, owner join/FK; требуется SQL-level review для каждого path.
 

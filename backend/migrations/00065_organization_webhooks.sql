@@ -23,6 +23,11 @@ ALTER TABLE webhooks
 
 CREATE INDEX webhooks_workspace_idx ON webhooks (owner_type, owner_id, created_at DESC);
 
+UPDATE webhook_deliveries d
+SET payload = jsonb_set(d.payload, '{workspace}', jsonb_build_object('type', w.owner_type, 'id', w.owner_id::text), true)
+FROM webhooks w
+WHERE w.id = d.webhook_id AND w.owner_type = 'user' AND NOT (d.payload ? 'workspace');
+
 -- +goose Down
 DO $$
 BEGIN

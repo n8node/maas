@@ -98,15 +98,21 @@ WHERE w.owner_type = $1 AND w.owner_id = $2
   AND $3 = ANY(w.events)
   AND (w.instance_id IS NULL OR w.instance_id = $5)
   AND (w.agent_id IS NULL OR w.agent_id = $6)
-  AND ($5::uuid IS NULL OR EXISTS (
-      SELECT 1 FROM resource_ownership ro
-      WHERE ro.resource_type = 'memory_instance' AND ro.resource_id = $5 AND ro.owner_type = $1
-        AND (($1 = 'user' AND ro.owner_user_id = $2) OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+  AND ($5::uuid IS NULL OR (
+      EXISTS (
+          SELECT 1 FROM resource_ownership ro
+          JOIN memory_instances mi ON mi.id = ro.resource_id AND mi.user_id = ro.service_owner_id
+          WHERE ro.resource_type = 'memory_instance' AND ro.resource_id = $5 AND ro.owner_type = $1
+            AND (($1 = 'user' AND ro.owner_user_id = $2) OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+      )
   ))
-  AND ($6::uuid IS NULL OR EXISTS (
-      SELECT 1 FROM resource_ownership ro
-      WHERE ro.resource_type = 'agent' AND ro.resource_id = $6 AND ro.owner_type = $1
-        AND (($1 = 'user' AND ro.owner_user_id = $2) OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+  AND ($6::uuid IS NULL OR (
+      EXISTS (
+          SELECT 1 FROM resource_ownership ro
+          JOIN agents a ON a.id = ro.resource_id AND a.user_id = ro.service_owner_id
+          WHERE ro.resource_type = 'agent' AND ro.resource_id = $6 AND ro.owner_type = $1
+            AND (($1 = 'user' AND ro.owner_user_id = $2) OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+      )
   ))
   AND ($1 = 'user' OR EXISTS (
       SELECT 1 FROM organizations o WHERE o.id = $2 AND o.status = 'active'
@@ -125,6 +131,7 @@ FROM webhook_deliveries d
 JOIN webhooks w ON w.id = d.webhook_id
 WHERE d.status = 'pending'
   AND w.enabled = true
+  AND (w.owner_type = 'user' OR EXISTS (SELECT 1 FROM organizations o WHERE o.id = w.owner_id AND o.status = 'active'))
   AND COALESCE(d.next_retry_at, d.created_at) <= now()
 ORDER BY COALESCE(d.next_retry_at, d.created_at) ASC
 LIMIT $1
@@ -205,7 +212,7 @@ WHERE id = $1
 }
 
 func (d *Dispatcher) recordAttemptFailure(ctx context.Context, it deliveryItem, nextAttempt int, responseStatus *int, responseBody *string, errorText *string, duration int) {
-	maxAttempts := 4 // initial + 3 retries (10s, 60s, 300s)
+	maxAttempts := 4
 	if nextAttempt >= maxAttempts {
 		_, _ = d.pool.Exec(ctx, `
 UPDATE webhook_deliveries

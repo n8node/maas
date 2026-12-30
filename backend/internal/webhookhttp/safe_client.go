@@ -19,7 +19,11 @@ func ValidateURL(raw string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.New("url must start with http:// or https://")
 	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil && !isPublicIP(ip) {
+	host := strings.TrimSpace(u.Hostname())
+	if host == "" {
+		return errors.New("invalid url host")
+	}
+	if ip := net.ParseIP(host); ip != nil && !isPublicIP(ip) {
 		return errors.New("url host must be publicly routable")
 	}
 	if u.Port() != "" {
@@ -57,21 +61,28 @@ func safeDialContext(ctx context.Context, network, address string) (net.Conn, er
 	if err != nil {
 		return nil, errors.New("destination lookup failed")
 	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: -1}
+	if len(ips) == 0 {
+		return nil, errors.New("destination lookup returned no addresses")
+	}
 	for _, candidate := range ips {
 		if !isPublicIP(candidate.IP) {
-			continue
+			return nil, errors.New("destination is not publicly routable")
 		}
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: -1}
+	var lastErr error
+	for _, candidate := range ips {
 		conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(candidate.IP.String(), port))
 		if dialErr == nil {
 			return conn, nil
 		}
+		lastErr = dialErr
 	}
-	return nil, errors.New("destination is not publicly routable")
+	return nil, lastErr
 }
 
 func isPublicIP(ip net.IP) bool {
-	if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+	if ip == nil || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || !ip.IsGlobalUnicast() {
 		return false
 	}
 	if v4 := ip.To4(); v4 != nil {

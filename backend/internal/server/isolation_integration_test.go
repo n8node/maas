@@ -31,7 +31,9 @@ import (
 	"github.com/n8node/maas/backend/internal/models"
 	"github.com/n8node/maas/backend/internal/objectstore"
 	"github.com/n8node/maas/backend/internal/repository"
+	"github.com/n8node/maas/backend/internal/resource"
 	"github.com/n8node/maas/backend/internal/server"
+	whdispatch "github.com/n8node/maas/backend/internal/webhooks"
 	"github.com/n8node/maas/backend/migrations"
 )
 
@@ -223,6 +225,40 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	}
 	orgAHeader := map[string]string{"X-Organization-ID": organizationA.String()}
 	orgBHeader := map[string]string{"X-Organization-ID": organizationB.String()}
+	personalHook := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/webhooks", tokenA, nil, map[string]any{
+		"url": "https://hooks.example.invalid/deliver", "events": []string{"memory.document.indexed"},
+	})
+	assertStatus(t, personalHook, http.StatusCreated)
+	orgHookA := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/webhooks", tokenA, orgAHeader, map[string]any{
+		"url": "https://hooks.example.invalid/deliver", "events": []string{"memory.document.indexed"},
+	})
+	assertStatus(t, orgHookA, http.StatusCreated)
+	orgHookB := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/webhooks", tokenB, orgBHeader, map[string]any{
+		"url": "https://hooks.example.invalid/deliver", "events": []string{"memory.document.indexed"},
+	})
+	assertStatus(t, orgHookB, http.StatusCreated)
+	var personalHookData struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(personalHook.body, &personalHookData); err != nil {
+		t.Fatal(err)
+	}
+	var orgHookAData, orgHookBData struct {
+		Data struct {
+			ID     string `json:"id"`
+			Secret string `json:"secret"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(orgHookA.body, &orgHookAData); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(orgHookB.body, &orgHookBData); err != nil {
+		t.Fatal(err)
+	}
+	orgReadOnly := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodPost, "/api/v1/webhooks", tokenB, orgAHeader, map[string]any{"url": "https://hooks.example.invalid/deliver", "events": []string{"memory.document.indexed"}})
+	assertStatus(t, orgReadOnly, http.StatusForbidden)
 	// Organization A starts with no billing plan/balance; that state must not
 	// inherit the creator's personal subscription and only a superadmin can fund it.
 	orgBilling := requestAPI(t, httpServer.Client(), httpServer.URL, http.MethodGet, "/api/v1/admin/organizations/"+organizationA.String()+"/billing", adminToken, nil, nil)
@@ -263,6 +299,31 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	})
 	assertStatus(t, orgInstanceResponse, http.StatusCreated)
 	orgInstanceA := decodeCreatedInstanceID(t, orgInstanceResponse)
+	dispatcher := whdispatch.NewDispatcher(pool, nil)
+	instanceUUID, err := uuid.Parse(orgInstanceA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := dispatcher.PublishEvent(resource.WithScope(ctx, resource.Scope{OwnerType: resource.OwnerOrganization, OwnerID: organizationA, ActorID: userA.ID, ServiceOwnerID: userA.ID, Role: "owner"}), userA.ID, "memory.document.indexed", map[string]any{"filename": "organization-only.txt"}, &instanceUUID, nil); err != nil {
+		t.Fatalf("publish organization event: %v", err)
+	}
+	var personalDeliveryCount, organizationDeliveryCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE webhook_id = $1`, personalHookData.Data.ID).Scan(&personalDeliveryCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries d JOIN webhooks w ON w.id=d.webhook_id WHERE w.owner_type='organization' AND w.owner_id=$1`, organizationA).Scan(&organizationDeliveryCount); err != nil {
+		t.Fatal(err)
+	}
+	if personalDeliveryCount != 0 || organizationDeliveryCount != 1 {
+		t.Fatalf("organization event delivery leaked across workspace: personal=%d org=%d", personalDeliveryCount, organizationDeliveryCount)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE webhooks SET enabled=false WHERE id=$1 OR id=$2`, orgHookAData.Data.ID, orgHookBData.Data.ID); err != nil {
+		t.Fatal(err)
+	}
+	var queuedPayload []byte
+	if err := pool.QueryRow(ctx, `SELECT payload FROM webhook_deliveries d JOIN webhooks w ON w.id=d.webhook_id WHERE w.owner_type='organization' AND w.owner_id=$1 LIMIT 1`, organizationA).Scan(&queuedPayload); err != nil || !strings.Contains(string(queuedPayload), organizationA.String()) {
+		t.Fatalf("organization webhook event did not retain workspace context: payload=%s err=%v", queuedPayload, err)
+	}
 	quotaFileID := uuid.New()
 	quotaObjectKey := fmt.Sprintf("memory-uploads/%s/%s/synthetic/storage-quota.txt", userA.ID, orgInstanceA)
 	if _, err := pool.Exec(ctx, `INSERT INTO memory_stored_files (id, user_id, uploaded_by_user_id, instance_id, object_key, filename, mime_type, byte_size) VALUES ($1, $2, $2, $3, $4, 'storage-quota.txt', 'text/plain', 1048576)`, quotaFileID, userA.ID, orgInstanceA, quotaObjectKey); err != nil {

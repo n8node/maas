@@ -13,7 +13,7 @@
 | Agents | CRUD `/agents`; layers; `POST /{id}/query`, `/ingest` | user |
 | Instances | CRUD `/instances`; ingest/query/file; sources/chunks; graph/wiki/rag/episodic/working/reflective subpaths | user |
 | Stored files and ingest tasks | `/files/overview`, `/ingest-tasks`, `/ingest-tasks/{taskId}`, `/ingest-tasks/{taskId}/cancel`, `/ingest-tasks/{taskId}/retry`, file list/download/delete/bulk-delete | authenticated user; file workspace scope and membership/role checks apply |
-| Webhooks | CRUD `/webhooks`, `/test`, `/deliveries` | user |
+| Webhooks | CRUD `/webhooks`, `/{id}/test`, `/{id}/deliveries` | selected personal or organization workspace; organization management requires owner/admin |
 | Admin | `/admin/*`: users, plans/packages/payments, instances/agents, analytics, prompts, flags/settings, audit, CSV, workers, S3 | superadmin |
 
 ## Контрактные особенности

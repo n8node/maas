@@ -3605,6 +3605,9 @@ export async function retryFileIngestTaskRequest(token: string, taskId: string):
 
 export type WebhookDTO = {
   id: string;
+  owner_type?: "user" | "organization";
+  owner_id?: string;
+  created_by?: string | null;
   url: string;
   events: string[];
   instance_id?: string | null;

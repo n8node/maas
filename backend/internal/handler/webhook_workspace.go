@@ -13,6 +13,8 @@ import (
 	"github.com/n8node/maas/backend/internal/resource"
 )
 
+var errWebhookTargetNotFound = errors.New("target resource does not belong to the selected workspace")
+
 type webhookWorkspace struct {
 	ownerType resource.OwnerType
 	ownerID   uuid.UUID
@@ -21,6 +23,9 @@ type webhookWorkspace struct {
 
 func (h *Webhooks) workspaceForRequest(r *http.Request, p *auth.Principal) (webhookWorkspace, error) {
 	rawID := strings.TrimSpace(r.Header.Get(middleware.OrganizationWorkspaceHeader))
+	if p.APIKey && p.OrganizationID == nil && rawID != "" {
+		return webhookWorkspace{}, errors.New("personal API keys cannot access organization webhooks")
+	}
 	if rawID == "" && p.OrganizationID != nil {
 		rawID = p.OrganizationID.String()
 	}
@@ -53,19 +58,24 @@ WHERE o.id = $1 AND o.status = 'active' AND ($3 OR om.user_id IS NOT NULL)`, org
 }
 
 func (h *Webhooks) writeWorkspaceError(w http.ResponseWriter, err error) {
-	if strings.Contains(err.Error(), "permission") {
-		WriteError(w, http.StatusForbidden, "FORBIDDEN", err.Error())
+	message := err.Error()
+	if strings.Contains(message, "permission") || strings.Contains(message, "cannot access") {
+		WriteError(w, http.StatusForbidden, "FORBIDDEN", message)
 		return
 	}
-	if strings.Contains(err.Error(), "not found") {
-		WriteError(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", err.Error())
+	if strings.Contains(message, "restricted") {
+		WriteError(w, http.StatusForbidden, "WORKSPACE_MISMATCH", message)
 		return
 	}
-	if strings.Contains(err.Error(), "invalid") {
-		WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE", err.Error())
+	if strings.Contains(message, "not found") {
+		WriteError(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", message)
 		return
 	}
-	WriteError(w, http.StatusForbidden, "WORKSPACE_MISMATCH", err.Error())
+	if strings.Contains(message, "invalid") {
+		WriteError(w, http.StatusBadRequest, "INVALID_WORKSPACE", message)
+		return
+	}
+	WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify webhook workspace")
 }
 
 func (h *Webhooks) validateTarget(r *http.Request, workspace webhookWorkspace, userID uuid.UUID, resourceType string, id *uuid.UUID) error {
@@ -73,18 +83,36 @@ func (h *Webhooks) validateTarget(r *http.Request, workspace webhookWorkspace, u
 		return nil
 	}
 	var exists bool
-	err := h.pool.QueryRow(r.Context(), `
+	switch resourceType {
+	case string(resource.MemoryInstanceType):
+		err := h.pool.QueryRow(r.Context(), `
 SELECT EXISTS (
-    SELECT 1 FROM resource_ownership ro
-    WHERE ro.resource_type = $1 AND ro.resource_id = $2 AND ro.owner_type = $3
-      AND (($3 = 'user' AND ro.owner_user_id = $4) OR ($3 = 'organization' AND ro.owner_organization_id = $5))
-)`, resourceType, *id, string(workspace.ownerType), userID, workspace.ownerID).Scan(&exists)
-	if err != nil {
-		return err
+    SELECT 1 FROM memory_instances m
+    JOIN resource_ownership ro ON ro.resource_type = 'memory_instance' AND ro.resource_id = m.id AND ro.service_owner_id = m.user_id
+    WHERE m.id = $1 AND ro.owner_type = $2
+      AND (($2 = 'user' AND ro.owner_user_id = $3 AND m.user_id = $3)
+        OR ($2 = 'organization' AND ro.owner_organization_id = $4))
+)`, *id, string(workspace.ownerType), userID, workspace.ownerID).Scan(&exists)
+		if err != nil {
+			return err
+		}
+	case "agent":
+		err := h.pool.QueryRow(r.Context(), `
+SELECT EXISTS (
+    SELECT 1 FROM agents a
+    JOIN resource_ownership ro ON ro.resource_type = 'agent' AND ro.resource_id = a.id AND ro.service_owner_id = a.user_id
+    WHERE a.id = $1 AND ro.owner_type = $2
+      AND (($2 = 'user' AND ro.owner_user_id = $3 AND a.user_id = $3)
+        OR ($2 = 'organization' AND ro.owner_organization_id = $4))
+)`, *id, string(workspace.ownerType), userID, workspace.ownerID).Scan(&exists)
+		if err != nil {
+			return err
+		}
+	default:
+		return errors.New("unsupported target resource")
 	}
 	if !exists {
-		return errors.New("target resource does not belong to the selected workspace")
+		return errWebhookTargetNotFound
 	}
 	return nil
 }
-

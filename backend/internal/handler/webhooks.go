@@ -68,7 +68,7 @@ func (h *Webhooks) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows, err := h.pool.Query(r.Context(), `
-SELECT w.id, w.user_id, w.owner_type, w.owner_id, w.created_by, w.url, w.secret, w.events, w.instance_id, w.agent_id, w.enabled, w.consecutive_failures, w.created_at, w.updated_at,
+SELECT w.id, w.user_id, w.owner_type, w.owner_id, w.created_by, w.url, w.events, w.instance_id, w.agent_id, w.enabled, w.consecutive_failures, w.created_at, w.updated_at,
        COALESCE(today.cnt, 0) AS deliveries_today,
        COALESCE(last7.total, 0) AS deliveries_7d,
        COALESCE(last7.ok, 0) AS delivered_7d
@@ -103,7 +103,7 @@ ORDER BY w.created_at DESC
 		var deliveries7d int
 		var delivered7d int
 		if err := rows.Scan(
-			&row.ID, &row.UserID, &row.OwnerType, &row.OwnerID, &row.CreatedBy, &row.URL, &row.Secret, &row.Events, &row.InstanceID, &row.AgentID, &row.Enabled, &row.ConsecutiveFailures, &row.CreatedAt, &row.UpdatedAt,
+			&row.ID, &row.UserID, &row.OwnerType, &row.OwnerID, &row.CreatedBy, &row.URL, &row.Events, &row.InstanceID, &row.AgentID, &row.Enabled, &row.ConsecutiveFailures, &row.CreatedAt, &row.UpdatedAt,
 			&deliveriesToday, &deliveries7d, &delivered7d,
 		); err != nil {
 			WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to read webhooks")
@@ -201,11 +201,19 @@ func (h *Webhooks) Create(w http.ResponseWriter, r *http.Request) {
 		enabled = *body.Enabled
 	}
 	if err := h.validateTarget(r, workspace, p.UserID, string(resource.MemoryInstanceType), instID); err != nil {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		if errors.Is(err, errWebhookTargetNotFound) {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "target resource does not belong to the selected workspace")
+		} else {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify target resource ownership")
+		}
 		return
 	}
 	if err := h.validateTarget(r, workspace, p.UserID, "agent", agentID); err != nil {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		if errors.Is(err, errWebhookTargetNotFound) {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "target resource does not belong to the selected workspace")
+		} else {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify target resource ownership")
+		}
 		return
 	}
 	secret, err := newWebhookSecret()
@@ -217,14 +225,39 @@ func (h *Webhooks) Create(w http.ResponseWriter, r *http.Request) {
 	if workspace.ownerType == resource.OwnerOrganization {
 		userID, ownerOrganizationID = nil, workspace.ownerID
 	}
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not create webhook")
+		return
+	}
+	defer tx.Rollback(r.Context())
 	var id uuid.UUID
-	err = h.pool.QueryRow(r.Context(), `
+	err = tx.QueryRow(r.Context(), `
 INSERT INTO webhooks (user_id, owner_type, owner_id, owner_organization_id, created_by, url, secret, events, instance_id, agent_id, enabled)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING id
-`, userID, string(workspace.ownerType), workspace.ownerID, ownerOrganizationID, p.UserID, strings.TrimSpace(body.URL), secret, events, instID, agentID, enabled).Scan(&id)
+`, userID, string(workspace.ownerType), workspace.ownerID, ownerOrganizationID, p.ActorUserIDValue(), strings.TrimSpace(body.URL), secret, events, instID, agentID, enabled).Scan(&id)
 	if err != nil {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "could not create webhook")
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not create webhook")
+		return
+	}
+	if workspace.ownerType == resource.OwnerOrganization {
+		_, err = tx.Exec(r.Context(), `
+INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_organization_id, service_owner_id, created_by)
+VALUES ('webhook', $1, 'organization', $2, $3, $4)
+`, id, workspace.ownerID, p.UserID, p.ActorUserIDValue())
+	} else {
+		_, err = tx.Exec(r.Context(), `
+INSERT INTO resource_ownership (resource_type, resource_id, owner_type, owner_user_id, service_owner_id, created_by)
+VALUES ('webhook', $1, 'user', $2, $2, $3)
+`, id, p.UserID, p.ActorUserIDValue())
+	}
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not register webhook ownership")
+		return
+	}
+	if err = tx.Commit(r.Context()); err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not create webhook")
 		return
 	}
 	WriteJSON(w, http.StatusCreated, map[string]any{"data": map[string]any{
@@ -329,11 +362,19 @@ func (h *Webhooks) Patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.validateTarget(r, workspace, p.UserID, string(resource.MemoryInstanceType), nextInstanceID); err != nil {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		if errors.Is(err, errWebhookTargetNotFound) {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "target resource does not belong to the selected workspace")
+		} else {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify target resource ownership")
+		}
 		return
 	}
 	if err := h.validateTarget(r, workspace, p.UserID, "agent", nextAgentID); err != nil {
-		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		if errors.Is(err, errWebhookTargetNotFound) {
+			WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "target resource does not belong to the selected workspace")
+		} else {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not verify target resource ownership")
+		}
 		return
 	}
 	nextSecret := current.Secret
@@ -347,7 +388,13 @@ func (h *Webhooks) Patch(w http.ResponseWriter, r *http.Request) {
 		nextSecret = s
 		rotatedSecret = &s
 	}
-	_, err = h.pool.Exec(r.Context(), `
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update webhook")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	_, err = tx.Exec(r.Context(), `
 UPDATE webhooks
 SET url = $4,
     secret = $5,
@@ -359,6 +406,16 @@ SET url = $4,
 WHERE owner_type = $1 AND owner_id = $2 AND id = $3
 `, string(workspace.ownerType), workspace.ownerID, id, nextURL, nextSecret, nextEvents, nextInstanceID, nextAgentID, nextEnabled)
 	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update webhook")
+		return
+	}
+	if body.InstanceID != nil || body.AgentID != nil {
+		if _, err := tx.Exec(r.Context(), `UPDATE webhook_deliveries SET status='failed', error_text='webhook target scope changed', next_retry_at=NULL WHERE webhook_id=$1 AND status='pending' AND (payload->>'instance_id' IS DISTINCT FROM $2 OR payload->>'agent_id' IS DISTINCT FROM $3)`, id, uuidString(nextInstanceID), uuidString(nextAgentID)); err != nil {
+			WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not reconcile pending webhook deliveries")
+			return
+		}
+	}
+	if err := tx.Commit(r.Context()); err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update webhook")
 		return
 	}
@@ -389,13 +446,27 @@ func (h *Webhooks) Delete(w http.ResponseWriter, r *http.Request) {
 		h.writeWorkspaceError(w, err)
 		return
 	}
-	tag, err := h.pool.Exec(r.Context(), `DELETE FROM webhooks WHERE owner_type = $1 AND owner_id = $2 AND id = $3`, string(workspace.ownerType), workspace.ownerID, id)
+	tx, err := h.pool.Begin(r.Context())
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not delete webhook")
+		return
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `DELETE FROM webhooks WHERE owner_type = $1 AND owner_id = $2 AND id = $3`, string(workspace.ownerType), workspace.ownerID, id)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not delete webhook")
 		return
 	}
 	if tag.RowsAffected() == 0 {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "webhook not found")
+		return
+	}
+	if _, err := tx.Exec(r.Context(), `DELETE FROM resource_ownership WHERE resource_type = 'webhook' AND resource_id = $1`, id); err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not delete webhook ownership")
+		return
+	}
+	if err := tx.Commit(r.Context()); err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not delete webhook")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -471,7 +542,7 @@ LIMIT $2
 			"event":           event,
 			"payload":         payloadAny,
 			"response_status": responseStatus,
-			"response_body":   nullableString(responseBody),
+			"response_body":   nil,
 			"attempts":        attempts,
 			"status":          status,
 			"duration_ms":     durationMS,
@@ -531,7 +602,7 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 		"event":      event,
 		"timestamp":  time.Now().UTC().Format(time.RFC3339Nano),
 		"webhook_id": webhook.ID.String(),
-		"workspace": map[string]any{"type": workspace.ownerType, "id": workspace.ownerID.String()},
+		"workspace":  map[string]any{"type": workspace.ownerType, "id": workspace.ownerID.String()},
 		"data": map[string]any{
 			"mode":        "test",
 			"description": "Webhook test delivery from dashboard",
@@ -572,21 +643,34 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 		errorText = &e
 	}
 
-	_, _ = h.pool.Exec(r.Context(), `
+	tx, dbErr := h.pool.Begin(r.Context())
+	if dbErr == nil {
+		_, dbErr = tx.Exec(r.Context(), `
 INSERT INTO webhook_deliveries (webhook_id, event, payload, response_status, response_body, attempts, status, duration_ms, error_text)
 VALUES ($1, $2, $3::jsonb, $4, $5, 1, $6, $7, $8)
 `, webhook.ID, event, payloadRaw, responseStatus, responseBody, deliveryStatus, duration, errorText)
-
-	if deliveryStatus == "delivered" {
-		_, _ = h.pool.Exec(r.Context(), `UPDATE webhooks SET consecutive_failures = 0, updated_at = now() WHERE id = $1`, webhook.ID)
-	} else {
-		_, _ = h.pool.Exec(r.Context(), `
+	}
+	if dbErr == nil {
+		if deliveryStatus == "delivered" {
+			_, dbErr = tx.Exec(r.Context(), `UPDATE webhooks SET consecutive_failures = 0, updated_at = now() WHERE id = $1`, webhook.ID)
+		} else {
+			_, dbErr = tx.Exec(r.Context(), `
 UPDATE webhooks
 SET consecutive_failures = consecutive_failures + 1,
     enabled = CASE WHEN consecutive_failures + 1 >= 10 THEN false ELSE enabled END,
     updated_at = now()
 WHERE id = $1
 `, webhook.ID)
+		}
+	}
+	if dbErr == nil {
+		dbErr = tx.Commit(r.Context())
+	} else if tx != nil {
+		_ = tx.Rollback(r.Context())
+	}
+	if dbErr != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not record webhook test delivery")
+		return
 	}
 
 	httpCode := http.StatusOK
@@ -596,7 +680,7 @@ WHERE id = $1
 	WriteJSON(w, httpCode, map[string]any{"data": map[string]any{
 		"delivery_status": deliveryStatus,
 		"response_status": responseStatus,
-		"response_body":   nullableString(responseBody),
+		"response_body":   nil,
 		"error_text":      nullableString(errorText),
 		"duration_ms":     duration,
 	}})
@@ -644,7 +728,7 @@ func filterPersonalEventPayload(payload any) any {
 		return payload
 	}
 	workspace, ok := data["workspace"].(map[string]any)
-	if !ok || workspace["type"] == resource.OwnerUser {
+	if !ok || fmt.Sprint(workspace["type"]) == string(resource.OwnerUser) {
 		return payload
 	}
 	return map[string]any{
@@ -694,6 +778,13 @@ func nullableString(s *string) any {
 }
 
 func nullableUUIDString(u *uuid.UUID) any {
+	if u == nil {
+		return nil
+	}
+	return u.String()
+}
+
+func uuidString(u *uuid.UUID) any {
 	if u == nil {
 		return nil
 	}

@@ -216,13 +216,16 @@ func requestHasOrganizationScope(r *http.Request) bool {
 }
 
 func apiKeyAllows(method, path string, permissions []string) bool {
-	for _, prefix := range []string{"/api/v1/api-keys", "/api/v1/organizations", "/api/v1/mcp-connect", "/api/v1/webhooks", "/api/v1/auth", "/api/v1/admin"} {
+	for _, prefix := range []string{"/api/v1/api-keys", "/api/v1/organizations", "/api/v1/mcp-connect", "/api/v1/auth", "/api/v1/admin"} {
 		if strings.HasPrefix(path, prefix) {
 			return false
 		}
 	}
+	if strings.HasPrefix(path, "/api/v1/webhooks") {
+		return containsPermission(permissions, "webhooks:manage") || containsPermission(permissions, "*")
+	}
 	if containsPermission(permissions, "*") {
-		return !strings.HasPrefix(path, "/api/v1/admin") && !strings.HasPrefix(path, "/api/v1/auth") && !strings.HasPrefix(path, "/api/v1/api-keys") && !strings.HasPrefix(path, "/api/v1/organizations") && !strings.HasPrefix(path, "/api/v1/mcp-connect") && !strings.HasPrefix(path, "/api/v1/webhooks") && !strings.HasPrefix(path, "/api/v1/user/llm-settings") && !strings.HasPrefix(path, "/api/v1/llm/providers") && !strings.HasPrefix(path, "/api/v1/llm/routes") && !strings.HasPrefix(path, "/api/v1/llm/proxies")
+		return !strings.HasPrefix(path, "/api/v1/admin") && !strings.HasPrefix(path, "/api/v1/auth") && !strings.HasPrefix(path, "/api/v1/api-keys") && !strings.HasPrefix(path, "/api/v1/organizations") && !strings.HasPrefix(path, "/api/v1/mcp-connect") && !strings.HasPrefix(path, "/api/v1/user/llm-settings") && !strings.HasPrefix(path, "/api/v1/llm/providers") && !strings.HasPrefix(path, "/api/v1/llm/routes") && !strings.HasPrefix(path, "/api/v1/llm/proxies")
 	}
 	for _, permission := range permissions {
 		switch permission {
