@@ -25,9 +25,6 @@ import {
 import { WebhookSignatureExamples } from "@/components/webhooks/WebhookSignatureExamples";
 import { getToken } from "@/lib/token";
 
-/** Product cap documented for tenants (enforced server-side may vary). */
-const WEBHOOKS_MAX_PER_USER = 10;
-
 const EVENT_GROUPS: { id: string; title: string; events: string[] }[] = [
   {
     id: "ingest",
@@ -176,6 +173,7 @@ function scopeLabel(item: WebhookDTO, instances: MemoryInstanceDTO[], agents: Ag
 export function WebhooksPageView() {
   const token = getToken() ?? "";
   const pathname = usePathname();
+  const organizationWorkspace = pathname.startsWith("/organizations/");
   const [webhooks, setWebhooks] = useState<WebhookDTO[]>([]);
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [agents, setAgents] = useState<AgentDTO[]>([]);
@@ -218,11 +216,17 @@ export function WebhooksPageView() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, organizationWorkspace]);
 
   useEffect(() => {
+    setWebhooks([]);
+    setDeliveries({});
+    setDeliveryLimit({});
+    setExpandedId(null);
+    setEditing(null);
+    setEditDraft(null);
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, pathname]);
 
   useEffect(() => {
     if (!token || !pathname) return;
@@ -467,7 +471,7 @@ export function WebhooksPageView() {
           <div>
             <h1 className="text-[18px] font-medium tracking-tight text-ink">Webhooks</h1>
             <p className="mt-1 max-w-2xl text-[12px] text-subtle">
-              Receive real-time events when memory operations complete. Payloads are signed with HMAC-SHA256.
+              Receive real-time events from this {organizationWorkspace ? "organization" : "personal"} workspace. Payloads are signed with HMAC-SHA256.
             </p>
           </div>
         </div>
@@ -478,7 +482,7 @@ export function WebhooksPageView() {
             <div className="text-[10px] font-medium uppercase tracking-[0.04em] text-subtle">Active webhooks</div>
             <div className="mt-0.5 text-[20px] font-medium tracking-tight text-ink">{stats.active}</div>
             <div className="mt-0.5 text-[11px] text-subtle">
-              of {WEBHOOKS_MAX_PER_USER} max · {planName} plan
+              {organizationWorkspace ? "Organization workspace" : "Personal workspace"} · {planName} plan
             </div>
           </div>
           <div className="border-b border-border px-5 py-3.5 md:border-b-0 md:border-r md:last:border-r-0">

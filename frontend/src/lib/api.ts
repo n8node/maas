@@ -58,7 +58,7 @@ const fetch: typeof globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
   if (url.startsWith(`${API_BASE}/api-keys`) || url.startsWith(`${API_BASE}/llm/`) || url.startsWith(`${API_BASE}/user/llm-settings`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
-  if (url.startsWith(`${API_BASE}/billing/`) || url.startsWith(`${API_BASE}/mcp-connect/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
+  if (url.startsWith(`${API_BASE}/billing/`) || url.startsWith(`${API_BASE}/mcp-connect/`) || url.startsWith(`${API_BASE}/webhooks`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   if (url.startsWith(`${API_BASE}/llm/`) || url.startsWith(`${API_BASE}/user/llm-settings`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   if (url.startsWith(`${API_BASE}/files`) && (url.length === `${API_BASE}/files`.length || url[`${API_BASE}/files`.length] === "/" || url[`${API_BASE}/files`.length] === "?")) {
     return globalThis.fetch(input, scopedFilesInit(init));

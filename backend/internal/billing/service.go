@@ -72,6 +72,10 @@ type EventPublisher interface {
 	PublishEvent(ctx context.Context, userID uuid.UUID, event string, payload map[string]any, instanceID *uuid.UUID, agentID *uuid.UUID) error
 }
 
+type WorkspaceEventPublisher interface {
+	PublishWorkspaceEvent(ctx context.Context, owner resource.Scope, actorID uuid.UUID, event string, payload map[string]any, instanceID *uuid.UUID, agentID *uuid.UUID) error
+}
+
 type EventPublishInput struct {
 	UserID     uuid.UUID
 	Event      string
@@ -720,6 +724,12 @@ func ownerLegacyUserID(owner Owner) *uuid.UUID {
 
 func (s *Service) publishEvent(ctx context.Context, in EventPublishInput) {
 	if s.events == nil {
+		return
+	}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		if publisher, supported := s.events.(WorkspaceEventPublisher); supported {
+			_ = publisher.PublishWorkspaceEvent(ctx, scope, scope.ActorID, in.Event, in.Payload, in.InstanceID, in.AgentID)
+		}
 		return
 	}
 	_ = s.events.PublishEvent(ctx, in.UserID, in.Event, in.Payload, in.InstanceID, in.AgentID)

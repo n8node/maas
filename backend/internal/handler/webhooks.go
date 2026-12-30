@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +22,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/n8node/maas/backend/internal/auth"
+	"github.com/n8node/maas/backend/internal/resource"
+	"github.com/n8node/maas/backend/internal/webhookhttp"
 )
 
 type Webhooks struct {
@@ -35,7 +36,10 @@ func NewWebhooks(pool *pgxpool.Pool) *Webhooks {
 
 type webhookRow struct {
 	ID                  uuid.UUID
-	UserID              uuid.UUID
+	UserID              *uuid.UUID
+	OwnerType           resource.OwnerType
+	OwnerID             uuid.UUID
+	CreatedBy           *uuid.UUID
 	URL                 string
 	Secret              string
 	Events              []string
@@ -57,9 +61,14 @@ func (h *Webhooks) List(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 		return
 	}
+	workspace, err := h.workspaceForRequest(r, p)
+	if err != nil {
+		h.writeWorkspaceError(w, err)
+		return
+	}
 
 	rows, err := h.pool.Query(r.Context(), `
-SELECT w.id, w.user_id, w.url, w.secret, w.events, w.instance_id, w.agent_id, w.enabled, w.consecutive_failures, w.created_at, w.updated_at,
+SELECT w.id, w.user_id, w.owner_type, w.owner_id, w.created_by, w.url, w.secret, w.events, w.instance_id, w.agent_id, w.enabled, w.consecutive_failures, w.created_at, w.updated_at,
        COALESCE(today.cnt, 0) AS deliveries_today,
        COALESCE(last7.total, 0) AS deliveries_7d,
        COALESCE(last7.ok, 0) AS delivered_7d
@@ -78,9 +87,9 @@ LEFT JOIN (
   WHERE created_at >= now() - interval '7 day'
   GROUP BY webhook_id
 ) last7 ON last7.webhook_id = w.id
-WHERE w.user_id = $1
+WHERE w.owner_type = $1 AND w.owner_id = $2
 ORDER BY w.created_at DESC
-`, p.UserID)
+`, string(workspace.ownerType), workspace.ownerID)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to list webhooks")
 		return
@@ -94,7 +103,7 @@ ORDER BY w.created_at DESC
 		var deliveries7d int
 		var delivered7d int
 		if err := rows.Scan(
-			&row.ID, &row.UserID, &row.URL, &row.Secret, &row.Events, &row.InstanceID, &row.AgentID, &row.Enabled, &row.ConsecutiveFailures, &row.CreatedAt, &row.UpdatedAt,
+			&row.ID, &row.UserID, &row.OwnerType, &row.OwnerID, &row.CreatedBy, &row.URL, &row.Secret, &row.Events, &row.InstanceID, &row.AgentID, &row.Enabled, &row.ConsecutiveFailures, &row.CreatedAt, &row.UpdatedAt,
 			&deliveriesToday, &deliveries7d, &delivered7d,
 		); err != nil {
 			WriteError(w, http.StatusInternalServerError, "INTERNAL", "failed to read webhooks")
@@ -106,6 +115,9 @@ ORDER BY w.created_at DESC
 		}
 		out = append(out, map[string]any{
 			"id":                   row.ID.String(),
+			"owner_type":           row.OwnerType,
+			"owner_id":             row.OwnerID.String(),
+			"created_by":           nullableUUIDString(row.CreatedBy),
 			"url":                  row.URL,
 			"events":               row.Events,
 			"instance_id":          nullableUUIDString(row.InstanceID),
@@ -141,6 +153,11 @@ func (h *Webhooks) Create(w http.ResponseWriter, r *http.Request) {
 	p, ok := auth.PrincipalFromContext(r.Context())
 	if !ok {
 		WriteError(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
+		return
+	}
+	workspace, err := h.workspaceForRequest(r, p)
+	if err != nil {
+		h.writeWorkspaceError(w, err)
 		return
 	}
 	var body webhookCreateBody
@@ -183,17 +200,29 @@ func (h *Webhooks) Create(w http.ResponseWriter, r *http.Request) {
 	if body.Enabled != nil {
 		enabled = *body.Enabled
 	}
+	if err := h.validateTarget(r, workspace, p.UserID, string(resource.MemoryInstanceType), instID); err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err := h.validateTarget(r, workspace, p.UserID, "agent", agentID); err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
 	secret, err := newWebhookSecret()
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not generate secret")
 		return
 	}
+	var userID, ownerOrganizationID any = p.UserID, nil
+	if workspace.ownerType == resource.OwnerOrganization {
+		userID, ownerOrganizationID = nil, workspace.ownerID
+	}
 	var id uuid.UUID
 	err = h.pool.QueryRow(r.Context(), `
-INSERT INTO webhooks (user_id, url, secret, events, instance_id, agent_id, enabled)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO webhooks (user_id, owner_type, owner_id, owner_organization_id, created_by, url, secret, events, instance_id, agent_id, enabled)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 RETURNING id
-`, p.UserID, strings.TrimSpace(body.URL), secret, events, instID, agentID, enabled).Scan(&id)
+`, userID, string(workspace.ownerType), workspace.ownerID, ownerOrganizationID, p.UserID, strings.TrimSpace(body.URL), secret, events, instID, agentID, enabled).Scan(&id)
 	if err != nil {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "could not create webhook")
 		return
@@ -234,7 +263,12 @@ func (h *Webhooks) Patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	current, err := h.getWebhook(r.Context(), p.UserID, id)
+	workspace, err := h.workspaceForRequest(r, p)
+	if err != nil {
+		h.writeWorkspaceError(w, err)
+		return
+	}
+	current, err := h.getWebhook(r.Context(), workspace, id)
 	if errors.Is(err, errWebhookNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "webhook not found")
 		return
@@ -294,6 +328,14 @@ func (h *Webhooks) Patch(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "use either instance_id or agent_id")
 		return
 	}
+	if err := h.validateTarget(r, workspace, p.UserID, string(resource.MemoryInstanceType), nextInstanceID); err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	if err := h.validateTarget(r, workspace, p.UserID, "agent", nextAgentID); err != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
 	nextSecret := current.Secret
 	var rotatedSecret *string
 	if body.RotateSecret != nil && *body.RotateSecret {
@@ -307,15 +349,15 @@ func (h *Webhooks) Patch(w http.ResponseWriter, r *http.Request) {
 	}
 	_, err = h.pool.Exec(r.Context(), `
 UPDATE webhooks
-SET url = $3,
-    secret = $4,
-    events = $5,
-    instance_id = $6,
-    agent_id = $7,
-    enabled = $8,
+SET url = $4,
+    secret = $5,
+    events = $6,
+    instance_id = $7,
+    agent_id = $8,
+    enabled = $9,
     updated_at = now()
-WHERE user_id = $1 AND id = $2
-`, p.UserID, id, nextURL, nextSecret, nextEvents, nextInstanceID, nextAgentID, nextEnabled)
+WHERE owner_type = $1 AND owner_id = $2 AND id = $3
+`, string(workspace.ownerType), workspace.ownerID, id, nextURL, nextSecret, nextEvents, nextInstanceID, nextAgentID, nextEnabled)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not update webhook")
 		return
@@ -342,7 +384,12 @@ func (h *Webhooks) Delete(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid webhook id")
 		return
 	}
-	tag, err := h.pool.Exec(r.Context(), `DELETE FROM webhooks WHERE user_id = $1 AND id = $2`, p.UserID, id)
+	workspace, err := h.workspaceForRequest(r, p)
+	if err != nil {
+		h.writeWorkspaceError(w, err)
+		return
+	}
+	tag, err := h.pool.Exec(r.Context(), `DELETE FROM webhooks WHERE owner_type = $1 AND owner_id = $2 AND id = $3`, string(workspace.ownerType), workspace.ownerID, id)
 	if err != nil {
 		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not delete webhook")
 		return
@@ -369,8 +416,16 @@ func (h *Webhooks) Deliveries(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid webhook id")
 		return
 	}
-	if _, err := h.getWebhook(r.Context(), p.UserID, id); errors.Is(err, errWebhookNotFound) {
+	workspace, err := h.workspaceForRequest(r, p)
+	if err != nil {
+		h.writeWorkspaceError(w, err)
+		return
+	}
+	if _, err := h.getWebhook(r.Context(), workspace, id); errors.Is(err, errWebhookNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "webhook not found")
+		return
+	} else if err != nil {
+		WriteError(w, http.StatusInternalServerError, "INTERNAL", "could not load webhook")
 		return
 	}
 	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
@@ -408,6 +463,9 @@ LIMIT $2
 		}
 		var payloadAny any
 		_ = json.Unmarshal(payload, &payloadAny)
+		if workspace.ownerType == resource.OwnerUser {
+			payloadAny = filterPersonalEventPayload(payloadAny)
+		}
 		out = append(out, map[string]any{
 			"id":              did,
 			"event":           event,
@@ -439,7 +497,12 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid webhook id")
 		return
 	}
-	webhook, err := h.getWebhook(r.Context(), p.UserID, id)
+	workspace, err := h.workspaceForRequest(r, p)
+	if err != nil {
+		h.writeWorkspaceError(w, err)
+		return
+	}
+	webhook, err := h.getWebhook(r.Context(), workspace, id)
 	if errors.Is(err, errWebhookNotFound) {
 		WriteError(w, http.StatusNotFound, "NOT_FOUND", "webhook not found")
 		return
@@ -460,10 +523,15 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 			event = "memory.ingest.completed"
 		}
 	}
+	if !containsEvent(webhook.Events, event) {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "test event must be selected for this webhook")
+		return
+	}
 	payload := map[string]any{
 		"event":      event,
 		"timestamp":  time.Now().UTC().Format(time.RFC3339Nano),
 		"webhook_id": webhook.ID.String(),
+		"workspace": map[string]any{"type": workspace.ownerType, "id": workspace.ownerID.String()},
 		"data": map[string]any{
 			"mode":        "test",
 			"description": "Webhook test delivery from dashboard",
@@ -471,8 +539,12 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 	}
 	payloadRaw, _ := json.Marshal(payload)
 	signature := signWebhookPayload(webhook.Secret, payloadRaw)
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodPost, webhook.URL, bytes.NewReader(payloadRaw))
+	client := webhookhttp.NewClient(10 * time.Second)
+	req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, webhook.URL, bytes.NewReader(payloadRaw))
+	if reqErr != nil {
+		WriteError(w, http.StatusBadRequest, "VALIDATION_ERROR", "invalid webhook destination")
+		return
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-MemoryService-Signature", signature)
 	req.Header.Set("User-Agent", "mnemoniqa-webhook-test/1.0")
@@ -488,11 +560,7 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 		defer resp.Body.Close()
 		code := resp.StatusCode
 		responseStatus = &code
-		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1000))
-		bodyText := strings.TrimSpace(string(bodyBytes))
-		if bodyText != "" {
-			responseBody = &bodyText
-		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1000))
 		if code >= 200 && code < 300 {
 			deliveryStatus = "delivered"
 		} else {
@@ -500,7 +568,7 @@ func (h *Webhooks) Test(w http.ResponseWriter, r *http.Request) {
 			errorText = &e
 		}
 	} else if reqErr != nil {
-		e := reqErr.Error()
+		e := "webhook request failed"
 		errorText = &e
 	}
 
@@ -536,14 +604,14 @@ WHERE id = $1
 
 var errWebhookNotFound = errors.New("webhook not found")
 
-func (h *Webhooks) getWebhook(ctx context.Context, userID uuid.UUID, id uuid.UUID) (*webhookRow, error) {
+func (h *Webhooks) getWebhook(ctx context.Context, workspace webhookWorkspace, id uuid.UUID) (*webhookRow, error) {
 	row := webhookRow{}
 	err := h.pool.QueryRow(ctx, `
-SELECT id, user_id, url, secret, events, instance_id, agent_id, enabled, consecutive_failures, created_at, updated_at
+SELECT id, user_id, owner_type, owner_id, created_by, url, secret, events, instance_id, agent_id, enabled, consecutive_failures, created_at, updated_at
 FROM webhooks
-WHERE user_id = $1 AND id = $2
-`, userID, id).Scan(
-		&row.ID, &row.UserID, &row.URL, &row.Secret, &row.Events, &row.InstanceID, &row.AgentID, &row.Enabled, &row.ConsecutiveFailures, &row.CreatedAt, &row.UpdatedAt,
+WHERE owner_type = $1 AND owner_id = $2 AND id = $3
+`, string(workspace.ownerType), workspace.ownerID, id).Scan(
+		&row.ID, &row.UserID, &row.OwnerType, &row.OwnerID, &row.CreatedBy, &row.URL, &row.Secret, &row.Events, &row.InstanceID, &row.AgentID, &row.Enabled, &row.ConsecutiveFailures, &row.CreatedAt, &row.UpdatedAt,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -555,20 +623,36 @@ WHERE user_id = $1 AND id = $2
 }
 
 func validateWebhookURL(raw string) error {
-	s := strings.TrimSpace(raw)
-	if s == "" {
+	if strings.TrimSpace(raw) == "" {
 		return errors.New("url is required")
 	}
-	u, err := url.Parse(s)
-	if err != nil || u == nil || u.Scheme == "" || u.Host == "" {
-		return errors.New("invalid url")
+	return webhookhttp.ValidateURL(raw)
+}
+
+func containsEvent(events []string, event string) bool {
+	for _, candidate := range events {
+		if candidate == event {
+			return true
+		}
 	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-	default:
-		return errors.New("url must start with http:// or https://")
+	return false
+}
+
+func filterPersonalEventPayload(payload any) any {
+	data, ok := payload.(map[string]any)
+	if !ok {
+		return payload
 	}
-	return nil
+	workspace, ok := data["workspace"].(map[string]any)
+	if !ok || workspace["type"] == resource.OwnerUser {
+		return payload
+	}
+	return map[string]any{
+		"event":     data["event"],
+		"timestamp": data["timestamp"],
+		"workspace": map[string]any{"type": resource.OwnerUser},
+		"data":      map[string]any{"filtered": "event belongs to a different workspace"},
+	}
 }
 
 func sanitizeEvents(in []string) []string {

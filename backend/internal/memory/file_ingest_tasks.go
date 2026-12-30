@@ -717,6 +717,16 @@ func (s *Service) failIngestTaskWithMeta(ctx context.Context, taskID, userID, in
 		return
 	}
 	s.failIngestTask(ctx, taskID, msg)
+	if _, ok := resource.ScopeFromContext(ctx); !ok {
+		var ownerType string
+		var ownerID, actorID uuid.UUID
+		if err := s.pool.QueryRow(ctx, `SELECT owner_type, owner_id, COALESCE(actor_user_id, user_id) FROM memory_file_ingest_tasks WHERE id = $1 AND user_id = $2`, taskID, userID).Scan(&ownerType, &ownerID, &actorID); err == nil && ownerType == string(resource.OwnerOrganization) {
+			var serviceOwnerID uuid.UUID
+			if err := s.pool.QueryRow(ctx, `SELECT service_owner_id FROM resource_ownership WHERE resource_type='memory_instance' AND resource_id=$1 AND owner_type='organization' AND owner_organization_id=$2`, instanceID, ownerID).Scan(&serviceOwnerID); err == nil {
+				ctx = resource.WithScope(ctx, resource.Scope{OwnerType: resource.OwnerOrganization, OwnerID: ownerID, ActorID: actorID, ServiceOwnerID: serviceOwnerID, Role: "admin"})
+			}
+		}
+	}
 	s.publishEvent(ctx, EventPublishInput{
 		UserID:     userID,
 		Event:      "memory.ingest.failed",

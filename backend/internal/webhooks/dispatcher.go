@@ -16,6 +16,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/n8node/maas/backend/internal/resource"
+	"github.com/n8node/maas/backend/internal/webhookhttp"
 )
 
 type Dispatcher struct {
@@ -37,7 +40,7 @@ type deliveryItem struct {
 func NewDispatcher(pool *pgxpool.Pool, logger *slog.Logger) *Dispatcher {
 	return &Dispatcher{
 		pool:   pool,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: webhookhttp.NewClient(10 * time.Second),
 		logger: logger,
 	}
 }
@@ -58,8 +61,16 @@ func (d *Dispatcher) Start(ctx context.Context) {
 }
 
 func (d *Dispatcher) PublishEvent(ctx context.Context, userID uuid.UUID, event string, payload map[string]any, instanceID *uuid.UUID, agentID *uuid.UUID) error {
+	owner := resource.Scope{OwnerType: resource.OwnerUser, OwnerID: userID, ServiceOwnerID: userID}
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		owner = scope
+	}
+	return d.PublishWorkspaceEvent(ctx, owner, userID, event, payload, instanceID, agentID)
+}
+
+func (d *Dispatcher) PublishWorkspaceEvent(ctx context.Context, owner resource.Scope, actorID uuid.UUID, event string, payload map[string]any, instanceID *uuid.UUID, agentID *uuid.UUID) error {
 	event = strings.TrimSpace(event)
-	if userID == uuid.Nil || event == "" {
+	if owner.OwnerID == uuid.Nil || event == "" || owner.OwnerType != resource.OwnerUser && owner.OwnerType != resource.OwnerOrganization {
 		return nil
 	}
 	if payload == nil {
@@ -71,19 +82,36 @@ func (d *Dispatcher) PublishEvent(ctx context.Context, userID uuid.UUID, event s
 		"data":        payload,
 		"instance_id": nullableUUIDString(instanceID),
 		"agent_id":    nullableUUIDString(agentID),
+		"workspace": map[string]any{
+			"type": owner.OwnerType,
+			"id":   owner.OwnerID.String(),
+		},
 	}
 	raw, _ := json.Marshal(envelope)
 
 	_, err := d.pool.Exec(ctx, `
 INSERT INTO webhook_deliveries (webhook_id, event, payload, status, attempts, next_retry_at, created_at, last_attempt_at)
-SELECT w.id, $2, $3::jsonb, 'pending', 0, now(), now(), NULL
+SELECT w.id, $3, $4::jsonb, 'pending', 0, now(), now(), NULL
 FROM webhooks w
-WHERE w.user_id = $1
+WHERE w.owner_type = $1 AND w.owner_id = $2
   AND w.enabled = true
-  AND $2 = ANY(w.events)
-  AND ($4::uuid IS NULL OR w.instance_id IS NULL OR w.instance_id = $4)
-  AND ($5::uuid IS NULL OR w.agent_id IS NULL OR w.agent_id = $5)
-`, userID, event, raw, instanceID, agentID)
+  AND $3 = ANY(w.events)
+  AND (w.instance_id IS NULL OR w.instance_id = $5)
+  AND (w.agent_id IS NULL OR w.agent_id = $6)
+  AND ($5::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM resource_ownership ro
+      WHERE ro.resource_type = 'memory_instance' AND ro.resource_id = $5 AND ro.owner_type = $1
+        AND (($1 = 'user' AND ro.owner_user_id = $2) OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+  ))
+  AND ($6::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM resource_ownership ro
+      WHERE ro.resource_type = 'agent' AND ro.resource_id = $6 AND ro.owner_type = $1
+        AND (($1 = 'user' AND ro.owner_user_id = $2) OR ($1 = 'organization' AND ro.owner_organization_id = $2))
+  ))
+  AND ($1 = 'user' OR EXISTS (
+      SELECT 1 FROM organizations o WHERE o.id = $2 AND o.status = 'active'
+  ))
+`, string(owner.OwnerType), owner.OwnerID, event, raw, instanceID, agentID)
 	return err
 }
 
@@ -124,7 +152,12 @@ LIMIT $1
 
 func (d *Dispatcher) processOne(ctx context.Context, it deliveryItem) {
 	nextAttempt := it.attempts + 1
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, it.url, bytes.NewReader(it.payload))
+	req, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, it.url, bytes.NewReader(it.payload))
+	if requestErr != nil {
+		e := "invalid webhook destination"
+		d.recordAttemptFailure(ctx, it, nextAttempt, nil, nil, &e, 0)
+		return
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-MemoryService-Signature", signPayload(it.secret, it.payload))
 	req.Header.Set("User-Agent", "mnemoniqa-webhook-dispatcher/1.0")
@@ -138,17 +171,13 @@ func (d *Dispatcher) processOne(ctx context.Context, it deliveryItem) {
 	var errorText *string
 	delivered := false
 	if err != nil {
-		e := err.Error()
+		e := "webhook request failed"
 		errorText = &e
 	} else {
 		defer resp.Body.Close()
 		code := resp.StatusCode
 		responseStatus = &code
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1000))
-		bt := strings.TrimSpace(string(body))
-		if bt != "" {
-			responseBody = &bt
-		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1000))
 		delivered = code >= 200 && code < 300
 		if !delivered {
 			e := fmt.Sprintf("non-2xx response: %d", code)
@@ -172,7 +201,10 @@ WHERE id = $1
 		_, _ = d.pool.Exec(ctx, `UPDATE webhooks SET consecutive_failures = 0, updated_at = now() WHERE id = $1`, it.webhookID)
 		return
 	}
+	d.recordAttemptFailure(ctx, it, nextAttempt, responseStatus, responseBody, errorText, duration)
+}
 
+func (d *Dispatcher) recordAttemptFailure(ctx context.Context, it deliveryItem, nextAttempt int, responseStatus *int, responseBody *string, errorText *string, duration int) {
 	maxAttempts := 4 // initial + 3 retries (10s, 60s, 300s)
 	if nextAttempt >= maxAttempts {
 		_, _ = d.pool.Exec(ctx, `

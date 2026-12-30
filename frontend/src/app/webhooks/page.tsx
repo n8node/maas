@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { InstancesShell } from "@/components/instances/InstancesShell";
@@ -11,6 +11,7 @@ import { clearToken, getToken } from "@/lib/token";
 
 export default function WebhooksPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const [user, setUser] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -62,7 +63,7 @@ export default function WebhooksPage() {
 
   return (
     <InstancesShell user={user} onLogout={logout} title="" omitHeader>
-      <WebhooksPageView />
+      <WebhooksPageView key={pathname} />
     </InstancesShell>
   );
 }

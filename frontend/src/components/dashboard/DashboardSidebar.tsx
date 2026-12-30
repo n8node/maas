@@ -137,7 +137,8 @@ export function DashboardSidebar({
     (organizationFilesPath != null && (pathname === organizationFilesPath || pathname.startsWith(`${organizationFilesPath}/`)));
   const organizationTasksPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/tasks` : null;
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/") || (organizationTasksPath != null && pathname === organizationTasksPath);
-  const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
+  const organizationWebhooksPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/webhooks` : null;
+  const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/") || (organizationWebhooksPath != null && pathname === organizationWebhooksPath);
   const apiKeysActive = pathname === "/api-keys" || Boolean(organizationPathMatch && pathname === `/organizations/${organizationPathMatch[1]}/api-keys`);
   const docsActive = pathname === "/docs" || pathname.startsWith("/docs/");
   const mcpConnectActive = pathname === "/mcp-connect" || pathname.startsWith("/mcp-connect/") || Boolean(organizationPathMatch && pathname === `/organizations/${organizationPathMatch[1]}/mcp-connect`);
@@ -425,15 +426,21 @@ export function DashboardSidebar({
         >
           MCP Connect
         </Link>
-        {organizationWorkspaceActive ? <span title="Webhooks are account-scoped." className={organizationUnavailableClass}>Webhooks<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
-          href="/webhooks"
-          className={clsx(
-            "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
-            webhooksActive && "bg-bg2 font-medium text-ink",
-          )}
-        >
-          Webhooks
-        </Link>}
+        {organizationWorkspaceActive && activeOrganization?.role === "member" ? (
+          <span title="Organization webhooks are managed by owners and admins." className={organizationUnavailableClass}>
+            Webhooks<span className="ml-auto text-[10px] text-subtle">Admin only</span>
+          </span>
+        ) : (
+          <Link
+            href={organizationWorkspaceActive && organizationWebhooksPath ? organizationWebhooksPath : "/webhooks"}
+            className={clsx(
+              "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
+              webhooksActive && "bg-bg2 font-medium text-ink",
+            )}
+          >
+            Webhooks
+          </Link>
+        )}
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Account</div>
         <Link href="/organizations" className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations" && "bg-bg2 font-medium text-ink")}>Organizations</Link>
         <Link href="/organizations/invitations" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname === "/organizations/invitations" && "bg-bg2 font-medium text-ink")}>Invitations{pendingInvitations > 0 ? <span className="ml-auto rounded-full bg-[#f5f0df] px-1.5 py-0.5 text-[10px] font-semibold text-[#8b742f]">{pendingInvitations}</span> : null}</Link>
