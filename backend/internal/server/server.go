@@ -177,6 +177,7 @@ func New(opts Options) http.Handler {
 		r.With(authRoute).Post("/auth/email-verification/request", authH.RequestEmailVerification)
 		r.With(authRoute).Get("/api-keys", keysH.List)
 		r.With(authRoute).Post("/api-keys", keysH.Create)
+		r.With(authRoute).Patch("/api-keys/{id}", keysH.Update)
 		r.With(authRoute).Delete("/api-keys/{id}", keysH.Delete)
 
 		r.With(authRoute).Get("/user/llm-settings", userLLMH.Get)

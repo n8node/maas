@@ -159,7 +159,7 @@ export default function DocsPage() {
               <div className="text-[11px] font-medium uppercase tracking-[0.08em] text-subtle">Auth</div>
               <h2 className="mt-1 text-[15px] font-medium text-ink">API keys</h2>
               <p className="mt-1 text-[12px] leading-relaxed text-subtle">
-                Create and revoke keys for server-to-server integrations and MCP endpoints.
+                Use X-API-Key for personal or organization keys. Organization keys are scoped to their owner workspace and can be managed from the organization API keys page.
               </p>
             </Link>
 

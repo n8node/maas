@@ -41,6 +41,23 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 			scope.OwnerID = principal.UserID
 			scope.ServiceOwnerID = principal.UserID
 			scope.Role = "owner"
+			if principal.APIKey && principal.OrganizationID == nil && strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)) != "" {
+				writeJSONErr(w, http.StatusForbidden, "WORKSPACE_MISMATCH", "personal API keys cannot access organization resources")
+				return
+			}
+			if principal.APIKey && principal.OrganizationID != nil && strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)) == "" {
+				r.Header.Set(OrganizationWorkspaceHeader, principal.OrganizationID.String())
+			}
+			if principal.APIKey && principal.OrganizationID != nil {
+				if rawID := strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)); rawID != "" {
+					requestedID, err := uuid.Parse(rawID)
+					if err != nil || requestedID != *principal.OrganizationID {
+						writeJSONErr(w, http.StatusForbidden, "WORKSPACE_MISMATCH", "API key is restricted to its organization workspace")
+						return
+					}
+				}
+				r.Header.Set(OrganizationWorkspaceHeader, principal.OrganizationID.String())
+			}
 			instanceID, hasInstanceID := uuid.Nil, false
 			if rawID := strings.TrimSpace(chi.URLParam(r, "id")); rawID != "" {
 				var err error
@@ -58,18 +75,29 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 					writeJSONErr(w, http.StatusBadRequest, "INVALID_WORKSPACE", "invalid organization workspace")
 					return
 				}
+				if principal.APIKey && (principal.OrganizationID == nil || orgID != *principal.OrganizationID) {
+					writeJSONErr(w, http.StatusForbidden, "WORKSPACE_MISMATCH", "API key is restricted to its organization workspace")
+					return
+				}
 				err = pool.QueryRow(r.Context(), `
-					SELECT om.role, COALESCE(
+					SELECT CASE WHEN $3 THEN 'admin' ELSE om.role END, COALESCE(
 						(SELECT ro.service_owner_id FROM resource_ownership ro
 						 WHERE ro.owner_type='organization' AND ro.owner_organization_id=o.id
 						   AND ro.resource_type IN ('memory_instance','stored_file','agent')
 						 ORDER BY CASE ro.resource_type WHEN 'memory_instance' THEN 0 WHEN 'stored_file' THEN 1 ELSE 2 END, ro.created_at
 						 LIMIT 1), o.created_by, om.user_id)
-					FROM organization_members om
-				JOIN organizations o ON o.id = om.organization_id AND o.status = 'active'
-					WHERE om.organization_id = $1 AND om.user_id = $2`, orgID, principal.UserID).Scan(&scope.Role, &scope.ServiceOwnerID)
+					FROM organizations o
+				LEFT JOIN organization_members om ON om.organization_id=o.id AND om.user_id=$2
+				WHERE o.id=$1 AND o.status='active' AND ($3 OR om.user_id IS NOT NULL)`, orgID, principal.UserID, principal.APIKey).Scan(&scope.Role, &scope.ServiceOwnerID)
+				if principal.APIKey {
+					scope.ActorID = principal.ActorUserIDValue()
+				}
 				if err != nil {
-					writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+					if principal.APIKey && principal.OrganizationID != nil {
+						writeJSONErr(w, http.StatusUnauthorized, "INVALID_API_KEY", "organization API key is no longer active")
+					} else {
+						writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+					}
 					return
 				}
 				scope.OwnerType = resource.OwnerOrganization
@@ -93,6 +121,11 @@ func ResourceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				}
 				if scope.OwnerType == resource.OwnerOrganization {
 					scope.ServiceOwnerID = owner.serviceOwnerID
+					if principal.APIKey {
+						p := *principal
+						p.UserID = scope.ServiceOwnerID
+						r = r.WithContext(auth.WithPrincipal(r.Context(), &p))
+					}
 				}
 				if scope.OwnerType == resource.OwnerOrganization {
 					if !canOperateOnInstance(r.Method, r.URL.Path, scope.Role) {
@@ -147,25 +180,51 @@ func BillingWorkspaceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				writeJSONErr(w, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication")
 				return
 			}
+			if principal.APIKey && principal.OrganizationID == nil {
+				writeJSONErr(w, http.StatusForbidden, "FORBIDDEN", "personal API keys cannot access organization billing")
+				return
+			}
 			orgID, err := uuid.Parse(rawID)
 			if err != nil {
 				writeJSONErr(w, http.StatusBadRequest, "INVALID_WORKSPACE", "invalid organization workspace")
 				return
 			}
-			var role string
-			err = pool.QueryRow(r.Context(), `
-				SELECT om.role FROM organization_members om
-				JOIN organizations o ON o.id = om.organization_id AND o.status = 'active'
-				WHERE om.organization_id = $1 AND om.user_id = $2`, orgID, principal.UserID).Scan(&role)
-			if err != nil {
-				writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+			if principal.APIKey && orgID != *principal.OrganizationID {
+				writeJSONErr(w, http.StatusForbidden, "WORKSPACE_MISMATCH", "API key is restricted to its organization workspace")
 				return
 			}
-			if role != "owner" && role != "admin" {
+			var scope resource.Scope
+			actorID := principal.UserID
+			if principal.ActorUserID != nil {
+				actorID = *principal.ActorUserID
+			}
+			scope = resource.Scope{OwnerType: resource.OwnerOrganization, OwnerID: orgID, ActorID: actorID, ServiceOwnerID: principal.UserID}
+			err = pool.QueryRow(r.Context(), `
+				SELECT CASE WHEN $3 THEN 'admin' ELSE om.role END,
+				       COALESCE(owner.service_owner_id, o.created_by, om.user_id)
+				FROM organizations o
+				LEFT JOIN organization_members om ON om.organization_id=o.id AND om.user_id=$2
+				LEFT JOIN LATERAL (
+					SELECT ro.service_owner_id FROM resource_ownership ro
+					WHERE ro.owner_type='organization' AND ro.owner_organization_id=o.id
+					ORDER BY ro.created_at, ro.resource_id LIMIT 1
+				) owner ON true
+				WHERE o.id=$1 AND o.status='active' AND ($3 OR om.user_id IS NOT NULL)`, orgID, principal.UserID, principal.APIKey).Scan(&scope.Role, &scope.ServiceOwnerID)
+			if err != nil {
+				if principal.APIKey && principal.OrganizationID != nil {
+					writeJSONErr(w, http.StatusUnauthorized, "INVALID_API_KEY", "organization API key is no longer active")
+				} else {
+					writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+				}
+				return
+			}
+			if scope.Role != "owner" && scope.Role != "admin" {
 				writeJSONErr(w, http.StatusForbidden, "FORBIDDEN", "organization owner or admin permission is required to view or manage billing")
 				return
 			}
-			scope := resource.Scope{OwnerType: resource.OwnerOrganization, OwnerID: orgID, ActorID: principal.UserID, ServiceOwnerID: principal.UserID, Role: role}
+			if principal.APIKey && principal.ActorUserID != nil {
+				scope.ActorID = *principal.ActorUserID
+			}
 			next.ServeHTTP(w, r.WithContext(resource.WithScope(r.Context(), scope)))
 		})
 	}

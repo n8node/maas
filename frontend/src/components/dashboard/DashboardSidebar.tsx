@@ -138,7 +138,7 @@ export function DashboardSidebar({
   const organizationTasksPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/tasks` : null;
   const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/") || (organizationTasksPath != null && pathname === organizationTasksPath);
   const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
-  const apiKeysActive = pathname === "/api-keys";
+  const apiKeysActive = pathname === "/api-keys" || Boolean(organizationPathMatch && pathname === `/organizations/${organizationPathMatch[1]}/api-keys`);
   const docsActive = pathname === "/docs" || pathname.startsWith("/docs/");
   const mcpConnectActive = pathname === "/mcp-connect" || pathname.startsWith("/mcp-connect/");
   const llmSettingsActive = pathname === "/settings/llm";
@@ -398,15 +398,15 @@ export function DashboardSidebar({
           <Link href={`/organizations/${activeOrganization.id}/settings`} className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname.includes("/settings") && "bg-bg2 font-medium text-ink")}>Organization settings</Link>
         </> : null}
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Developer</div>
-        {organizationWorkspaceActive ? <span title="API keys belong to your personal account." className={organizationUnavailableClass}>API keys<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
-          href="/api-keys"
+        <Link
+          href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/api-keys` : "/api-keys"}
           className={clsx(
             "flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
             apiKeysActive && "bg-bg2 font-medium text-ink",
           )}
         >
           API keys
-        </Link>}
+        </Link>
         <Link
           href="/docs"
           className={clsx(

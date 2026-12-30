@@ -29,6 +29,23 @@ func AgentWorkspaceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				ActorID:   principal.UserID,
 				Role:      "owner",
 			}
+			if principal.APIKey && principal.OrganizationID == nil && strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)) != "" {
+				writeJSONErr(w, http.StatusForbidden, "WORKSPACE_MISMATCH", "personal API keys cannot access organization resources")
+				return
+			}
+			if principal.APIKey && principal.OrganizationID != nil && strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)) == "" {
+				r.Header.Set(OrganizationWorkspaceHeader, principal.OrganizationID.String())
+			}
+			if principal.APIKey && principal.OrganizationID != nil {
+				if rawID := strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)); rawID != "" {
+					requestedID, err := uuid.Parse(rawID)
+					if err != nil || requestedID != *principal.OrganizationID {
+						writeJSONErr(w, http.StatusForbidden, "WORKSPACE_MISMATCH", "API key is restricted to its organization workspace")
+						return
+					}
+				}
+				r.Header.Set(OrganizationWorkspaceHeader, principal.OrganizationID.String())
+			}
 			if rawID := strings.TrimSpace(r.Header.Get(OrganizationWorkspaceHeader)); rawID != "" {
 				organizationID, err := uuid.Parse(rawID)
 				if err != nil {
@@ -36,20 +53,23 @@ func AgentWorkspaceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 					return
 				}
 				err = pool.QueryRow(r.Context(), `
-					SELECT om.role,
-					       COALESCE(o.created_by, (
-					           SELECT ro.service_owner_id
-					           FROM resource_ownership ro
-					           WHERE ro.owner_type = 'organization' AND ro.owner_organization_id = o.id
-					           ORDER BY ro.created_at, ro.resource_id
-					           LIMIT 1
-				       ), om.user_id)
-					FROM organization_members om
-					JOIN organizations o ON o.id = om.organization_id AND o.status = 'active'
-					WHERE om.organization_id = $1 AND om.user_id = $2`, organizationID, principal.UserID).
+					SELECT CASE WHEN $3 THEN 'admin' ELSE om.role END,
+					       COALESCE(owner.service_owner_id, o.created_by, om.user_id)
+					FROM organizations o
+					LEFT JOIN organization_members om ON om.organization_id = o.id AND om.user_id = $2
+					LEFT JOIN LATERAL (
+					    SELECT ro.service_owner_id FROM resource_ownership ro
+					    WHERE ro.owner_type='organization' AND ro.owner_organization_id=o.id
+					    ORDER BY ro.created_at, ro.resource_id LIMIT 1
+					) owner ON true
+					WHERE o.id=$1 AND o.status='active' AND ($3 OR om.user_id IS NOT NULL)`, organizationID, principal.UserID, principal.APIKey).
 					Scan(&scope.Role, &scope.ServiceOwnerID)
 				if err != nil {
-					writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+					if principal.APIKey && principal.OrganizationID != nil {
+						writeJSONErr(w, http.StatusUnauthorized, "INVALID_API_KEY", "organization API key is no longer active")
+					} else {
+						writeJSONErr(w, http.StatusNotFound, "WORKSPACE_NOT_FOUND", "organization workspace not found")
+					}
 					return
 				}
 				scope.OwnerType = resource.OwnerOrganization
@@ -62,6 +82,11 @@ func AgentWorkspaceScope(pool *pgxpool.Pool) func(http.Handler) http.Handler {
 				// Keep the real actor separately in resource.Scope for audit and billing.
 				p := *principal
 				p.UserID = scope.ServiceOwnerID
+				if p.APIKey && p.ActorUserID != nil {
+					scope.ActorID = *p.ActorUserID
+				} else if p.APIKey {
+					scope.ActorID = scope.ServiceOwnerID
+				}
 				r = r.WithContext(auth.WithPrincipal(r.Context(), &p))
 			}
 			r = r.WithContext(resource.WithScope(r.Context(), scope))

@@ -57,7 +57,9 @@ function scopedFilesInit(init?: RequestInit): RequestInit | undefined {
 const fetch: typeof globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
+  if (url.startsWith(`${API_BASE}/api-keys`) || url.startsWith(`${API_BASE}/llm/`) || url.startsWith(`${API_BASE}/user/llm-settings`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   if (url.startsWith(`${API_BASE}/billing/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
+  if (url.startsWith(`${API_BASE}/llm/`) || url.startsWith(`${API_BASE}/user/llm-settings`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   if (url.startsWith(`${API_BASE}/files`) && (url.length === `${API_BASE}/files`.length || url[`${API_BASE}/files`.length] === "/" || url[`${API_BASE}/files`.length] === "?")) {
     return globalThis.fetch(input, scopedFilesInit(init));
   }
@@ -873,14 +875,16 @@ export type ApiKeyDTO = {
   id: string;
   name: string;
   key_prefix: string;
+  permissions?: string[];
   created_at: string;
   last_used_at?: string;
+  created_by?: string;
 };
 
-export async function listApiKeys(token: string): Promise<ApiKeyDTO[]> {
-  const res = await fetch(`${API_BASE}/api-keys`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+export async function listApiKeys(token: string, organizationID?: string | null): Promise<ApiKeyDTO[]> {
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  if (organizationID) headers.set("X-Organization-ID", organizationID);
+  const res = await fetch(`${API_BASE}/api-keys`, { headers });
   const data = (await parseJson(res)) as { data?: { api_keys?: ApiKeyDTO[] } } & Partial<ApiErrBody>;
   if (!res.ok) {
     throw new Error(data.error?.message ?? "Could not load API keys");
@@ -893,17 +897,20 @@ export type CreatedApiKeyDTO = {
   name: string;
   key: string;
   key_prefix: string;
+  permissions?: string[];
   created_at: string;
 };
 
-export async function createApiKey(token: string, name: string): Promise<CreatedApiKeyDTO> {
+export async function createApiKey(token: string, name: string, organizationID?: string | null, permissions?: string[]): Promise<CreatedApiKeyDTO> {
+  const headers = new Headers({
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  });
+  if (organizationID) headers.set("X-Organization-ID", organizationID);
   const res = await fetch(`${API_BASE}/api-keys`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ name }),
+    headers,
+    body: JSON.stringify({ name, ...(permissions ? { permissions } : {}) }),
   });
   const data = (await parseJson(res)) as { data?: { api_key?: CreatedApiKeyDTO } } & Partial<ApiErrBody>;
   if (!res.ok) {
@@ -916,10 +923,26 @@ export async function createApiKey(token: string, name: string): Promise<Created
   return k;
 }
 
-export async function deleteApiKey(token: string, id: string): Promise<void> {
+export async function renameApiKey(token: string, id: string, name: string | undefined, organizationID?: string | null, permissions?: string[]): Promise<void> {
+  const headers = new Headers({ Authorization: `Bearer ${token}`, "Content-Type": "application/json" });
+  if (organizationID) headers.set("X-Organization-ID", organizationID);
+  const res = await fetch(`${API_BASE}/api-keys/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ ...(name !== undefined ? { name } : {}), ...(permissions ? { permissions } : {}) }),
+  });
+  if (!res.ok) {
+    const data = (await parseJson(res)) as Partial<ApiErrBody>;
+    throw new Error(data.error?.message ?? "Could not update API key");
+  }
+}
+
+export async function deleteApiKey(token: string, id: string, organizationID?: string | null): Promise<void> {
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  if (organizationID) headers.set("X-Organization-ID", organizationID);
   const res = await fetch(`${API_BASE}/api-keys/${encodeURIComponent(id)}`, {
     method: "DELETE",
-    headers: { Authorization: `Bearer ${token}` },
+    headers,
   });
   if (!res.ok) {
     const data = (await parseJson(res)) as Partial<ApiErrBody>;

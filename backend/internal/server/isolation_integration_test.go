@@ -96,7 +96,7 @@ func TestPersonalDataOwnershipIsolation(t *testing.T) {
 	impersonationToken := signSyntheticImpersonationToken(t, userA.ID, userA.Email, userB.ID)
 
 	apiKeyA := "mnqtest-api-key-user-a-000000000000000000000"
-	if _, err := keys.Create(ctx, userA.ID, "synthetic-test", auth.HashAPIKey(testAPIKeySalt, apiKeyA), apiKeyA[:16]); err != nil {
+	if _, err := keys.Create(ctx, userA.ID, "synthetic-test", auth.HashAPIKey(testAPIKeySalt, apiKeyA), apiKeyA[:16], []string{"*"}); err != nil {
 		t.Fatalf("create synthetic API key: %v", err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE plans SET allowed_memory_types = ARRAY['rag','wiki','episodic','working','graph','reflective']::text[], max_instances = 100 WHERE slug = 'free'`); err != nil {

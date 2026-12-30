@@ -5,6 +5,35 @@ import (
 	"testing"
 )
 
+func TestAPIKeyAllowsScopes(t *testing.T) {
+	tests := []struct {
+		name, method, path string
+		permissions        []string
+		want               bool
+	}{
+		{"all permissions allow organization API", "POST", "/api/v1/instances/id/query", []string{"*"}, true},
+		{"LLM read scope", "GET", "/api/v1/llm/providers", []string{"llm:read"}, true},
+		{"billing write scope limited to token metering", "POST", "/api/v1/billing/consume", []string{"billing:write"}, true},
+		{"billing write cannot subscribe", "POST", "/api/v1/billing/subscribe", []string{"billing:write"}, false},
+		{"read scope allows reads", "GET", "/api/v1/instances", []string{"memory:read"}, true},
+		{"read scope rejects writes", "POST", "/api/v1/instances/id/query", []string{"memory:read"}, false},
+		{"write scope does not imply reads", "GET", "/api/v1/instances", []string{"memory:write"}, false},
+		{"scoped key cannot manage keys", "GET", "/api/v1/api-keys", []string{"*"}, false},
+		{"scoped key cannot manage organizations", "DELETE", "/api/v1/organizations/id", []string{"*"}, false},
+		{"files scope cannot access agents", "GET", "/api/v1/agents", []string{"files:read"}, false},
+		{"all scope excludes personal settings", "PATCH", "/api/v1/user/llm-settings", []string{"*"}, false},
+		{"all scope excludes admin APIs", "GET", "/api/v1/admin/users", []string{"*"}, false},
+		{"all scope excludes personal LLM settings", "PATCH", "/api/v1/user/llm-settings", []string{"*"}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := apiKeyAllows(tc.method, tc.path, tc.permissions); got != tc.want {
+				t.Fatalf("apiKeyAllows(%q, %q, %v) = %v, want %v", tc.method, tc.path, tc.permissions, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCanOperateOnInstanceRoles(t *testing.T) {
 	tests := []struct {
 		name, method, path, role string

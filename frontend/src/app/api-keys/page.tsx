@@ -7,12 +7,19 @@ import { HelpCircle } from "lucide-react";
 
 import { PageHelpDrawer } from "@/components/dashboard/PageHelpDrawer";
 import { DashboardSidebar } from "@/components/dashboard/DashboardSidebar";
-import { billingMeRequest, listAgents, listInstances, createApiKey, deleteApiKey, listApiKeys, meRequest, resolvePageHelp, type ApiKeyDTO, type MeUser } from "@/lib/api";
+import { billingMeRequest, listAgents, listInstances, createApiKey, deleteApiKey, listApiKeys, meRequest, renameApiKey, resolvePageHelp, type ApiKeyDTO, type MeUser } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/token";
 
 export default function ApiKeysPage() {
   const router = useRouter();
   const pathname = usePathname();
+  const organizationMatch = pathname?.match(/^\/organizations\/([^/]+)\/api-keys\/?$/);
+  let organizationID: string | null = null;
+  try {
+    organizationID = organizationMatch?.[1] ? decodeURIComponent(organizationMatch[1]) : null;
+  } catch {
+    organizationID = null;
+  }
   const token = getToken() ?? "";
 
   const [user, setUser] = useState<MeUser | null>(null);
@@ -23,6 +30,10 @@ export default function ApiKeysPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [nameDraft, setNameDraft] = useState("");
+  const [selectedPermissions, setSelectedPermissions] = useState<string[]>(["*"]);
+  const [editingPermissions, setEditingPermissions] = useState<string[]>([]);
+  const [editingID, setEditingID] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
   const [newSecret, setNewSecret] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -33,10 +44,10 @@ export default function ApiKeysPage() {
     setErr(null);
     try {
       const [k, inst, ag, bill] = await Promise.all([
-        listApiKeys(token),
-        listInstances(token).catch(() => []),
-        listAgents(token).catch(() => []),
-        billingMeRequest(token).catch(() => null),
+        listApiKeys(token, organizationID),
+        organizationID ? listInstances(token).catch(() => []) : Promise.resolve([]),
+        organizationID ? listAgents(token).catch(() => []) : Promise.resolve([]),
+        organizationID ? billingMeRequest(token).catch(() => null) : Promise.resolve(null),
       ]);
       setKeys(k);
       setInstances(Array.isArray(inst) ? inst.length : 0);
@@ -45,7 +56,7 @@ export default function ApiKeysPage() {
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not load keys");
     }
-  }, [token]);
+  }, [token, organizationID]);
 
   useEffect(() => {
     if (!token) {
@@ -59,7 +70,7 @@ export default function ApiKeysPage() {
         setUser(null);
       })
       .finally(() => setLoading(false));
-  }, [token]);
+  }, [token, organizationID]);
 
   useEffect(() => {
     if (user && token) void loadKeys();
@@ -92,7 +103,7 @@ export default function ApiKeysPage() {
     setCreating(true);
     setErr(null);
     try {
-      const k = await createApiKey(token, nameDraft.trim());
+      const k = await createApiKey(token, nameDraft.trim(), organizationID, organizationID ? selectedPermissions : undefined);
       setNewSecret(k.key);
       setNameDraft("");
       await loadKeys();
@@ -103,11 +114,35 @@ export default function ApiKeysPage() {
     }
   }
 
+  async function onRename(id: string) {
+    if (!token || !editingName.trim()) return;
+    setErr(null);
+    try {
+      await renameApiKey(token, id, editingName.trim(), organizationID);
+      setEditingID(null);
+      setEditingName("");
+      await loadKeys();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Update failed");
+    }
+  }
+
+  async function onSavePermissions(id: string) {
+    if (!token || !organizationID) return;
+    setErr(null);
+    try {
+      await renameApiKey(token, id, undefined, organizationID, editingPermissions);
+      await loadKeys();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Permission update failed");
+    }
+  }
+
   async function onDelete(id: string) {
     if (!token || !window.confirm("Revoke this API key? Integrations using it will stop.")) return;
     setErr(null);
     try {
-      await deleteApiKey(token, id);
+      await deleteApiKey(token, id, organizationID);
       await loadKeys();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Revoke failed");
@@ -162,7 +197,8 @@ export default function ApiKeysPage() {
 
         <div className="max-w-3xl px-7 py-7 text-[13px]">
           <p className="text-[13px] text-muted">
-            Use Mnemoniqa programmatically via <code className="rounded bg-bg2 px-1 font-mono text-[12px]">Authorization: Bearer mnq_*</code>{" "}
+            {organizationID ? "Organization API keys grant access only to this organization’s resources. " : null}
+            Use Mnemoniqa programmatically via <code className="rounded bg-bg2 px-1 font-mono text-[12px]">X-API-Key: mnq_*</code>{" "}
             on the REST API (<code className="font-mono text-[12px]">/api/v1</code>).
             {" "}
             <Link href="/docs" className="font-medium text-accent hover:underline">
@@ -191,6 +227,23 @@ export default function ApiKeysPage() {
             >
               {creating ? "Creating…" : "Create key"}
             </button>
+            {organizationID ? (
+              <fieldset className="min-w-full rounded-lg border border-border px-3 py-2">
+                <legend className="px-1 text-[11px] text-subtle">Permissions</legend>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {["*", "memory:read", "memory:write", "agents:read", "agents:write", "files:read", "files:write", "billing:read", "billing:write", "llm:read", "llm:write"].map((permission) => (
+                    <label key={permission} className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                      <input type="checkbox" checked={selectedPermissions.includes(permission)} onChange={(event) => setSelectedPermissions((current) => {
+                        if (permission === "*") return event.target.checked ? ["*"] : [];
+                        const filtered = current.filter((item) => item !== "*");
+                        return event.target.checked ? [...filtered, permission] : filtered.filter((item) => item !== permission);
+                      })} />
+                      {permission === "*" ? "All API operations" : permission}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
           </form>
 
           {err ? <div className="mt-4 rounded-lg border border-error-border bg-error-bg px-4 py-2 text-[12px] text-error">{err}</div> : null}
@@ -205,7 +258,7 @@ export default function ApiKeysPage() {
             </div>
           ) : null}
 
-          <h2 className="mb-2 mt-8 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">Active keys</h2>
+          <h2 className="mb-2 mt-8 text-[10px] font-medium uppercase tracking-[0.1em] text-subtle">{organizationID ? "Organization API keys" : "Active keys"}</h2>
           <div className="overflow-hidden rounded-lg border border-border bg-bg">
             {keys.length === 0 ? (
               <div className="px-4 py-8 text-center text-[12px] text-muted">No keys yet.</div>
@@ -222,10 +275,21 @@ export default function ApiKeysPage() {
                 <tbody>
                   {keys.map((k) => (
                     <tr key={k.id} className="border-b border-border text-[12px] last:border-0">
-                      <td className="px-4 py-2.5 font-medium text-ink">{k.name}</td>
+                      <td className="px-4 py-2.5 font-medium text-ink">
+                        {editingID === k.id ? (
+                          <div className="space-y-2">
+                            <input aria-label="API key name" autoFocus value={editingName} onChange={(e) => setEditingName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void onRename(k.id); if (e.key === "Escape") setEditingID(null); }} className="h-7 w-full rounded border border-border2 bg-bg px-2" />
+                            {organizationID ? <div className="flex max-w-[360px] flex-wrap gap-x-2 gap-y-1">{["*", "memory:read", "memory:write", "agents:read", "agents:write", "files:read", "files:write", "billing:read", "billing:write", "llm:read", "llm:write"].map((permission) => <label key={permission} className="inline-flex items-center gap-1 text-[10px] font-normal text-muted"><input type="checkbox" checked={editingPermissions.includes(permission)} onChange={(event) => setEditingPermissions((current) => permission === "*" ? (event.target.checked ? ["*"] : []) : (event.target.checked ? [...current.filter((item) => item !== "*"), permission] : current.filter((item) => item !== permission)))} />{permission === "*" ? "All" : permission}</label>)}</div> : null}
+                          </div>
+                        ) : k.name}
+                      </td>
                       <td className="px-4 py-2.5 font-mono text-muted">{k.key_prefix}…</td>
-                      <td className="px-4 py-2.5 text-muted">{new Date(k.created_at).toLocaleDateString()}</td>
+                      <td className="px-4 py-2.5 text-muted">
+                        {new Date(k.created_at).toLocaleDateString()}
+                        {k.last_used_at ? <span className="block text-[10px] text-subtle">Last used {new Date(k.last_used_at).toLocaleDateString()}</span> : null}
+                      </td>
                       <td className="px-4 py-2.5">
+                        {editingID === k.id ? <><button type="button" onClick={() => void onRename(k.id)} className="mr-3 text-[11px] text-accent hover:underline">Save name</button>{organizationID ? <button type="button" onClick={() => void onSavePermissions(k.id)} className="mr-3 text-[11px] text-accent hover:underline">Save permissions</button> : null}</> : <button type="button" onClick={() => { setEditingID(k.id); setEditingName(k.name); setEditingPermissions(k.permissions?.length ? k.permissions : ["*"]); }} className="mr-3 text-[11px] text-accent hover:underline">Manage</button>}
                         <button type="button" onClick={() => void onDelete(k.id)} className="text-[11px] text-error hover:underline">
                           Revoke
                         </button>
@@ -238,8 +302,8 @@ export default function ApiKeysPage() {
           </div>
 
           <p className="mt-6 text-[11px] text-subtle">
-            Tip: JWT from the dashboard is separate from API keys — use dedicated keys for your agents in production ({agents}{" "}
-            agent(s) configured).
+            {organizationID ? "Organization keys remain owned by this workspace when its membership changes. " : null}
+            Tip: dashboard JWTs are separate from API keys — use dedicated keys for integrations ({agents} agent(s) configured).
           </p>
           <Link href="/instances/new" className="mt-4 inline-block text-[12px] font-medium text-accent hover:underline">
             Create an instance →
