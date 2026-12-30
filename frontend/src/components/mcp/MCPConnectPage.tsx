@@ -24,6 +24,8 @@ import {
   type MCPConnectionDTO,
   type MemoryInstanceDTO,
   type MeUser,
+  organizationGet,
+  type OrganizationDTO,
 } from "@/lib/api";
 import { getToken } from "@/lib/token";
 
@@ -109,59 +111,59 @@ function formatAgo(iso?: string): string {
 function clientSnippet(client: ClientID, ov: MCPConnectOverviewDTO | null): { note: string; code: string } {
   const http = ov?.http_url ?? "https://mnemoniqa.com/mcp/<key>/<target>";
   const sse = ov?.sse_url ?? `${http}/sse`;
+  const authHeaders = `"headers": { "X-API-Key": "<your-api-key>" }`;
   const targetName = ov?.target_name ?? "Mnemoniqa target";
   switch (client) {
     case "cursor":
       return {
-        note: "Cursor uses HTTP MCP transport.",
+        note: "Cursor uses HTTP MCP transport. Replace the API key placeholder with your key.",
         code: `{
   "mcpServers": {
     "mnemoniqa": {
       "url": "${http}",
-      "name": "Mnemoniqa · ${targetName}"
+      "name": "Mnemoniqa · ${targetName}",
+      ${authHeaders}
     }
   }
 }`,
       };
     case "claude":
       return {
-        note: "Claude Desktop can use SSE for streaming responses.",
-        code: `{
-  "mcpServers": {
-    "mnemoniqa": {
-      "transport": "sse",
-      "url": "${sse}"
-    }
-  }
-}`,
+        note: "Claude Desktop's current native configuration uses local stdio servers and cannot directly configure this remote endpoint with a custom API-key header. Use an authenticated MCP relay/bridge; do not put the key in the URL.",
+        code: `# Remote endpoint: ${sse}
+# Required header: X-API-Key: <your-api-key>
+# Configure these in an authenticated MCP relay/bridge supported by your Claude Desktop setup.`,
       };
     case "vscode":
     case "copilot":
       return {
-        note: "Use VS Code user settings JSON.",
+        note: "Use the portable MCP server configuration format supported by VS Code/Copilot and add the API key header.",
         code: `{
-  "github.copilot.chat.mcp.servers": {
+  "mcpServers": {
     "mnemoniqa": {
+      "type": "http",
       "url": "${http}",
-      "type": "http"
+      ${authHeaders}
     }
   }
 }`,
       };
     case "jetbrains":
       return {
-        note: "Add HTTP MCP server in JetBrains AI Assistant settings.",
+        note: "Add HTTP MCP server in JetBrains AI Assistant settings and configure this header.",
         code: `Name:      Mnemoniqa · ${targetName}
 URL:       ${http}
-Transport: HTTP`,
+Transport: HTTP
+Header:    X-API-Key: <your-api-key>`,
       };
     case "windsurf":
       return {
-        note: "Windsurf works best with SSE endpoint.",
+        note: "Windsurf works best with SSE endpoint. Configure the API key header in server settings.",
         code: `{
   "mcpServers": {
     "mnemoniqa": {
       "serverUrl": "${sse}",
+      "headers": { "X-API-Key": "<your-api-key>" },
       "disabled": false
     }
   }
@@ -169,56 +171,57 @@ Transport: HTTP`,
       };
     case "n8n":
       return {
-        note: "Use MCP Client node in n8n AI Agent workflow.",
+        note: "Use MCP Client node in n8n AI Agent workflow and set the API key as a header credential.",
         code: `Server URL: ${sse}
-Transport:  SSE`,
+Transport:  SSE
+Header:     X-API-Key: <your-api-key>`,
       };
     case "make":
     case "zapier":
       return {
-        note: "No native MCP yet — call REST endpoints with your API key.",
-        code: `POST /api/v1/${ov?.target_type === "agent" ? "agents" : "instances"}/${ov?.target_id ?? "<id>"}/query
-Authorization: Bearer <api_key>
-Content-Type: application/json`,
+      note: "This client doesn't provide a verified native MCP setup here. Use a supported MCP adapter that can send custom HTTP headers; don't send the API key in a URL.",
+      code: `# Endpoint: ${http}
+# Header: X-API-Key: <your-api-key>
+# Configure these in an authenticated MCP adapter.`,
       };
     case "crewai":
       return {
-        note: "CrewAI MCP adapter supports SSE.",
-        code: `from crewai_tools import MCPServerAdapter
-
-tools = MCPServerAdapter(
-    server_url="${sse}",
-    transport="sse"
-)`,
+        note: "Configure X-API-Key in the transport's HTTP headers; support depends on the CrewAI MCP adapter version.",
+        code: `# Configure these values in your authenticated MCP transport:
+# URL: ${sse}
+# Header: X-API-Key: <your-api-key>`,
       };
     case "autogen":
       return {
-        note: "Use AutoGen McpWorkbench with SSE params.",
-        code: `from autogen_ext.tools.mcp import McpWorkbench, SseServerParams
-
-params = SseServerParams(url="${sse}")
-async with McpWorkbench(server_params=params) as workbench:
-    ...`,
+        note: "AutoGen's built-in SSE params do not expose custom auth headers. Use the direct HTTP example or an authenticated transport adapter instead.",
+        code: `# Built-in SseServerParams cannot set X-API-Key.
+# Use a custom authenticated HTTP transport adapter for:
+# ${sse}
+# Header: X-API-Key: <your-api-key>`,
       };
     case "llamaindex":
       return {
-        note: "BasicMCPClient can load tools from SSE URL.",
-        code: `from llama_index.tools.mcp import BasicMCPClient
-
-client = BasicMCPClient("${sse}")
-tools = client.list_tools()`,
+        note: "BasicMCPClient's URL-only constructor does not configure auth headers. Use a configured MCP server transport that supports headers.",
+        code: `# Configure X-API-Key: <your-api-key> in your MCP server transport.
+# Server endpoint: ${sse}
+# Do not put the API key in the URL.`,
       };
     case "vercelai":
       return {
-        note: "Vercel AI SDK supports MCP over SSE.",
+        note: "Pass the API key as an HTTP header; older client configurations that relied on the URL prefix alone must be updated.",
         code: `const mcp = await createMCPClient({
-  transport: { type: "sse", url: "${sse}" }
+  transport: {
+    type: "sse",
+    url: "${sse}",
+    headers: { "X-API-Key": "<your-api-key>" }
+  }
 });`,
       };
     default:
       return {
-        note: "Direct MCP API call example.",
+        note: "Direct request example for clients that can send custom headers. This endpoint exposes the existing MCP Connect API, not a full JSON-RPC MCP handshake.",
         code: `curl -X POST "${http}" \\
+  -H "X-API-Key: <your-api-key>" \\
   -H "Content-Type: application/json" \\
   -d '{"method":"tools/list"}'`,
       };
@@ -228,6 +231,10 @@ tools = client.list_tools()`,
 export function MCPConnectPage({ user, onLogout }: Props) {
   const token = getToken() ?? "";
   const pathname = usePathname();
+  const organizationID = pathname?.match(/^\/organizations\/([^/]+)/)?.[1] ?? "";
+  const organizationWorkspace = Boolean(organizationID);
+  const [organization, setOrganization] = useState<OrganizationDTO | null>(null);
+  const [workspaceReady, setWorkspaceReady] = useState(!organizationWorkspace);
 
   const [instances, setInstances] = useState<MemoryInstanceDTO[]>([]);
   const [agents, setAgents] = useState<AgentDTO[]>([]);
@@ -266,12 +273,15 @@ export function MCPConnectPage({ user, onLogout }: Props) {
 
   const loadSidebarMeta = useCallback(async () => {
     if (!token) return;
-    const [inst, ag, bill, keys] = await Promise.all([
+    const [inst, ag, personalBill, keys, org] = await Promise.all([
       listInstances(token).catch(() => []),
       listAgents(token).catch(() => []),
-      billingMeRequest(token).catch(() => null),
-      listApiKeys(token).catch(() => []),
+      organizationWorkspace ? Promise.resolve(null) : billingMeRequest(token).catch(() => null),
+      listApiKeys(token, organizationWorkspace ? organizationID : undefined).catch(() => []),
+      organizationWorkspace && organizationID ? organizationGet(token, organizationID).catch(() => null) : Promise.resolve(null),
     ]);
+    setOrganization(org);
+    setWorkspaceReady(true);
     const instRows = Array.isArray(inst) ? inst : [];
     const agRows = Array.isArray(ag) ? ag : [];
     setInstances(instRows);
@@ -279,33 +289,42 @@ export function MCPConnectPage({ user, onLogout }: Props) {
     setInstanceCount(instRows.length);
     setAgentCount(agRows.length);
     setHasAPIKeys((keys ?? []).length > 0);
-    if (bill?.plan) {
-      setPlanLabel(`${bill.plan.name} plan`);
-    }
+    const plan = organizationWorkspace ? null : personalBill?.plan;
+    setPlanLabel(plan ? `${plan.name} plan` : organizationWorkspace ? (org?.plan_name ? `${org.plan_name} plan` : "No active organization plan") : "Free plan");
     const nextTargetID = targetType === "agent" ? agRows[0]?.id : instRows[0]?.id;
-    setTargetID((prev) => prev || nextTargetID || "");
-  }, [token, targetType]);
+    setTargetID((prev) => (targetType === "agent" ? agRows : instRows).some((row) => row.id === prev) ? prev : nextTargetID || "");
+  }, [token, targetType, organizationWorkspace, organizationID]);
 
   const loadOverview = useCallback(async () => {
-    if (!token || !targetID) return;
-    const ov = await getMCPConnectOverview(token, targetType, targetID);
+    if (!token || !targetID || !workspaceReady) return;
+    const ov = await getMCPConnectOverview(token, targetType, targetID, organizationWorkspace ? organizationID : undefined);
     setOverview(ov);
-  }, [token, targetID, targetType]);
+  }, [token, targetID, targetType, organizationWorkspace, organizationID, workspaceReady]);
 
   const loadActivity = useCallback(async () => {
-    if (!token || !targetID) return;
+    if (!token || !targetID || !workspaceReady) return;
     const [connRows, logRows] = await Promise.all([
-      listMCPConnections(token, targetType, targetID),
+      listMCPConnections(token, targetType, targetID, organizationWorkspace ? organizationID : undefined),
       listMCPCallLogs(token, {
         targetType,
         targetID,
         tool: toolFilter !== "all" ? toolFilter : undefined,
         limit: 50,
+        organizationID: organizationWorkspace ? organizationID : undefined,
       }),
     ]);
     setConnections(connRows);
     setLogs(logRows);
-  }, [token, targetID, targetType, toolFilter]);
+  }, [token, targetID, targetType, toolFilter, organizationWorkspace, organizationID, workspaceReady]);
+
+  useEffect(() => {
+    setWorkspaceReady(!organizationWorkspace);
+    setTargetID("");
+    setOverview(null);
+    setConnections([]);
+    setLogs([]);
+    setError(null);
+  }, [organizationID, organizationWorkspace]);
 
   useEffect(() => {
     void loadSidebarMeta().catch((e) => setError(e instanceof Error ? e.message : "Could not load page"));
@@ -352,6 +371,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
       const res = await testMCPConnect(token, {
         target_type: targetType,
         target_id: targetID,
+        organization_id: organizationWorkspace ? organizationID : undefined,
         client_name: selectedClientMeta.label,
         transport: selectedClientMeta.transport,
       });
@@ -375,7 +395,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
     setBusy(true);
     setError(null);
     try {
-      await revokeMCPConnection(token, id);
+      await revokeMCPConnection(token, id, organizationWorkspace ? organizationID : undefined);
       setToast("Connection revoked");
       await loadActivity();
     } catch (e) {
@@ -399,6 +419,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
         instanceCount={instanceCount}
         agentCount={agentCount}
         isSuperadmin={user.role === "superadmin"}
+        hidePersonalUsage={organizationWorkspace}
         onLogout={onLogout}
       />
 
@@ -407,6 +428,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
           <div className="flex items-center gap-1.5 text-[12px] text-[#888780]">
             <span>Developer</span>
             <span style={{ color: "#d3d1c7" }}>›</span>
+            {organizationWorkspace && organization ? <><Link href={`/organizations/${organization.id}/overview`} className="text-[#185fa5] hover:underline">{organization.name}</Link><span style={{ color: "#d3d1c7" }}>›</span></> : null}
             <span className="font-medium text-[#1a1a1a]">MCP Connect</span>
           </div>
           <div className="flex items-center gap-3">
@@ -430,8 +452,8 @@ export function MCPConnectPage({ user, onLogout }: Props) {
             >
               Swagger UI
             </a>
-            <span className="text-[11px] text-[#888780]">MCP available on Pro &amp; Business</span>
-            <span className="rounded-full bg-[#eaf3de] px-2 py-0.5 text-[10px] font-medium text-[#3b6d11]">● {overview?.mcp_available ? "Active" : "Limited"}</span>
+            <span className="text-[11px] text-[#888780]">{organizationWorkspace ? "Organization workspace" : "Personal workspace"}</span>
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${overview?.mcp_available ? "bg-[#eaf3de] text-[#3b6d11]" : "bg-[#faeeda] text-[#854f0b]"}`}>● {overview?.mcp_available ? "Active" : "Plan required"}</span>
           </div>
         </div>
 
@@ -477,7 +499,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
           {!hasAPIKeys ? (
             <div className="mb-4 rounded-md border border-[#fde68a] bg-[#fffbeb] px-3 py-2 text-[12px] text-[#92400e]">
               No API keys found. Create one in{" "}
-              <Link href="/api-keys" className="underline">
+              <Link href={organizationWorkspace && organizationID ? `/organizations/${organizationID}/api-keys` : "/api-keys"} className="underline">
                 API keys
               </Link>{" "}
               to generate MCP URLs.
@@ -490,6 +512,7 @@ export function MCPConnectPage({ user, onLogout }: Props) {
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
+                    disabled={!agents.length}
                   onClick={() => {
                     setTargetType("agent");
                     setTargetID(agents[0]?.id ?? "");
@@ -552,7 +575,8 @@ export function MCPConnectPage({ user, onLogout }: Props) {
                       </button>
                     </div>
                   ))}
-                  <p className="text-[11px] text-[#888780]">Authentication uses API key prefix embedded in URL. Each test and tool call is logged in the Call log tab.</p>
+                  <p className="text-[11px] text-[#888780]">The URL contains only a non-secret key prefix. Send the full API key in the X-API-Key header (or Authorization: Bearer). Existing configs that relied on URL-only access must be updated. Each tool request revalidates the key; long-lived SSE streams recheck periodically.</p>
+                  <p className="mt-2 text-[11px] text-[#854f0b]">Compatibility note: these are the existing MCP Connect HTTP tool-call endpoints, not a complete standard MCP JSON-RPC handshake. The SSE endpoint currently provides readiness and keep-alive only. Standard MCP clients may need an adapter; client configuration alone does not establish protocol compatibility.</p>
                 </div>
               </div>
 

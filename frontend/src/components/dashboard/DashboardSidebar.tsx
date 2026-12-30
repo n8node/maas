@@ -140,7 +140,7 @@ export function DashboardSidebar({
   const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
   const apiKeysActive = pathname === "/api-keys" || Boolean(organizationPathMatch && pathname === `/organizations/${organizationPathMatch[1]}/api-keys`);
   const docsActive = pathname === "/docs" || pathname.startsWith("/docs/");
-  const mcpConnectActive = pathname === "/mcp-connect" || pathname.startsWith("/mcp-connect/");
+  const mcpConnectActive = pathname === "/mcp-connect" || pathname.startsWith("/mcp-connect/") || Boolean(organizationPathMatch && pathname === `/organizations/${organizationPathMatch[1]}/mcp-connect`);
   const llmSettingsActive = pathname === "/settings/llm";
   const [usageFallback, setUsageFallback] = useState<{
     tokensUsed: number;
@@ -416,15 +416,15 @@ export function DashboardSidebar({
         >
           API docs
         </Link>
-        {organizationWorkspaceActive ? <span title="MCP connections are account-scoped." className={`${organizationUnavailableClass} mt-1`}>MCP Connect<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
-          href="/mcp-connect"
+        <Link
+          href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/mcp-connect` : "/mcp-connect"}
           className={clsx(
             "mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink",
             mcpConnectActive && "bg-bg2 font-medium text-ink",
           )}
         >
           MCP Connect
-        </Link>}
+        </Link>
         {organizationWorkspaceActive ? <span title="Webhooks are account-scoped." className={organizationUnavailableClass}>Webhooks<span className="ml-auto text-[10px] text-subtle">Personal</span></span> : <Link
           href="/webhooks"
           className={clsx(

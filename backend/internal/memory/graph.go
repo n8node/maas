@@ -579,6 +579,48 @@ type GraphEntityRow struct {
 	RelationCount int     `json:"relation_count"`
 }
 
+func (s *Service) GraphPatchEntity(ctx context.Context, userID, instanceID, entityID uuid.UUID, description string) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
+	inst, err := s.Get(ctx, userID, instanceID)
+	if err != nil {
+		return err
+	}
+	if inst.MemoryType != "graph" {
+		return ErrInvalidType
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE graph_entities SET description=$3, updated_at=now() WHERE instance_id=$1 AND id=$2 AND state <> 'archived'`, instanceID, entityID, strings.TrimSpace(description))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) GraphArchiveEntity(ctx context.Context, userID, instanceID, entityID uuid.UUID) error {
+	if err := requireOrganizationManagement(ctx); err != nil {
+		return err
+	}
+	inst, err := s.Get(ctx, userID, instanceID)
+	if err != nil {
+		return err
+	}
+	if inst.MemoryType != "graph" {
+		return ErrInvalidType
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE graph_entities SET state='archived', updated_at=now() WHERE instance_id=$1 AND id=$2 AND state <> 'archived'`, instanceID, entityID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // GraphListEntities returns entities with outgoing relation counts.
 func (s *Service) GraphListEntities(ctx context.Context, userID, instanceID uuid.UUID, limit int) ([]GraphEntityRow, error) {
 	if limit < 1 || limit > 500 {

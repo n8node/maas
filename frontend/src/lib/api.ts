@@ -58,7 +58,7 @@ const fetch: typeof globalThis.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   if (url.startsWith(`${API_BASE}/instances`)) return globalThis.fetch(input, scopedInstanceInit(init));
   if (url.startsWith(`${API_BASE}/api-keys`) || url.startsWith(`${API_BASE}/llm/`) || url.startsWith(`${API_BASE}/user/llm-settings`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
-  if (url.startsWith(`${API_BASE}/billing/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
+  if (url.startsWith(`${API_BASE}/billing/`) || url.startsWith(`${API_BASE}/mcp-connect/`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   if (url.startsWith(`${API_BASE}/llm/`) || url.startsWith(`${API_BASE}/user/llm-settings`)) return globalThis.fetch(input, scopedWorkspaceInit(init));
   if (url.startsWith(`${API_BASE}/files`) && (url.length === `${API_BASE}/files`.length || url[`${API_BASE}/files`.length] === "/" || url[`${API_BASE}/files`.length] === "?")) {
     return globalThis.fetch(input, scopedFilesInit(init));
@@ -4411,6 +4411,9 @@ export type MCPToolDTO = {
 export type MCPConnectOverviewDTO = {
   mcp_available: boolean;
   plan_slug: string;
+  workspace_type: "user" | "organization";
+  workspace_id: string;
+  key_requires_header: boolean;
   target_type: "agent" | "instance";
   target_id: string;
   target_name: string;
@@ -4464,8 +4467,10 @@ export async function getMCPConnectOverview(
   token: string,
   targetType: "agent" | "instance",
   targetID: string,
+  organizationID?: string,
 ): Promise<MCPConnectOverviewDTO> {
   const qs = new URLSearchParams({ target_type: targetType, target_id: targetID });
+  if (organizationID) qs.set("organization_id", organizationID);
   const res = await fetch(`${API_BASE}/mcp-connect/overview?${qs.toString()}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -4484,6 +4489,7 @@ export async function testMCPConnect(
   body: {
     target_type: "agent" | "instance";
     target_id: string;
+    organization_id?: string;
     client_name: string;
     transport: "http" | "sse";
   },
@@ -4510,10 +4516,12 @@ export async function listMCPConnections(
   token: string,
   targetType?: "agent" | "instance",
   targetID?: string,
+  organizationID?: string,
 ): Promise<MCPConnectionDTO[]> {
   const qs = new URLSearchParams();
   if (targetType) qs.set("target_type", targetType);
   if (targetID) qs.set("target_id", targetID);
+  if (organizationID) qs.set("organization_id", organizationID);
   const res = await fetch(`${API_BASE}/mcp-connect/connections${qs.size ? `?${qs.toString()}` : ""}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
@@ -4524,10 +4532,12 @@ export async function listMCPConnections(
   return Array.isArray(data.data) ? data.data : [];
 }
 
-export async function revokeMCPConnection(token: string, connectionID: string): Promise<void> {
+export async function revokeMCPConnection(token: string, connectionID: string, organizationID?: string): Promise<void> {
+  const headers = new Headers({ Authorization: `Bearer ${token}` });
+  if (organizationID) headers.set("X-Organization-ID", organizationID);
   const res = await fetch(`${API_BASE}/mcp-connect/connections/${encodeURIComponent(connectionID)}/revoke`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
+    headers,
   });
   if (!res.ok) {
     const data = (await parseJson(res)) as Partial<ApiErrBody>;
@@ -4542,6 +4552,7 @@ export async function listMCPCallLogs(
     targetID?: string;
     tool?: string;
     limit?: number;
+    organizationID?: string;
   },
 ): Promise<MCPCallLogDTO[]> {
   const qs = new URLSearchParams();
@@ -4549,6 +4560,7 @@ export async function listMCPCallLogs(
   if (params.targetID) qs.set("target_id", params.targetID);
   if (params.tool) qs.set("tool", params.tool);
   if (params.limit) qs.set("limit", String(params.limit));
+  if (params.organizationID) qs.set("organization_id", params.organizationID);
   const res = await fetch(`${API_BASE}/mcp-connect/logs${qs.size ? `?${qs.toString()}` : ""}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
