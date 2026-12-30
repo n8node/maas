@@ -1,5 +1,36 @@
 # 17 — LLM providers и BYOK
 
+## Инцидент: platform embeddings обходил настроенный прокси (2026-12-30)
+
+### Симптом и подтверждение
+
+- При прикреплении файлов в RAG пользователь получал OpenRouter `403 Access denied by security policy` на `/api/v1/embeddings`.
+- В админке был включён platform-маршрут `embeddings` с активными provider/model и заданным `proxy_id`. Режим пользователя — `platform`; прокси был включён, зашифрованные поля пула и активного URL присутствовали.
+- Сетевой захват во время попытки показал исходящие подключения backend-контейнера напрямую к IP OpenRouter на TCP/443, а не к заданному прокси. Так подтвердили, что прокси проверки в админке и proxy в `llm_model_routing` — разные вещи, и диагностику нужно вести на runtime-пути ingestion.
+
+### Причина
+
+В `LLMProviderRegistryRepo.ResolveRoute` для platform-only scope строился запрос с `ORDER BY 0`. PostgreSQL интерпретирует числовое выражение в `ORDER BY` как номер позиции выходного столбца; позиция `0` недопустима, поэтому разрешение маршрута завершалось ошибкой. До исправления ошибка терялась в булевом результате `registryRoute`, из-за чего platform embeddings могли перейти к legacy-клиенту без proxy транспорта.
+
+### Исправления и подтверждение результата
+
+- Коммит [`dc10b18`](https://github.com/n8node/maas/commit/dc10b18): platform embeddings fail closed — если системный маршрут настроен или проверка его наличия завершилась ошибкой, legacy-клиент не используется. При проблемах сборки маршрута/proxy пишутся структурированные безопасные WARN-логи с причиной; credentials, proxy URL и содержимое пула не логируются.
+- Коммит [`44c4977`](https://github.com/n8node/maas/commit/44c4977): исправлен platform-only `ORDER BY 0` на `ORDER BY r.scope_type`, что позволило PostgreSQL разрешить системный маршрут.
+- После включения fail-closed в логах появились `route_resolution_error` для `embeddings`; это отделило ошибку выбора маршрута от сетевого отказа провайдера. После исправления SQL и пересборки backend пользователь подтвердил, что прикрепление файлов заработало.
+- Проверки перед публикацией: `go test ./internal/memory ./internal/repository ./internal/llmproxy ./internal/openrouter`; для SQL hotfix — `go test ./internal/repository ./internal/memory`.
+
+### Как диагностировать повтор
+
+1. Убедиться, что пользователь в режиме `platform`, и проверить активный маршрут `embeddings`, provider/model и `proxy_id` в `llm_model_routing`.
+2. Посмотреть WARN-логи `platform embeddings route` и `registry embeddings route`: поле `reason` локализует отказ до отправки HTTP-запроса. При `route_resolution_error` проверить SQL в `ResolveRoute` и фактическую версию собранного backend.
+3. Повторить ingestion под `tcpdump`: прямое соединение backend к OpenRouter:443 при наличии настроенного proxy указывает на обходной путь; соединение backend к адресу прокси означает, что маршрутный прокси применён, и дальше проверяется ответ провайдера/выходной IP прокси.
+4. Не публиковать plaintext proxy pool, proxy credentials, API key или полный `docker inspect` env. В БД `proxy_urls_enc` и `active_url_enc` должны быть заполнены, но сами длины шифротекста не доказывают успешную runtime-расшифровку.
+
+### Ссылки на исправление
+
+- Победа подтверждена пользователем после деплоя `44c4977`.
+- Маршрутизация и proxy transport: `backend/internal/repository/llm_routing.go`, `backend/internal/memory/llm_resolve.go`, `backend/internal/memory/registry_resolve.go`, `backend/internal/llmproxy/transport.go`.
+
 ## Обновление 2026-12-29: маршруты embeddings
 
 - В режиме platform пользовательские RAG и file-ingest операции используют сохранённый в реестре platform-маршрут для соответствующей операции (`embeddings`, `vision_ocr` и др.); если маршрута нет, сохраняется legacy platform-конфигурация. Если выбранный маршрут есть, но его клиент или прокси не удаётся создать, запрос не должен незаметно переключаться на legacy-клиент.
