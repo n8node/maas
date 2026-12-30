@@ -301,7 +301,7 @@ func (s *Service) ListFileIngestTasks(ctx context.Context, userID uuid.UUID, in 
 		  AND (NOT $8::boolean OR COALESCE(t.actor_user_id, t.user_id) = $9)
 		  AND ($2::boolean IS NULL OR (t.status IN ('queued', 'processing')) = $2::boolean)
 		  AND ($3::text = '' OR t.status = $3::text)
-		  AND ($4::text = '' OR t.filename ILIKE ('%' || $4::text || '%') OR t.object_key ILIKE ('%' || $4::text || '%') OR m.name ILIKE ('%' || $4::text || '%') OR t.memory_type ILIKE ('%' || $4::text || '%') OR COALESCE(t.error_message, '') ILIKE ('%' || $4::text || '%'))
+		  AND ($4::text = '' OR t.filename ILIKE ('%' || $4::text || '%') OR t.object_key ILIKE ('%' || $4::text || '%') OR m.name ILIKE ('%' || $4::text || '%') OR m.memory_type ILIKE ('%' || $4::text || '%') OR COALESCE(t.error_message, '') ILIKE ('%' || $4::text || '%'))
 		ORDER BY t.created_at DESC
 		LIMIT $5`, userID, active, status, search, limit, ownerType, ownerID, memberOnly, actorID)
 	if err != nil {
