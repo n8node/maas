@@ -257,7 +257,7 @@ func (r *LLMProviderRegistryRepo) ResolveRoute(ctx context.Context, userID uuid.
 	var scopeID *uuid.UUID
 	args := []any{op}
 	scopeClause := "r.scope_type='platform' AND r.scope_id IS NULL"
-	order := "0"
+	order := "r.scope_type"
 	if organizationID != nil {
 		scopeClause = "(r.scope_type='organization' AND r.scope_id=$2) OR (" + scopeClause + ")"
 		args = append(args, *organizationID)
