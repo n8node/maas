@@ -166,9 +166,10 @@ func (s *Service) extractViaDocumentLLM(ctx context.Context, userID uuid.UUID, i
 		tok = estimateTokens(text)
 	}
 	if err := s.billPlatformTokens(ctx, userID, tok, &billing.UsageLedger{
-		Operation:  "file_extract",
-		InstanceID: instanceID,
-		MemoryType: memoryType,
+		Operation:    "file_extract",
+		InstanceID:   instanceID,
+		MemoryType:   memoryType,
+		IngestTaskID: billing.IngestTaskIDFromContext(ctx),
 	}); err != nil {
 		return nil, err
 	}

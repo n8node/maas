@@ -3393,6 +3393,10 @@ export type FileIngestTaskDTO = {
   error_message?: string;
   user_id?: string | null;
   uploaded_by?: string | null;
+  created_by?: string | null;
+  initiated_by?: string | null;
+  owner_type?: "user" | "organization";
+  owner_id?: string;
   created_at: string;
   started_at?: string | null;
   completed_at?: string | null;

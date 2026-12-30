@@ -136,13 +136,13 @@ func New(opts Options) http.Handler {
 	}
 	memSvc := memory.NewService(opts.Pool, bill, memOpts...)
 	platformLLMAdm := handler.NewAdminPlatformLLM(opts.Config, platformLLMRepo, llmCipher, memSvc, auditRepo)
-	if opts.Logger != nil {
-		go func() {
-			if err := memSvc.RecoverFileIngestTasks(context.Background()); err != nil {
+	go func() {
+		if err := memSvc.RecoverFileIngestTasks(context.Background()); err != nil {
+			if opts.Logger != nil {
 				opts.Logger.Error("file ingest task recovery failed", slog.Any("err", err))
 			}
-		}()
-	}
+		}
+	}()
 	go webhookDispatcher.Start(context.Background())
 	agentSvc := agent.NewService(opts.Pool, memSvc, bill)
 	snapshotSvc := agent.NewSnapshotService(opts.Pool, agentSvc)

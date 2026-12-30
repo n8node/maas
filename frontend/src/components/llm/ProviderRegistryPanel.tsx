@@ -335,6 +335,15 @@ export function ProviderRegistryPanel({ scopeType = "user", scopeID, apiPrefix =
     setTesting(operation);
     try {
       const result = await request<{ ok: boolean; message: string; latency_ms?: number; proxy_id?: string | null; provider?: string; model?: string; validation?: Record<string, string> }>(token, endpoint("/routes/test"), { method: "POST", body: JSON.stringify({ scope_type: scopeType, scope_id: scopeID, operation, provider_id: providerID, model_id: modelID, proxy_id: proxyID || null }) });
+      if (testSequence.current[operation] !== sequence) return;
+      if (result.ok) {
+        if (testSequence.current[operation] !== sequence) return;
+        const savedRoute: Route = { operation, provider_id: providerID, model_id: modelID, proxy_id: proxyID || null };
+        setRoutes((current) => [...current.filter((route) => route.operation !== operation), savedRoute]);
+        setDraftRoutes((current) => ({ ...current, [operation]: { providerID, modelID, proxyID } }));
+        const selectedProxy = proxies.find((proxy) => proxy.id === proxyID);
+        result.message = `Route tested and saved${selectedProxy ? ` via ${selectedProxy.display_name}` : " (direct)"}.`;
+      }
       if (testSequence.current[operation] === sequence) { setTestResults((current) => ({ ...current, [operation]: result })); setMessage(result.message); }
     } catch (e) {
       const result = { ok: false, message: e instanceof Error ? e.message : "Model test failed", proxy_id: proxyID || null };

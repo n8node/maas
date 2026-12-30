@@ -291,8 +291,39 @@ func (h *LLMRoutes) Test(w http.ResponseWriter, r *http.Request) {
 		result.Message = sanitizeProviderError(err)
 		result.Validation["operation"] = result.Message
 	} else {
-		result.Message = "route verified"
-		result.Validation["operation"] = "valid"
+		var fallbackProviderID, fallbackModelID *uuid.UUID
+		existingRoutes, listErr := h.repo.ListRoutes(r.Context(), scopeType, scopeID)
+		if listErr == nil {
+			for _, existing := range existingRoutes {
+				if existing.Operation == string(operation) {
+					fallbackProviderID = existing.FallbackProviderID
+					fallbackModelID = existing.FallbackModelID
+					break
+				}
+			}
+		}
+		if listErr != nil {
+			err = listErr
+		} else {
+			err = h.repo.SaveRoute(r.Context(), repository.LLMRouteInput{
+				ScopeType:          scopeType,
+				ScopeID:            scopeID,
+				Operation:          string(operation),
+				ProviderID:         route.ProviderID,
+				ModelID:            route.ModelID,
+				FallbackProviderID: fallbackProviderID,
+				FallbackModelID:    fallbackModelID,
+				ProxyID:            route.ProxyID,
+			})
+		}
+		if err != nil {
+			result.OK = false
+			result.Message = "route verified but could not save the selected route"
+			result.Validation["save"] = err.Error()
+		} else {
+			result.Message = "route verified and saved"
+			result.Validation["operation"] = "valid"
+		}
 	}
 	WriteJSON(w, http.StatusOK, map[string]any{"data": result})
 }

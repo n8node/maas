@@ -135,7 +135,8 @@ export function DashboardSidebar({
   const organizationFilesPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/files` : null;
   const filesActive = pathname === "/files" || pathname.startsWith("/files/") ||
     (organizationFilesPath != null && (pathname === organizationFilesPath || pathname.startsWith(`${organizationFilesPath}/`)));
-  const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/");
+  const organizationTasksPath = organizationPathMatch ? `/organizations/${organizationPathMatch[1]}/tasks` : null;
+  const tasksActive = pathname === "/tasks" || pathname.startsWith("/tasks/") || (organizationTasksPath != null && pathname === organizationTasksPath);
   const webhooksActive = pathname === "/webhooks" || pathname.startsWith("/webhooks/");
   const apiKeysActive = pathname === "/api-keys";
   const docsActive = pathname === "/docs" || pathname.startsWith("/docs/");
@@ -390,7 +391,7 @@ export function DashboardSidebar({
         </Link>
         <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Data</div>
         <Link href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/files` : "/files"} className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", filesActive && "bg-bg2 font-medium text-ink")}>Files<span className="ml-auto rounded-[10px] bg-accent-bg px-1.5 py-0.5 text-[10px] font-medium text-accent">{workspaceFilesCount ?? storedFilesCount ?? "—"}</span></Link>
-        {organizationWorkspaceActive ? <span title="Tasks are account-scoped and are not available in organization workspaces." className={`${organizationUnavailableClass} mt-1`}>Tasks<span className="ml-auto text-[10px] text-subtle">Unavailable</span></span> : <Link href="/tasks" className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", tasksActive && "bg-bg2 font-medium text-ink")}>Tasks</Link>}
+        <Link href={organizationWorkspaceActive && activeOrganization ? `/organizations/${activeOrganization.id}/tasks` : "/tasks"} className={clsx("mt-1 flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", tasksActive && "bg-bg2 font-medium text-ink")}>Tasks</Link>
         {organizationWorkspaceActive ? <div className="px-3 pb-1 pt-3 text-[10px] font-medium uppercase tracking-[0.08em] text-subtle">Organization</div> : null}
         {organizationWorkspaceActive && activeOrganization ? <>
           <Link href={`/organizations/${activeOrganization.id}/members`} className={clsx("flex items-center gap-2 rounded-md px-3 py-[7px] text-muted no-underline hover:bg-bg2 hover:text-ink", pathname.includes("/members") && "bg-bg2 font-medium text-ink")}>Members</Link>

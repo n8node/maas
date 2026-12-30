@@ -321,9 +321,10 @@ func (s *Service) ingestRAGDocument(ctx context.Context, userID uuid.UUID, inst 
 
 	instPtr := inst.ID
 	if err := s.billPlatformTokens(ctx, userID, totalTok, &billing.UsageLedger{
-		Operation:  "embedding",
-		InstanceID: &instPtr,
-		MemoryType: "rag",
+		Operation:    "embedding",
+		InstanceID:   &instPtr,
+		MemoryType:   "rag",
+		IngestTaskID: in.IngestTaskID,
 	}); err != nil {
 		for _, cid := range inserted {
 			_, _ = s.pool.Exec(ctx, `DELETE FROM rag_chunks WHERE id = $1`, cid)

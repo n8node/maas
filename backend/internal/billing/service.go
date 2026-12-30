@@ -211,11 +211,53 @@ func (s *Service) GardenerEnabledForUser(ctx context.Context, userID uuid.UUID) 
 
 // UsageLedger is appended to usage_events inside the same transaction as token debiting.
 type UsageLedger struct {
-	Operation   string         // stable code, e.g. ingest, query, synthesis
-	InstanceID  *uuid.UUID     // nullable for non-instance drains
-	MemoryType  string         // rag, wiki, episodic, ...
-	ActorID     *uuid.UUID     // authenticated user who initiated organization usage
-	LLMMetadata map[string]any // provider/model/proxy attribution; secrets are forbidden
+	Operation    string         // stable code, e.g. ingest, query, synthesis
+	InstanceID   *uuid.UUID     // nullable for non-instance drains
+	MemoryType   string         // rag, wiki, episodic, ...
+	ActorID      *uuid.UUID     // authenticated user who initiated organization usage
+	LLMMetadata  map[string]any // provider/model/proxy attribution; secrets are forbidden
+	IngestTaskID *uuid.UUID     // source background ingest task, when applicable
+}
+
+type ingestTaskContextKey struct{}
+
+func WithIngestTask(ctx context.Context, taskID uuid.UUID) context.Context {
+	return context.WithValue(ctx, ingestTaskContextKey{}, taskID)
+}
+
+func ingestTaskFromContext(ctx context.Context) *uuid.UUID {
+	taskID, ok := ctx.Value(ingestTaskContextKey{}).(uuid.UUID)
+	if !ok || taskID == uuid.Nil {
+		return nil
+	}
+	return &taskID
+}
+
+func IngestTaskIDFromContext(ctx context.Context) *uuid.UUID {
+	return ingestTaskFromContext(ctx)
+}
+
+func setUsageIngestTask(ctx context.Context, ledger *UsageLedger) {
+	if ledger != nil && ledger.IngestTaskID == nil {
+		ledger.IngestTaskID = ingestTaskFromContext(ctx)
+	}
+}
+
+func lockIngestTask(ctx context.Context, tx pgx.Tx, taskID *uuid.UUID) error {
+	if taskID == nil {
+		return nil
+	}
+	var lockedID uuid.UUID
+	return tx.QueryRow(ctx, `SELECT id FROM memory_file_ingest_tasks WHERE id=$1 FOR UPDATE`, taskID).Scan(&lockedID)
+}
+
+func usageEventExists(ctx context.Context, tx pgx.Tx, taskID *uuid.UUID, operation string) (bool, error) {
+	if taskID == nil {
+		return false, nil
+	}
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM usage_events WHERE ingest_task_id=$1 AND operation=$2)`, taskID, operation).Scan(&exists)
+	return exists, err
 }
 
 // UsageSplitLine attributes part of a single debit to an operation (for dashboards / breakdown).
@@ -236,6 +278,7 @@ func (s *Service) ConsumeTokensWithUsage(ctx context.Context, userID uuid.UUID, 
 
 // ConsumeTokensWithSplitUsage debits sum(lines.Tokens) once and inserts one usage_events row per line with that line's token attribution.
 func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.UUID, instanceID *uuid.UUID, memoryType string, lines []UsageSplitLine) error {
+	taskID := ingestTaskFromContext(ctx)
 	owner, err := normalizeOwner(ownerFor(ctx, userID))
 	if err != nil {
 		return err
@@ -268,21 +311,54 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 			SELECT COALESCE(is_demo, false) FROM memory_instances WHERE id = $1 AND user_id = $2`,
 			*instanceID, serviceOwnerID).Scan(&demo)
 		if err == nil && demo {
+			if taskID == nil {
+				for _, l := range lines {
+					if l.Tokens <= 0 {
+						continue
+					}
+					op := strings.TrimSpace(l.Operation)
+					metadata, _ := json.Marshal(map[string]any{"source": "demo"})
+					_, err := s.pool.Exec(ctx, `
+						INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
+						VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
+						ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, instanceID, mt, metadata)
+					if err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			tx, err := s.pool.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback(ctx)
+			if err := lockIngestTask(ctx, tx, taskID); err != nil {
+				return err
+			}
 			for _, l := range lines {
 				if l.Tokens <= 0 {
 					continue
 				}
 				op := strings.TrimSpace(l.Operation)
+				exists, err := usageEventExists(ctx, tx, taskID, op)
+				if err != nil {
+					return err
+				}
+				if exists {
+					return tx.Commit(ctx)
+				}
 				metadata, _ := json.Marshal(map[string]any{"source": "demo"})
-				_, err := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
-					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
-					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, instanceID, mt, metadata)
+				_, err = tx.Exec(ctx, `
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata, ingest_task_id)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb, $9)
+					ON CONFLICT (ingest_task_id, operation) WHERE ingest_task_id IS NOT NULL DO NOTHING`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, instanceID, mt, metadata, taskID)
 				if err != nil {
 					return err
 				}
 			}
-			return nil
+			return tx.Commit(ctx)
 		}
 	}
 
@@ -294,6 +370,20 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockIngestTask(ctx, tx, taskID); err != nil {
+		return err
+	}
+	if taskID != nil {
+		for _, line := range lines {
+			exists, lockErr := usageEventExists(ctx, tx, taskID, strings.TrimSpace(line.Operation))
+			if lockErr != nil {
+				return lockErr
+			}
+			if exists {
+				return tx.Commit(ctx)
+			}
+		}
+	}
 
 	remaining := amount
 	for remaining > 0 {
@@ -349,9 +439,10 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 		}
 		op := strings.TrimSpace(l.Operation)
 		_, err := tx.Exec(ctx, `
-			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, l.Tokens, instanceID, mt)
+			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, ingest_task_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (ingest_task_id, operation) WHERE ingest_task_id IS NOT NULL DO NOTHING`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, l.Tokens, instanceID, mt, taskID)
 		if err != nil {
 			return err
 		}
@@ -399,6 +490,7 @@ func (s *Service) ConsumeTokensWithSplitUsage(ctx context.Context, userID uuid.U
 }
 
 func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount int64, ledger *UsageLedger) error {
+	setUsageIngestTask(ctx, ledger)
 	owner, err := normalizeOwner(ownerFor(ctx, userID))
 	if err != nil {
 		return err
@@ -429,17 +521,19 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			if err == nil && demo {
 				metadata, _ := json.Marshal(ledger.LLMMetadata)
 				_, err := s.pool.Exec(ctx, `
-				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
-				VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
-					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata)
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata, ingest_task_id)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb, $9)
+					ON CONFLICT (ingest_task_id, operation) WHERE ingest_task_id IS NOT NULL DO NOTHING`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata, ledger.IngestTaskID)
 				return err
 			}
 		}
 		metadata, _ := json.Marshal(ledger.LLMMetadata)
 		_, err := s.pool.Exec(ctx, `
-			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
-			VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
-			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata)
+			INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata, ingest_task_id)
+			VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb, $9)
+			ON CONFLICT (ingest_task_id, operation) WHERE ingest_task_id IS NOT NULL DO NOTHING`,
+			ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata, ledger.IngestTaskID)
 		return err
 	}
 	if ledger != nil && ledger.InstanceID != nil {
@@ -457,9 +551,10 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 				mt := strings.TrimSpace(ledger.MemoryType)
 				metadata, _ := json.Marshal(ledger.LLMMetadata)
 				_, insErr := s.pool.Exec(ctx, `
-					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
-					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb)`,
-					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata)
+					INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata, ingest_task_id)
+					VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8::jsonb, $9)
+					ON CONFLICT (ingest_task_id, operation) WHERE ingest_task_id IS NOT NULL DO NOTHING`,
+					ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, ledger.InstanceID, mt, metadata, ledger.IngestTaskID)
 				if insErr != nil {
 					return insErr
 				}
@@ -475,6 +570,22 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var taskID *uuid.UUID
+	if ledger != nil {
+		taskID = ledger.IngestTaskID
+	}
+	if err := lockIngestTask(ctx, tx, taskID); err != nil {
+		return err
+	}
+	if ledger != nil && ledger.IngestTaskID != nil && strings.TrimSpace(ledger.Operation) != "" {
+		exists, lockErr := usageEventExists(ctx, tx, ledger.IngestTaskID, strings.TrimSpace(ledger.Operation))
+		if lockErr != nil {
+			return lockErr
+		}
+		if exists {
+			return tx.Commit(ctx)
+		}
+	}
 
 	remaining := amount
 	for remaining > 0 {
@@ -529,9 +640,10 @@ func (s *Service) consumeTokens(ctx context.Context, userID uuid.UUID, amount in
 			mt := strings.TrimSpace(ledger.MemoryType)
 			metadata, _ := json.Marshal(ledger.LLMMetadata)
 			_, err := tx.Exec(ctx, `
-				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)`,
-				ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, amount, ledger.InstanceID, mt, metadata)
+				INSERT INTO usage_events (user_id, owner_type, owner_id, actor_user_id, operation, tokens, memory_instance_id, memory_type, llm_metadata, ingest_task_id)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+				ON CONFLICT (ingest_task_id, operation) WHERE ingest_task_id IS NOT NULL DO NOTHING`,
+				ownerLegacyUserID(owner), string(owner.Type), owner.ID, owner.ActorID, op, amount, ledger.InstanceID, mt, metadata, ledger.IngestTaskID)
 			if err != nil {
 				return err
 			}

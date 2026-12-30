@@ -29,6 +29,7 @@ type FileIngestTask struct {
 	OwnerType    string
 	OwnerID      uuid.UUID
 	ActorID      uuid.UUID
+	ActorEmail   string
 	InstanceID   uuid.UUID
 	InstanceName string
 	MemoryType   string
@@ -55,7 +56,7 @@ type FileIngestTaskListFilter struct {
 }
 
 // EnqueueFileIngestAfterUpload validates the uploaded object, creates a queued task, and starts background processing.
-// If the same user already has a queued/processing task for this object_key, returns that task id (idempotent).
+// If the same workspace already has a queued/processing task for this object_key, returns that task id (idempotent).
 func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, instanceID uuid.UUID, objectKey, filename, mime string, userScope *string) (uuid.UUID, error) {
 	if err := ensureOrganizationBillingAvailable(ctx); err != nil {
 		return uuid.Nil, err
@@ -110,6 +111,9 @@ func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, inst
 		if actorRestricted && existingActor != actorID {
 			return uuid.Nil, ErrNotFound
 		}
+		if _, err := s.pool.Exec(ctx, `UPDATE memory_file_ingest_tasks SET error_message = NULL WHERE id=$1 AND status='queued' AND error_message IS NOT NULL`, existing); err != nil {
+			return uuid.Nil, err
+		}
 		s.scheduleFileIngestTask(existing)
 		return existing, nil
 	}
@@ -118,11 +122,16 @@ func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, inst
 	}
 
 	var id uuid.UUID
+	dbOwnerID, dbActorID := userID, userID
+	if resource.OwnerType(ownerType) == resource.OwnerOrganization {
+		dbOwnerID = ownerID
+		dbActorID = actorID
+	}
 	err = s.pool.QueryRow(ctx, `
 		INSERT INTO memory_file_ingest_tasks (user_id, owner_type, owner_id, actor_user_id, instance_id, object_key, filename, mime_type, byte_size, scope_user_id, status, progress, stage)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'queued', 0, 'queued')
 		RETURNING id`,
-		userID, ownerType, ownerID, actorID, instanceID, objectKey, name, mt, sz, userScope).Scan(&id)
+		userID, ownerType, dbOwnerID, dbActorID, instanceID, objectKey, name, mt, sz, userScope).Scan(&id)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -138,6 +147,9 @@ func (s *Service) EnqueueFileIngestAfterUpload(ctx context.Context, userID, inst
 				}
 				if actorRestricted && existingActor != actorID {
 					return uuid.Nil, ErrNotFound
+				}
+				if _, err := s.pool.Exec(ctx, `UPDATE memory_file_ingest_tasks SET error_message = NULL WHERE id=$1 AND status='queued'`, existing); err != nil {
+					return uuid.Nil, err
 				}
 				s.scheduleFileIngestTask(existing)
 				return existing, nil
@@ -204,16 +216,17 @@ func (s *Service) GetFileIngestTask(ctx context.Context, userID, taskID uuid.UUI
 		actorID = scope.ActorID
 	}
 	err := s.pool.QueryRow(ctx, `
-		SELECT t.id, t.user_id, t.owner_type, t.owner_id, COALESCE(t.actor_user_id, t.user_id), t.instance_id, m.name, m.memory_type, t.object_key, t.filename, t.mime_type, t.byte_size::bigint,
+		SELECT t.id, t.user_id, t.owner_type, t.owner_id, COALESCE(t.actor_user_id, t.user_id), COALESCE(actor.email, ''), t.instance_id, m.name, m.memory_type, t.object_key, t.filename, t.mime_type, t.byte_size::bigint,
 		       t.scope_user_id, t.status, t.progress, t.stage, COALESCE(t.error_message, ''), t.result, t.created_at, t.started_at, t.completed_at
 		FROM memory_file_ingest_tasks t
 		INNER JOIN memory_instances m ON m.id = t.instance_id AND m.user_id = t.user_id
+		LEFT JOIN users actor ON actor.id = COALESCE(t.actor_user_id, t.user_id)
 		JOIN resource_ownership io ON io.resource_type='memory_instance' AND io.resource_id=m.id AND io.service_owner_id=m.user_id AND io.owner_type=t.owner_type AND ((t.owner_type='user' AND io.owner_user_id=t.owner_id) OR (t.owner_type='organization' AND io.owner_organization_id=t.owner_id))
 		WHERE t.id = $1 AND ($3 = 'organization' OR t.user_id = $2) AND t.owner_type = $3 AND t.owner_id = $4
 		  AND ((t.owner_type='organization' AND t.object_key LIKE 'memory-uploads/organizations/' || t.owner_id::text || '/%') OR (t.owner_type='user' AND t.object_key LIKE 'memory-uploads/' || t.user_id::text || '/%'))
 		  AND (NOT $5::boolean OR COALESCE(t.actor_user_id, t.user_id) = $6)`,
 		taskID, userID, ownerType, ownerID, memberOnly, actorID).Scan(
-		&t.ID, &t.UserID, &t.OwnerType, &t.OwnerID, &t.ActorID, &t.InstanceID, &t.InstanceName, &t.MemoryType, &t.ObjectKey, &t.Filename, &t.MimeType, &t.ByteSize,
+		&t.ID, &t.UserID, &t.OwnerType, &t.OwnerID, &t.ActorID, &t.ActorEmail, &t.InstanceID, &t.InstanceName, &t.MemoryType, &t.ObjectKey, &t.Filename, &t.MimeType, &t.ByteSize,
 		&scope, &t.Status, &t.Progress, &t.Stage, &t.ErrorMessage, &res, &t.CreatedAt, &started, &completed,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -277,17 +290,18 @@ func (s *Service) ListFileIngestTasks(ctx context.Context, userID uuid.UUID, in 
 		actorID = scope.ActorID
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT t.id, t.user_id, t.owner_type, t.owner_id, COALESCE(t.actor_user_id, t.user_id), t.instance_id, m.name, m.memory_type, t.object_key, t.filename, t.mime_type, t.byte_size::bigint,
+		SELECT t.id, t.user_id, t.owner_type, t.owner_id, COALESCE(t.actor_user_id, t.user_id), COALESCE(actor.email, ''), t.instance_id, m.name, m.memory_type, t.object_key, t.filename, t.mime_type, t.byte_size::bigint,
 		       t.scope_user_id, t.status, t.progress, t.stage, COALESCE(t.error_message, ''), t.result, t.created_at, t.started_at, t.completed_at
 		FROM memory_file_ingest_tasks t
 		INNER JOIN memory_instances m ON m.id = t.instance_id AND m.user_id = t.user_id
+		LEFT JOIN users actor ON actor.id = COALESCE(t.actor_user_id, t.user_id)
 		JOIN resource_ownership io ON io.resource_type='memory_instance' AND io.resource_id=m.id AND io.service_owner_id=m.user_id AND io.owner_type=t.owner_type AND ((t.owner_type='user' AND io.owner_user_id=t.owner_id) OR (t.owner_type='organization' AND io.owner_organization_id=t.owner_id))
 		WHERE t.owner_type = $6 AND t.owner_id = $7 AND ($6 = 'organization' OR t.user_id = $1)
 		  AND ((t.owner_type='organization' AND t.object_key LIKE 'memory-uploads/organizations/' || t.owner_id::text || '/%') OR (t.owner_type='user' AND t.object_key LIKE 'memory-uploads/' || t.user_id::text || '/%'))
 		  AND (NOT $8::boolean OR COALESCE(t.actor_user_id, t.user_id) = $9)
 		  AND ($2::boolean IS NULL OR (t.status IN ('queued', 'processing')) = $2::boolean)
 		  AND ($3::text = '' OR t.status = $3::text)
-		  AND ($4::text = '' OR t.filename ILIKE ('%' || $4::text || '%') OR t.object_key ILIKE ('%' || $4::text || '%'))
+		  AND ($4::text = '' OR t.filename ILIKE ('%' || $4::text || '%') OR t.object_key ILIKE ('%' || $4::text || '%') OR m.name ILIKE ('%' || $4::text || '%') OR t.memory_type ILIKE ('%' || $4::text || '%') OR COALESCE(t.error_message, '') ILIKE ('%' || $4::text || '%'))
 		ORDER BY t.created_at DESC
 		LIMIT $5`, userID, active, status, search, limit, ownerType, ownerID, memberOnly, actorID)
 	if err != nil {
@@ -305,7 +319,7 @@ func scanFileIngestTaskRows(rows pgx.Rows) ([]FileIngestTask, error) {
 		var started, completed sql.NullTime
 		var res []byte
 		if err := rows.Scan(
-			&t.ID, &t.UserID, &t.OwnerType, &t.OwnerID, &t.ActorID, &t.InstanceID, &t.InstanceName, &t.MemoryType, &t.ObjectKey, &t.Filename, &t.MimeType, &t.ByteSize,
+			&t.ID, &t.UserID, &t.OwnerType, &t.OwnerID, &t.ActorID, &t.ActorEmail, &t.InstanceID, &t.InstanceName, &t.MemoryType, &t.ObjectKey, &t.Filename, &t.MimeType, &t.ByteSize,
 			&scope, &t.Status, &t.Progress, &t.Stage, &t.ErrorMessage, &res, &t.CreatedAt, &started, &completed,
 		); err != nil {
 			return nil, err
@@ -451,7 +465,7 @@ func (s *Service) RetryFileIngestTask(ctx context.Context, userID, taskID uuid.U
 func (s *Service) RecoverFileIngestTasks(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `
 		UPDATE memory_file_ingest_tasks
-		SET status = 'queued', started_at = NULL, stage = 'queued', progress = 0
+		SET status = 'queued', stage = 'queued', progress = 0
 		WHERE status = 'processing'
 		  AND EXISTS (
 			SELECT 1
@@ -529,7 +543,7 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	}
 	ct, err := s.pool.Exec(ctx, `
 		UPDATE memory_file_ingest_tasks
-		SET status = 'processing', started_at = COALESCE(started_at, now()), stage = 'loading', progress = 0
+		SET status = 'processing', started_at = COALESCE(started_at, now()), stage = 'loading', progress = 0, error_message = NULL
 		WHERE id=$1 AND status='queued' AND EXISTS (
 			SELECT 1 FROM memory_instances m JOIN resource_ownership io ON io.resource_type='memory_instance' AND io.resource_id=m.id
 			WHERE m.id=memory_file_ingest_tasks.instance_id AND m.user_id=memory_file_ingest_tasks.user_id AND io.service_owner_id=m.user_id
@@ -583,6 +597,7 @@ func (s *Service) runFileIngestTask(ctx context.Context, taskID uuid.UUID) {
 	if ownerScope.OwnerType == resource.OwnerOrganization {
 		ctx = resource.WithScope(ctx, ownerScope)
 	}
+	ctx = billing.WithIngestTask(ctx, taskID)
 
 	if s.obj == nil || !s.obj.IsActive(ctx) {
 		s.failIngestTaskWithMeta(ctx, taskID, userID, instanceID, "object storage is not configured")
