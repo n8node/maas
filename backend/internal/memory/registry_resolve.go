@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -27,18 +28,41 @@ func (s *Service) userLLMMode(ctx context.Context, userID uuid.UUID) string {
 }
 
 func (s *Service) registryRoute(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*repository.ResolvedLLMRoute, bool) {
-	if s.llmProviderRepo == nil {
+	route, configured, err := s.resolveRegistryRoute(ctx, userID, operation)
+	if err != nil {
+		slog.Warn("memory: LLM registry route resolution failed", "operation", operation, "user_id", userID, "reason", "route_resolution_error")
 		return nil, false
+	}
+	return route, configured
+}
+
+func (s *Service) resolveRegistryRoute(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*repository.ResolvedLLMRoute, bool, error) {
+	if s.llmProviderRepo == nil {
+		return nil, false, nil
 	}
 	var organizationID *uuid.UUID
 	mode := s.userLLMMode(ctx, userID)
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
 		organizationID = &scope.OwnerID
 	} else if mode != "registry" && mode != "platform" {
-		return nil, false
+		return nil, false, nil
 	}
 	route, err := s.llmProviderRepo.ResolveRoute(ctx, userID, organizationID, string(operation), mode)
-	return route, err == nil && route != nil
+	return route, route != nil, err
+}
+
+func (s *Service) registryRouteConfigured(ctx context.Context, userID uuid.UUID, operation llm.Operation) (bool, error) {
+	if s.llmProviderRepo == nil {
+		return false, nil
+	}
+	var organizationID *uuid.UUID
+	mode := s.userLLMMode(ctx, userID)
+	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization {
+		organizationID = &scope.OwnerID
+	} else if mode != "registry" && mode != "platform" {
+		return false, nil
+	}
+	return s.llmProviderRepo.RouteConfigured(ctx, userID, organizationID, string(operation), mode)
 }
 
 func (s *Service) registryFallbackRoute(ctx context.Context, userID uuid.UUID, operation llm.Operation) (*repository.ResolvedLLMRoute, bool) {
@@ -235,21 +259,33 @@ func registryEmbeddingOutputDimension(modelDimensions *int) int {
 }
 
 func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*openrouter.EmbeddingClient, bool) {
-	route, ok := s.registryRoute(ctx, userID, llm.OperationEmbeddings)
-	if !ok {
+	route, configured, routeErr := s.resolveRegistryRoute(ctx, userID, llm.OperationEmbeddings)
+	if routeErr != nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "route_resolution_error")
+		return nil, configured
+	}
+	if !configured {
 		return nil, false
 	}
+	if route == nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "route_not_resolved")
+		return nil, true
+	}
 	if s.llmCipher == nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "credential_cipher_unavailable")
 		return nil, true
 	}
 	if route.ProviderType != string(llm.ProviderOpenRouter) && route.ProviderType != string(llm.ProviderOpenAI) && route.ProviderType != string(llm.ProviderOpenAICompatible) && route.ProviderType != string(llm.ProviderOllama) && route.ProviderType != string(llm.ProviderDeepSeek) {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "unsupported_provider")
 		return nil, true
 	}
 	if err := llm.ValidateRouting(string(llm.OperationEmbeddings), route.Capabilities); err != nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "invalid_model_capability")
 		return nil, true
 	}
 	credentials, ok := registryCredentials(route.AuthConfigEnc, s.llmCipher)
 	if !ok || llm.ValidateCredentials(llm.NormalizeProviderType(route.ProviderType), credentials) != nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "provider_credentials_unavailable")
 		return nil, true
 	}
 	dim := registryEmbeddingOutputDimension(route.EmbeddingDimensions)
@@ -259,26 +295,31 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 	if route.ProxyID != nil {
 		item, secret, err := s.llmProviderRepo.GetProxy(ctx, *route.ProxyID)
 		if err != nil || item == nil || !item.Enabled || item.ScopeType != route.ScopeType || !sameUUID(item.ScopeID, route.ScopeID) {
+			slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", *route.ProxyID, "reason", "proxy_unavailable")
 			return nil, true
 		}
 		username, err := s.llmCipher.Decrypt(secret.Username)
 		if err != nil && len(secret.Username) > 0 {
+			slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", *route.ProxyID, "reason", "proxy_credentials_decryption_failed")
 			return nil, true
 		}
 		password, err := s.llmCipher.Decrypt(secret.Password)
 		if err != nil && len(secret.Password) > 0 {
+			slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", *route.ProxyID, "reason", "proxy_credentials_decryption_failed")
 			return nil, true
 		}
 		proxy = &llmproxy.Config{Protocol: item.Protocol, Host: item.Host, Port: item.Port, Username: string(username), Password: string(password), AutoFailover: item.AutoFailover}
 		if len(secret.URLs) > 0 {
 			raw, decryptErr := s.llmCipher.Decrypt(secret.URLs)
 			if decryptErr != nil || json.Unmarshal(raw, &proxyURLs) != nil {
+				slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", *route.ProxyID, "reason", "proxy_pool_decryption_failed")
 				return nil, true
 			}
 		}
 		if len(secret.ActiveURL) > 0 {
 			raw, decryptErr := s.llmCipher.Decrypt(secret.ActiveURL)
 			if decryptErr != nil {
+				slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", *route.ProxyID, "reason", "active_proxy_decryption_failed")
 				return nil, true
 			}
 			activeURL = strings.TrimSpace(string(raw))
@@ -286,10 +327,12 @@ func (s *Service) registryEmbedForUser(ctx context.Context, userID uuid.UUID) (*
 	}
 	configs, err := llmproxy.ProxyConfigs(proxyURLs, activeURL, proxy)
 	if err != nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", route.ProxyID, "reason", "invalid_proxy_configuration")
 		return nil, true
 	}
 	httpClient, err := llmproxy.NewRotatingHTTPClient(ctx, configs, 120*time.Second)
 	if err != nil {
+		slog.Warn("memory: registry embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "proxy_id", route.ProxyID, "reason", "proxy_transport_creation_failed")
 		return nil, true
 	}
 	client := openrouter.NewEmbeddingClientRaw(route.BaseURL, credentials["api_key"], route.Model, dim)

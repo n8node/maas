@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/n8node/maas/backend/internal/openrouter"
@@ -59,6 +60,21 @@ func TestSelectDocumentExtractionClientFailsClosedForBrokenSelectedRoute(t *test
 	client, model := selectDocumentExtractionClient(true, nil, "", false, nil, "", fallback)
 	if client != nil || model != "" || fallbackCalls != 0 {
 		t.Fatalf("broken vision route result = (%p, %q), fallback calls=%d", client, model, fallbackCalls)
+	}
+}
+
+func TestPlatformEmbeddingsUseRegistryWhenConfiguredOrLookupFails(t *testing.T) {
+	if !platformEmbeddingsUseRegistry("platform", true, nil) {
+		t.Fatal("configured platform route must use the registry")
+	}
+	if !platformEmbeddingsUseRegistry("platform", false, errors.New("database unavailable")) {
+		t.Fatal("registry lookup errors must not enable legacy fallback")
+	}
+	if platformEmbeddingsUseRegistry("platform", false, nil) {
+		t.Fatal("unconfigured platform route should preserve legacy fallback")
+	}
+	if platformEmbeddingsUseRegistry("byok", true, nil) {
+		t.Fatal("BYOK mode must not be forced through the platform registry")
 	}
 }
 

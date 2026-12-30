@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
@@ -100,15 +101,27 @@ func (s *Service) chatForUser(ctx context.Context, userID uuid.UUID) *openrouter
 	return s.chat
 }
 
+func platformEmbeddingsUseRegistry(mode string, configured bool, lookupErr error) bool {
+	return mode == "platform" && (configured || lookupErr != nil)
+}
+
 // embedForUser returns the embedding client for this user.
 func (s *Service) embedForUser(ctx context.Context, userID uuid.UUID) *openrouter.EmbeddingClient {
 	if scope, ok := resource.ScopeFromContext(ctx); !ok || scope.OwnerType != resource.OwnerOrganization {
-		if s.userLLMMode(ctx, userID) == "platform" && s.configuredRegistryRoute(ctx, userID, llm.OperationEmbeddings) {
-			client, routeSelected := s.registryEmbedForUser(ctx, userID)
-			if routeSelected {
+		mode := s.userLLMMode(ctx, userID)
+		if mode == "platform" {
+			configured, err := s.registryRouteConfigured(ctx, userID, llm.OperationEmbeddings)
+			if platformEmbeddingsUseRegistry(mode, configured, err) {
+				if err != nil {
+					slog.Warn("memory: platform embeddings route lookup failed", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "route_configuration_lookup_error", "error", err)
+					return nil
+				}
+				client, routeSelected := s.registryEmbedForUser(ctx, userID)
+				if !routeSelected {
+					slog.Warn("memory: platform embeddings route unavailable", "operation", llm.OperationEmbeddings, "user_id", userID, "reason", "configured_route_not_resolved")
+				}
 				return client
 			}
-			return nil
 		}
 	}
 	if scope, ok := resource.ScopeFromContext(ctx); ok && scope.OwnerType == resource.OwnerOrganization && s.configuredRegistryRoute(ctx, userID, llm.OperationEmbeddings) {

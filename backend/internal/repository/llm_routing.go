@@ -228,6 +228,25 @@ func (r *LLMProviderRegistryRepo) DeleteRoute(ctx context.Context, scopeType str
 	return err
 }
 
+func (r *LLMProviderRegistryRepo) RouteConfigured(ctx context.Context, userID uuid.UUID, organizationID *uuid.UUID, operation, mode string) (bool, error) {
+	op := strings.TrimSpace(operation)
+	if !llm.Operation(op).Valid() {
+		return false, errors.New("unsupported LLM operation")
+	}
+	args := []any{op}
+	scopeClause := "r.scope_type='platform' AND r.scope_id IS NULL"
+	if organizationID != nil {
+		scopeClause = "(r.scope_type='organization' AND r.scope_id=$2) OR (r.scope_type='platform' AND r.scope_id IS NULL)"
+		args = append(args, *organizationID)
+	} else if mode == "registry" {
+		scopeClause = "r.scope_type='user' AND r.scope_id=$2"
+		args = append(args, userID)
+	}
+	var configured bool
+	err := r.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM llm_model_routing r WHERE r.operation=$1 AND (`+scopeClause+`))`, args...).Scan(&configured)
+	return configured, err
+}
+
 func (r *LLMProviderRegistryRepo) ResolveRoute(ctx context.Context, userID uuid.UUID, organizationID *uuid.UUID, operation, mode string) (*ResolvedLLMRoute, error) {
 	op := strings.TrimSpace(operation)
 	if !llm.Operation(op).Valid() {
