@@ -12,7 +12,7 @@
 | Billing | `GET /billing/me`; `POST /subscribe`, `/cancel`, `/purchase-package` | user |
 | Agents | CRUD `/agents`; layers; `POST /{id}/query`, `/ingest` | user |
 | Instances | CRUD `/instances`; ingest/query/file; sources/chunks; graph/wiki/rag/episodic/working/reflective subpaths | user |
-| Stored files | `/files/overview`, `/ingest-tasks`, file list/download/delete/bulk-delete | user |
+| Stored files and ingest tasks | `/files/overview`, `/ingest-tasks`, `/ingest-tasks/{taskId}`, `/ingest-tasks/{taskId}/cancel`, `/ingest-tasks/{taskId}/retry`, file list/download/delete/bulk-delete | authenticated user; file workspace scope and membership/role checks apply |
 | Webhooks | CRUD `/webhooks`, `/test`, `/deliveries` | user |
 | Admin | `/admin/*`: users, plans/packages/payments, instances/agents, analytics, prompts, flags/settings, audit, CSV, workers, S3 | superadmin |
 

@@ -54,7 +54,8 @@
 - CRUD инстансов с учётом лимитов тарифа.
 - Ingest / query / citations; usage logging на каждый LLM/embedding вызов.
 - Playground в dashboard.
-- **Из extensions:** async ingest по умолчанию (202 + `task_id`, `GET /tasks/...`), опционально `?sync=true`; **scoping** (`user_id` / `session_id`) на уровне данных RAG; страница задач / webhooks событий ingest (webhooks CRUD могут приехать в фазе 7 — см. ниже).
+- **Async ingest и задачи:** текущий queued file ingest сохраняет задачи в PostgreSQL и отдаёт `task_id`; общая страница Tasks показывает личные и организационные задачи при переключении workspace. Организационный scope, проверка ролей на сервере, просмотр истории, поиск/фильтры, cancel/retry и task-aware идемпотентность usage ledger реализованы в существующей очереди/API (не отдельная система задач). Владелец подтвердил работу личного и корпоративного Tasks после production deploy; отсутствующая колонка поиска `t.memory_type` исправлена в `f4ba856`.
+- Осталось отдельно: распространить общий контракт на иные фоновые процессы только если для них появятся собственные persistable jobs/API; текущий Tasks UI не означает наличие универсального broker/worker service. Сохранить существующий RAG **scoping** (`user_id` / `session_id`); **webhooks событий ingest** и CRUD остаются в фазе 7 (см. ниже).
 - **Отложено (бэклог):** настройки эмбеддингов на уровне инстанса — модель OpenRouter и размерность вектора в `memory_instances.config`, миграция БД под несколько размерностей (или одна выбранная модель на инстанс) вместо глобальных env и фиксированного `vector(1536)`.
 
 ---

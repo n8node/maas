@@ -11,7 +11,7 @@
 | Graph | Реализовано частично | SQL entities/relations, LLM extraction/fallback, keyword query/traversal; не graph database |
 | Reflective | Ограниченно | Reactions/stats API; patterns/tensions и unified text query не реализованы |
 | Agent | Оркестрация слоёв | Unified query/ingest, управление layers; нет подтверждённого автономного tool runtime |
-| Файлы | Реализовано частично | S3 upload (если настроен), parser, async ingest для части memory types |
+| Файлы | Реализовано частично | S3 upload (если настроен), parser и queued ingest для поддержанных memory types; существующий Tasks UI/API работает в личном и организационном workspace с проверкой scope, историей, поиском и cancel/retry. Не является универсальным job broker для всех подсистем |
 | Webhooks | Реализовано | PostgreSQL delivery rows, signature, retries в in-process dispatcher |
 | Billing | MVP | Планы и токеновые buckets; нет внешнего PSP/settlement |
 | BYOK | Реализовано условно | AES-GCM encrypted key, пользовательский base URL и models; зависит от key и клиента |

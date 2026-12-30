@@ -2,7 +2,7 @@
 
 ## Pipeline
 
-Поддерживаются multipart upload и browser-direct S3-compatible upload с presigned PUT/complete flow. Размер объекта ограничивается 32 MiB в object store/file service. Для queued path создаётся строка `memory_file_ingest_tasks`, затем обработку запускает goroutine (semaphore capacity 3, timeout 20 минут); на startup `RecoverFileIngestTasks` возвращает processing в queued и запускает очередь заново. UI `/tasks` опрашивает active tasks примерно раз в 3 секунды.
+Поддерживаются multipart upload и browser-direct S3-compatible upload с presigned PUT/complete flow. Размер объекта ограничивается 32 MiB в object store/file service. Для queued path создаётся строка `memory_file_ingest_tasks`, затем обработку запускает goroutine (semaphore capacity 3, timeout 20 минут); на startup `RecoverFileIngestTasks` возвращает processing в queued и запускает очередь заново. Общий UI `/tasks` опрашивает active tasks примерно раз в 3 секунды и работает как для личного, так и для организационного workspace. Задача сохраняет workspace owner и инициатора; list/get/cancel/retry используют workspace scope и серверные проверки доступа. Организационные usage events учитываются через общий ledger, а связь с task и уникальность по operation защищают от двойного списания при повторном запуске/recovery. Владелец подтвердил после production deploy, что Tasks работает в обоих типах workspace; SQL-поиск по типу памяти исправлен в commit `f4ba856` (используется `memory_instances.memory_type`).
 
 Tasks персистентны, но workers не вынесены в отдельный процесс/broker. На нескольких backend replicas recovery/polling semantics требуют review; атомарный claim/lease между replicas в видимом обработчике не подтверждён.
 

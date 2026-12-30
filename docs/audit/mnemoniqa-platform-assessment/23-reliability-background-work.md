@@ -2,7 +2,7 @@
 
 ## File ingest
 
-PostgreSQL сохраняет status/progress/result; in-process goroutine ограничены семафором capacity 3; timeout 20 минут. Startup recovery меняет все `processing` tasks в queued и заново schedule'ит queued задачи. Это полезно при single-process restart, однако orchestration не эквивалентно durable broker/worker service.
+PostgreSQL сохраняет status/progress/result, workspace owner и инициатора; in-process goroutine ограничены семафором capacity 3; timeout 20 минут. Startup recovery меняет все `processing` tasks в queued и заново schedule'ит queued задачи. Существующий Tasks UI/API поддерживает личные и организационные file-ingest jobs с workspace-scoped list/get/cancel/retry и историей; backend проверяет членство/роль. Расходы связываются с task в общем usage ledger, уникальность по task+operation предотвращает повторное списание при retry/recovery. Владелец подтвердил работу после production deploy; SQL search-column ошибка устранена в `f4ba856`. Это полезно при single-process restart, однако orchestration не эквивалентно durable broker/worker service и не означает, что каждый background process приложения представлен в Tasks.
 
 ## Email verification delivery
 
