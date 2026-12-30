@@ -12,7 +12,7 @@
 | Reflective | Ограниченно | Reactions/stats API; patterns/tensions и unified text query не реализованы |
 | Agent | Оркестрация слоёв | Unified query/ingest, управление layers; нет подтверждённого автономного tool runtime |
 | Файлы | Реализовано частично | S3 upload (если настроен), parser и queued ingest для поддержанных memory types; существующий Tasks UI/API работает в личном и организационном workspace с проверкой scope, историей, поиском и cancel/retry. Не является универсальным job broker для всех подсистем |
-| Webhooks | Реализовано | PostgreSQL delivery rows, signature, retries в in-process dispatcher |
+| Webhooks | Реализовано для личных и организационных workspace | Общие CRUD/test/history API и UI; workspace ownership с creator attribution, role checks owner/admin, event/delivery scoping, persisted workspace context для retries, HMAC signatures и SSRF-resistant outbound client (public IP resolution, redirects disabled). Существующие personal hooks backfill-ятся миграцией; отдельный webhook plan cap не добавлялся. Миграция `00065` и изменения source опубликованы в `main`, но production deployment/DB migration отдельно не подтверждались |
 | Billing | MVP | Планы и токеновые buckets; нет внешнего PSP/settlement |
 | BYOK | Реализовано условно | AES-GCM encrypted key, пользовательский base URL и models; зависит от key и клиента |
 | SMTP application email | Реализовано и вручную проверено для verification email | Суперадмин-провайдер с TLS/STARTTLS; тестовое письмо и verification email доставлены. При эксплуатации был intermittent timeout на Yandex: порт 587/STARTTLS с VPS проверен как рабочий. Delivery писем-приглашений и их acceptance ещё не проверены |

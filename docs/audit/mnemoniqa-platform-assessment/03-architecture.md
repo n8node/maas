@@ -30,7 +30,7 @@ Go HTTP process (chi, /health + /api/v1)
 2. Handler парсит JSON, извлекает principal, вызывает доменный service/repository.
 3. Memory ingest может обращаться к LLM/embedding provider, записывать SQL/pgvector и списывать usage.
 4. File ingest может сначала положить оригинал в object store, затем создать PostgreSQL task; worker goroutine преобразует файл и пишет memory.
-5. Event publisher добавляет webhook delivery rows; диспетчер опрашивает их каждые 2 секунды и делает исходящий HTTP POST.
+5. Event publisher добавляет webhook delivery rows с event payload и workspace identity; общий диспетчер опрашивает их каждые 2 секунды и делает подписанный HMAC HTTP POST. Организационные и личные подписки выбираются по workspace ownership; сохраняемая identity применяется и при фоновых повторах. Outbound client резолвит DNS при соединении, запрещает непубличные IP и не следует redirect-ам.
 
 ## Архитектурные ограничения
 
